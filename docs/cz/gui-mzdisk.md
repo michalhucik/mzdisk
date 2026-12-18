@@ -65,6 +65,20 @@ v tomto okně, při shodě jmen se mzdisk zeptá. Jinde MZF otevřít nejde.
 
 Volby začínající `--shot-` pořizují snímky pro dokumentaci a k běžné práci nejsou potřeba.
 
+### macOS: aplikace mzdisk.app
+
+`make portable-mac` vyrobí ZIP s aplikací `mzdisk.app`. Má v sobě všechny knihovny, písma, překlady i tuto příručku.
+Přesuňte ji do složky Aplikace a spusťte jako jiné programy.
+
+**První spuštění.** Aplikace není podepsaná certifikátem vývojáře Apple, proto ji macOS po stažení zablokuje. Pokuste se ji
+otevřít, potom v Nastavení systému > Soukromí a zabezpečení klikněte u mzdisku na tlačítko pro otevření i přesto a potvrďte.
+Stačí to jednou. V Terminálu totéž udělá `xattr -dr com.apple.quarantine /Applications/mzdisk.app`.
+
+**Soubory.** Obrazy DSK, QDF a MZQ jde pustit na ikonu ve Finderu i v Docku nebo je otevřít přes Otevřít v aplikaci. Běžící
+mzdisk je otevře v prázdném okně, jinak v novém; je-li otevřený nějaký dotaz, počkají, až na něj odpovíte.
+
+Program sestavený jen přes `make gui` takhle soubory z Finderu nepřevezme a potřebuje knihovny z Homebrew.
+
 ### Linux: samostatná okna a Wayland
 
 Další okna disků (File > New Window) a dialogy mimo hlavní okno jsou samostatná okna systému
@@ -806,8 +820,7 @@ v titulku.
 ### Klávesové zkratky
 
 > **macOS:** místo Ctrl se ve zkratkách i u klikání používá Cmd (např. Cmd+S, Cmd+klik). Nabídky,
-> přehled zkratek i tato příručka přesto uvádějí Ctrl. GUI na macOS prochází automatickými testy,
-> ručně zatím vyzkoušené není.
+> přehled zkratek i tato příručka přesto uvádějí Ctrl.
 
 Nápověda > Klávesové zkratky... vypíše klávesové a myšové zkratky po skupinách: Soubor a okna,
 Panely, Adresář, Hexdump, Mapa bloků, Geometrie, Boot sector, Stopa (Quick Disk), Hexdump (Quick

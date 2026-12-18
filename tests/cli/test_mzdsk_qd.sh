@@ -413,7 +413,7 @@ test_qd_option_after_command() {
 
 test_qd_not_qd_image() {
     local f="$TEST_TMPDIR/notqd.bin"
-    head -c 1000 /dev/urandom > "$f"
+    fixed_bytes 1000 > "$f"
     "$MZDSK_QD" "$f" dir >/dev/null 2>&1
     assert_eq "$?" "1" "random file is not a QD image" || return 1
     "$MZDSK_QD" "$TEST_TMPDIR/does_not_exist.qdf" dir >/dev/null 2>&1
@@ -437,7 +437,7 @@ test_qd_info_tool_recognises_qd() {
 
 test_qd_info_tool_bad_mzq() {
     local f="$TEST_TMPDIR/bad.mzq"
-    head -c 500 /dev/urandom > "$f"
+    fixed_bytes 500 > "$f"
     local out
     out=$("$MZDSK_INFO" "$f" 2>&1)
     assert_eq "$?" "1" "bad .mzq makes mzdsk-info fail" || return 1
@@ -1316,7 +1316,7 @@ test_qd_get_mzt() {
 test_qd_put_raw() {
     local img="$TEST_TMPDIR/pr.qdf" raw="$TEST_TMPDIR/pr.bin" out bad
     "$MZDSK_QD" "$img" create >/dev/null 2>&1 || return 1
-    head -c 777 /dev/urandom > "$raw"
+    fixed_bytes 777 > "$raw"
     "$MZDSK_QD" "$img" put-raw "$raw" --name RAW1 >/dev/null 2>&1
     assert_eq "$?" "0" "put-raw with defaults" || return 1
     "$MZDSK_QD" "$img" put-raw "$raw" --name RAW2 --type 0x94 --start 8000h --exec 32770 >/dev/null 2>&1

@@ -318,8 +318,8 @@ Předpoklady:
   vývojové balíčky X11; viz "Linux: samostatná okna a Wayland" v `docs/cz/gui-mzdisk.md`
 - Linux, Windows (MSYS2 / MinGW-w64) nebo macOS
 - Na macOS: z Homebrew nainstalujte `sdl3`, `gettext` a GNU `coreutils`
-  a nastavte `CMAKE_PREFIX_PATH="$(brew --prefix gettext)"`. GUI tam jen
-  překládá CI, ručně ho zatím nikdo nevyzkoušel
+  a nastavte `CMAKE_PREFIX_PATH="$(brew --prefix gettext)"`. Aplikaci `mzdisk.app`, která
+  jde spustit z Finderu a Homebrew nepotřebuje, vyrobí `make portable-mac`
 
 ```bash
 # Sdílené knihovny
@@ -334,6 +334,9 @@ make gui
 # Portable distribuce (GUI + CLI, dokumentace v Markdownu i HTML;
 # vyžaduje python3 a Python modul `markdown`)
 make portable
+
+# Aplikace mzdisk.app v ZIPu (jen macOS)
+make portable-mac
 
 # Samostatná HTML dokumentace (generovaná z docs/*/*.md)
 make docs-html
@@ -360,7 +363,7 @@ Build výstupy:
 
 - `build-libs/` - statické knihovny `.a`
 - `build-cli/` - osm CLI binárek
-- `build-gui/mzdisk` (Linux) nebo `build-gui/mzdisk.exe` (Windows)
+- `build-gui/mzdisk` (Linux, macOS) nebo `build-gui/mzdisk.exe` (Windows)
 - `build-tests/` - testovací binárky
 - `portable/` - distribuční složky
 
@@ -371,7 +374,8 @@ Každý push a pull request do větve `main` na GitHubu spouští workflow
 
 - **Linux (Ubuntu)** - `make libs`, `make cli`, `make gui`, `make test`, potom se GUI spustí pod
   virtuálním X serverem a uloží tři snímky (SDL3 se staví ze zdrojů a ukládá do cache)
-- **macOS** - `make libs`, `make cli`, `make gui`, `make test`
+- **macOS** - `make libs`, `make cli`, `make gui`, `make test`, `make portable-mac`; `mzdisk.app` se potom spustí,
+  uloží tři snímky a otevře soubory stejnou cestou jako z Finderu
 - **Windows (MSYS2 UCRT64)** - `make libs`, `make cli`, `make gui`, `make test`,
   `make portable-gui` (kontrola, že balík obsahuje příručku GUI včetně HTML se snímky)
 

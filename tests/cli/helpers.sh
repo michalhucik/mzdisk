@@ -168,8 +168,31 @@ test_summary() {
 # proměnné (počty, typ inkonzistence) - testy se podle nich přizpůsobí.
 # ============================================================================
 
+## fixed_bytes <size>
+## Vypíše na stdout `size` bajtů (nejvýš FIXED_POOL_SIZE) pevné pseudonáhodné posloupnosti. Každé volání pokračuje
+## dalším úsekem, obsah se tedy mezi voláními liší, ale mezi běhy testů ne.
+##
+## Nahrazuje /dev/urandom tam, kde na obsahu záleží. Posloupnost neobsahuje 0A5h: tím na Quick Disku začíná blok
+## a hledání bloků v poškozeném obrazu by v datech občas našlo blok, který tam nikdo nezapsal (bug 2026-12-18-007).
+## Pořadí úseku je v souboru, aby platilo i při volání v podprocesu "$( ... )".
+FIXED_POOL_SIZE=65536
+fixed_bytes() {
+    local size="$1" pool="$TEST_TMPDIR/.fixed_pool" state="$TEST_TMPDIR/.fixed_pos" pos=0
+    if [ ! -f "$pool" ]; then
+        # osmičkový zápis a printf místo awk "%c", které na macOS píše bajty nad 7Fh jako UTF-8
+        printf '%b' "$(awk -v n="$FIXED_POOL_SIZE" 'BEGIN {
+            x = 20261218
+            while ( n > 0 ) { x = ( x * 16807 ) % 2147483647; b = int ( x / 8 ) % 256
+                              if ( b != 165 ) { printf "\\0%03o", b; n-- } } }')" > "$pool"
+    fi
+    [ -f "$state" ] && read -r pos < "$state"
+    [ $((pos + size)) -gt "$FIXED_POOL_SIZE" ] && pos=$((pos % (FIXED_POOL_SIZE - size + 1)))
+    echo $((pos + size)) > "$state"
+    tail -c +$((pos + 1)) "$pool" | head -c "$size"
+}
+
 ## make_mzf <out> <name> <size> [ftype]
-## Vytvoří minimální validní MZF soubor s náhodným obsahem dané velikosti.
+## Vytvoří minimální validní MZF soubor dané velikosti s pevným pseudonáhodným obsahem (fixed_bytes()).
 make_mzf() {
     local out="$1"
     local name="$2"
@@ -183,7 +206,7 @@ make_mzf() {
         | dd of="$out" bs=1 seek=18 conv=notrunc 2>/dev/null
     printf '\x00\x12' | dd of="$out" bs=1 seek=20 conv=notrunc 2>/dev/null
     printf '\x00\x12' | dd of="$out" bs=1 seek=22 conv=notrunc 2>/dev/null
-    head -c "$size" /dev/urandom >> "$out"
+    fixed_bytes "$size" >> "$out"
 }
 
 

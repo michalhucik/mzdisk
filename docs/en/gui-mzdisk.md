@@ -67,6 +67,20 @@ MZF file cannot be opened.
 Other options starting with `--shot-` make screenshots for the documentation and are not
 needed for normal work.
 
+### macOS: the mzdisk.app application
+
+`make portable-mac` builds a ZIP with the `mzdisk.app` application. It contains all libraries, fonts, translations and this
+manual. Move it to the Applications folder and start it like any other program.
+
+**First start.** The application is not signed with an Apple developer certificate, so macOS blocks it after download. Try to
+open it, then go to System Settings > Privacy & Security, click Open Anyway next to mzdisk and confirm. This is needed only
+once. In Terminal, `xattr -dr com.apple.quarantine /Applications/mzdisk.app` does the same.
+
+**Files.** DSK, QDF and MZQ images can be dropped on the icon in Finder or the Dock, or opened with Open With. A running mzdisk
+opens them in an empty window, otherwise in a new one; if a question is open, they wait until you answer it.
+
+A program built only with `make gui` does not take files over from Finder this way and needs the libraries from Homebrew.
+
 ### Linux: separate windows and Wayland
 
 Additional disk windows (File > New Window) and dialogs outside the main window are separate
@@ -829,8 +843,7 @@ in its title bar.
 ### Keyboard Shortcuts
 
 > **macOS:** shortcuts and clicks use Cmd instead of Ctrl (e.g. Cmd+S, Cmd+click). The menus, the list
-> of shortcuts and this manual still say Ctrl. On macOS the GUI passes the automated tests, but it has
-> not been tried by hand yet.
+> of shortcuts and this manual still say Ctrl.
 
 Help > Keyboard Shortcuts... lists the keyboard and mouse shortcuts by group: File and Windows,
 Panels, Directory, Hexdump, Block Map, Geometry, Boot Sector, Quick Disk Track, Quick Disk

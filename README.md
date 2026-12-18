@@ -320,8 +320,8 @@ Prerequisites:
   development packages; see "Linux: separate windows and Wayland" in `docs/en/gui-mzdisk.md`
 - Linux, Windows (MSYS2 / MinGW-w64) or macOS
 - On macOS: install `sdl3`, `gettext` and GNU `coreutils` from Homebrew
-  and set `CMAKE_PREFIX_PATH="$(brew --prefix gettext)"`. The GUI is only
-  compiled there by CI; nobody has tested it by hand yet
+  and set `CMAKE_PREFIX_PATH="$(brew --prefix gettext)"`. `make portable-mac` builds
+  `mzdisk.app`, which starts from Finder and does not need Homebrew
 
 ```bash
 # Shared libraries
@@ -336,6 +336,9 @@ make gui
 # Portable distribution (GUI + CLI, Markdown and HTML docs;
 # requires python3 and the `markdown` Python module)
 make portable
+
+# The mzdisk.app application in a ZIP (macOS only)
+make portable-mac
 
 # HTML documentation only (generated from docs/*/*.md)
 make docs-html
@@ -364,7 +367,7 @@ Build outputs:
 
 - `build-libs/` - static libraries `.a`
 - `build-cli/` - eight CLI binaries
-- `build-gui/mzdisk` (Linux) or `build-gui/mzdisk.exe` (Windows)
+- `build-gui/mzdisk` (Linux, macOS) or `build-gui/mzdisk.exe` (Windows)
 - `build-tests/` - test binaries
 - `portable/` - distribution folders
 
@@ -375,7 +378,8 @@ Every push and pull request to the `main` branch on GitHub runs the
 
 - **Linux (Ubuntu)** - `make libs`, `make cli`, `make gui`, `make test`, then the GUI is started
   under a virtual X server and saves three screenshots (SDL3 is built from source and cached)
-- **macOS** - `make libs`, `make cli`, `make gui`, `make test`
+- **macOS** - `make libs`, `make cli`, `make gui`, `make test`, `make portable-mac`; `mzdisk.app` is then started,
+  saves three screenshots and opens files the same way Finder passes them
 - **Windows (MSYS2 UCRT64)** - `make libs`, `make cli`, `make gui`, `make test`,
   `make portable-gui` (checks that the package contains the GUI manual, HTML included, with screenshots)
 
