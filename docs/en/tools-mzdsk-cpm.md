@@ -1,6 +1,6 @@
 # mzdsk-cpm - CP/M Filesystem Tool
 
-Tool version: 1.19.1. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
+Tool version: 1.21.1. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
 
 > **Disclaimer:** Always work on a copy of your DSK image, never on the
 > original. The author provides no warranty and accepts no liability for
@@ -11,6 +11,9 @@ Performs CP/M filesystem operations on Sharp MZ DSK disk images. Supports
 CP/M formats used by the LEC CP/M system: SD (single density, 9x512B
 sectors) and HD (high density, 18x512B sectors). Both variants can be
 1-sided or 2-sided - the geometry is autodetected from the DSK image.
+It can also read and write existing Sharp P-CP/M80 disks (40 tracks per
+side, 8x512B sectors) and their 10x512B variant with inverted data; the
+mzdisk tools do not create new P-CP/M80 disks.
 
 CP/M uses 128-byte logical sectors and allocation blocks (2 KB for SD,
 4 KB for HD). The boot track (absolute track 1) uses MZ-BASIC geometry
@@ -22,9 +25,16 @@ values in the header (e.g. wrong boot track size).
 
 **Atomic writes:** Write operations (`put`, `era`, `ren`, `attr`, `format`,
 `defrag`, `put-block`) are atomic - the entire DSK image is loaded into
-memory, operations run in RAM, and the result is flushed back in a single
-write only after successful completion. If an operation fails midway, the
-original file is left unchanged. Keeping backups for critical data is still
+memory, operations run in RAM, and the result is saved back only after
+successful completion. If an operation fails midway, the original file is
+left unchanged. Saving takes two steps: first a complete rescue copy
+`<name>.rescue-YYYYMMDD-HHMMSS.<ext>` is written next to the image, only then
+is the original overwritten (and truncated to the image length at the end);
+after success the copy is deleted. The image is therefore written twice and
+the volume needs free space for its second copy. When saving fails, the tool
+exits with an error and prints the path of the copy holding the modified
+image, which stays on disk; if creating the copy already fails, the original
+is left unchanged. Keeping backups for critical data is still
 recommended - completed changes are irreversible.
 
 ## Usage
@@ -62,7 +72,7 @@ mzdsk-cpm [options] <image.dsk> <command> [arguments...]
 | `put --mzf <input.mzf> [name.ext]` | Write MZF file to CP/M disk |
 | `put --mzf <input.mzf> --name NAME.EXT` | Write MZF with strict name override |
 | `era <name.ext>` | Delete file from CP/M disk |
-| `ren <old.ext> <new.ext>` | Rename file on CP/M disk |
+| `ren <old.ext> <new.ext>` | Rename file on CP/M disk; rejects `< > , ; : = ? * [ ] \| /` in the new name |
 | `chuser <name.ext> <new-user>` | Change user number (0-15) of existing file |
 
 #### get --mzf
@@ -115,7 +125,7 @@ get --all <dir> [--mzf] [--by-user] [--on-duplicate MODE]
 
 `--on-duplicate` modes:
 - `rename` - rename the file by appending a number (default)
-- `overwrite` - overwrite existing file
+- `overwrite` - overwrite existing file, but never the disk image being read
 - `skip` - skip the file
 
 #### Option compatibility validation for `get`
@@ -339,7 +349,7 @@ specifies the starting offset within the block.
 
 | Option | Values | Default | Description |
 |--------|--------|---------|-------------|
-| `--format` | sd\|hd | autodetect | CP/M disk format |
+| `--format` | sd\|hd\|pcpm80\|pcpm80-10 | autodetect | CP/M disk format |
 | `--user` | 0-15 | 0 | CP/M user number (dir: all if omitted) |
 | `--ro` | - | - | Force read-only mode |
 | `--force` | - | - | Bypass the CP/M filesystem check (see below) |
@@ -394,11 +404,43 @@ from DSK image geometry (sectors per track and number of sides).
 |--------|---------|------------|-------------|-----|-------------|
 | sd | 9x512B | 2048 B | 128 | 4 | SD (1-sided and 2-sided) |
 | hd | 18x512B | 4096 B | 128 | 4 | HD (1-sided and 2-sided) |
+| pcpm80 | 8x512B | 2048 B | 64 | 1 | Sharp P-CP/M80 (40x2 tracks) |
+| pcpm80-10 | 10x512B | 2048 B | 128 | 1 | Sharp P-CP/M80 10x512B, inverted data (40x2 tracks) |
+
+P-CP/M80 is recognized from the geometry: 2 sides of 40 tracks, absolute
+track 1 is the 16x256B boot track, all other tracks are 8x512B. The DPB
+matches PCPM.SYS on the original disks (156 blocks, 64 directory entries).
+CP/M walks side 0 first (cylinders 0-39), then side 1 from cylinder 39 back
+to cylinder 0; block 0 (the directory) is on absolute track 2 and the last
+logical track is the boot track (cylinder 0, side 1), which CP/M does not
+use. The `dpb` command prints the track order as a `Track order` line, JSON
+and CSV output as the `track_order` key (`linear` or `side1-reversed`). A
+custom DPB set with `--spt` etc. starts from the preset and keeps its track
+order.
+
+The P-CP/M80 10x512B variant (`pcpm80-10`) has the same boot track; all
+other tracks hold 10 sectors of 512B, side 0 with sector IDs 11-20 and side 1
+with IDs 1-10. The data are inverted on the disk (XOR 0xFF); `mzdsk-cpm`
+inverts them on read and write, and `get-block` and `put-block` work with
+the data after inversion, as CP/M sees them. A logical track is a whole
+cylinder: side 1 first (IDs 1-10), then side 0 (IDs 11-20), so a block can
+start on one side and end on the other. The directory is on cylinder 1,
+side 1, sector 1. The DPB matches PCPM.SYS on the original disk (192 blocks,
+128 directory entries); the DPB leaves the last 12 sectors of cylinder 39
+unused. The disk is recognized from the geometry (as P-CP/M80, but 10x512B)
+and from a valid directory after inversion. The `dpb` command prints the
+track order as `Track order = cylinder per track: side 1 sectors 1-10, then
+side 0 sectors 11-20` and adds the line `Data        = inverted (XOR 0xFF)`;
+JSON and CSV output have `track_order` `cylinder-side1-first` and a `data`
+key (`inverted`, `normal` for the other formats). A custom DPB with
+`pcpm80-10` must have a non-zero SPT divisible by 8 (whole sectors on both
+sides of the cylinder), otherwise the tool exits with an error.
 
 **--overwrite** - By default `get` and `get-block` refuse to write to
 an output file that already exists on the host (error
 `Output file '...' already exists. Use --overwrite to replace it.`,
-exit code 1). The `--overwrite` option allows the file to be replaced.
+exit code 1). The `--overwrite` option allows the file to be replaced,
+except for the disk image being read.
 It does not apply to `get --all`, where name collisions are handled by
 `--on-duplicate`.
 

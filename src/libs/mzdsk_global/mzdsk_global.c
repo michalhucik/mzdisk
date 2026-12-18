@@ -24,6 +24,7 @@
  */
 
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -274,7 +275,9 @@ en_MZDSK_RES mzdsk_disc_open ( st_MZDSK_DISC *disc, char *filename, en_FILE_DRIV
  * 1. Uvolní pravidla stop
  * 2. Uvolní cache buffer
  * 3. Zavře handler a uvolní handler i driver
- * 4. Vynuluje celou strukturu disc
+ * 4. Přestane vést obnovovací kopii (soubor kopie zůstane na disku)
+ *    a uvolní `rescue_target`
+ * 5. Vynuluje celou strukturu disc
  *
  * @param disc Ukazatel na strukturu disku. Může být NULL (NOP).
  *
@@ -324,6 +327,10 @@ void mzdsk_disc_close ( st_MZDSK_DISC *disc ) {
             free ( driver );
         }
     }
+
+    /* Obnovovací kopii jen přestaneme vést; soubor zůstává na disku. */
+    generic_driver_rescue_forget ( &disc->rescue );
+    free ( disc->rescue_target );
 
     /* Vynulování celé struktury */
     memset ( disc, 0, sizeof ( st_MZDSK_DISC ) );
@@ -381,6 +388,26 @@ en_MZDSK_RES mzdsk_disc_open_memory ( st_MZDSK_DISC *disc, char *filename, en_FI
         return MZDSK_RES_DSK_ERROR;
     }
 
+    return mzdsk_disc_attach_memory ( disc, handler, filename, open_mode );
+}
+
+
+/**
+ * @brief Udělá disk z obrazu DSK, který už je v paměti.
+ *
+ * @param disc Ukazatel na strukturu disku. Musí být platný (ne NULL), přepíše se.
+ * @param handler Otevřený paměťový handler s obrazem, alokovaný přes malloc() nebo generic_driver_open_memory ( NULL, ... ).
+ * @param filename Cesta, kam obraz uloží mzdsk_disc_save(). Soubor nemusí existovat.
+ * @param open_mode Režim otevření (RW nebo RO).
+ *
+ * @return MZDSK_RES_OK při úspěchu, jinak chybový kód.
+ *
+ * @post Handler vlastní disk. Při neúspěchu je disc vynulovaný a handler zavřený a uvolněný.
+ * @post Soubor `filename` funkce nečte ani nezapisuje.
+ */
+en_MZDSK_RES mzdsk_disc_attach_memory ( st_MZDSK_DISC *disc, st_HANDLER *handler, char *filename, en_FILE_DRIVER_OPEN_MODE open_mode ) {
+
+    memset ( disc, 0, sizeof ( st_MZDSK_DISC ) );
     disc->handler = handler;
 
     /*
@@ -433,33 +460,137 @@ en_MZDSK_RES mzdsk_disc_open_memory ( st_MZDSK_DISC *disc, char *filename, en_FI
 
 
 /**
- * @brief Uloží paměťový obraz disku zpět do souboru.
+ * @brief Uloží paměťový obraz disku zpět do souboru (přes obnovovací kopii).
  *
- * Zapíše obsah paměťového handleru do souboru, jehož jméno
- * bylo předáno při otevření přes mzdsk_disc_open_memory().
+ * Zapíše obsah paměťového handleru do souboru `disc->filename` přes
+ * generic_driver_save_memory_safe(): nejdřív vznikne úplná obnovovací kopie
+ * vedle souboru, pak se přepíše originál (bez zkrácení při otevření, na konci
+ * zkrácení na délku obrazu). Chybějící soubor se vytvoří
+ * (GENERIC_DRIVER_SAVE_CREATE_MISSING). Při úspěchu se kopie smaže.
+ *
+ * Kopie patří souboru `rescue_target`. Liší-li se `disc->filename` (Save As),
+ * dosavadní kopie se přestane vést (soubor zůstane na disku) a nové uložení ji
+ * nepoužije ani nesmaže. Opakované neúspěšné uložení téhož souboru knihovna
+ * řeší opětovným použitím shodné kopie.
  *
  * @param disc Ukazatel na otevřený disk (paměťový handler). Nesmí být NULL.
  *
  * @return MZDSK_RES_OK při úspěchu, MZDSK_RES_WRITE_PROTECTED pokud
- *         je disk v RO režimu, jinak chybový kód.
+ *         je disk v RO režimu, MZDSK_RES_DSK_ERROR při selhání zápisu
+ *         (errno a fáze v mzdsk_disc_save_error_detail()), jinak
+ *         MZDSK_RES_UNKNOWN_ERROR (neplatný disk, chybí filename).
  *
  * @pre Disk musí být otevřen přes mzdsk_disc_open_memory().
  * @pre disc->filename musí ukazovat na platný řetězec.
+ * @post `save_error` je po každém návratu s platným `disc` prázdný, kromě
+ *       MZDSK_RES_DSK_ERROR, kdy obsahuje popis selhání.
+ * @post Při úspěchu: `rescue.path` a `rescue_target` jsou NULL. Při
+ *       MZDSK_RES_DSK_ERROR ve fázi ORIG_* vede `rescue` úplnou kopii obrazu
+ *       z tohoto uložení a `rescue_target` = `filename`; ve fázi RESCUE_*
+ *       zůstává originál beze změny a vedená je jen případná starší kopie
+ *       z dřívějšího pokusu (viz mzdsk_disc_rescue_is_current()).
+ * @note Při selhání alokace `rescue_target` se kopie přestane vést (soubor
+ *       zůstane na disku); výsledek uložení se tím nemění.
  */
 en_MZDSK_RES mzdsk_disc_save ( st_MZDSK_DISC *disc ) {
 
-    if ( disc == NULL || disc->handler == NULL ) return MZDSK_RES_UNKNOWN_ERROR;
-    if ( disc->filename == NULL ) return MZDSK_RES_UNKNOWN_ERROR;
+    if ( disc == NULL ) return MZDSK_RES_UNKNOWN_ERROR;
+
+    /* Detail chyby popisuje jen výsledek tohoto volání (i časných návratů). */
+    disc->save_error[0] = '\0';
+
+    if ( disc->handler == NULL || disc->filename == NULL ) return MZDSK_RES_UNKNOWN_ERROR;
 
     if ( disc->handler->status & HANDLER_STATUS_READ_ONLY ) {
         return MZDSK_RES_WRITE_PROTECTED;
     }
 
-    if ( EXIT_SUCCESS != generic_driver_save_memory ( disc->handler, disc->filename ) ) {
-        return MZDSK_RES_DSK_ERROR;
+    /* Kopie patří původnímu souboru; při změně cíle ji přestaneme vést. */
+    if ( disc->rescue_target != NULL && strcmp ( disc->rescue_target, disc->filename ) != 0 ) {
+        generic_driver_rescue_forget ( &disc->rescue );
+        free ( disc->rescue_target );
+        disc->rescue_target = NULL;
     }
 
-    return MZDSK_RES_OK;
+    int ret = generic_driver_save_memory_safe ( disc->handler, disc->filename, NULL,
+                                                GENERIC_DRIVER_SAVE_CREATE_MISSING, &disc->rescue );
+
+    if ( ret == EXIT_SUCCESS ) {
+        free ( disc->rescue_target );
+        disc->rescue_target = NULL;
+        return MZDSK_RES_OK;
+    }
+
+    /* Popis selhání (fáze + errno) do bufferu disku. */
+    const char *phase = generic_driver_save_phase_name ( disc->rescue.fail_phase );
+    if ( disc->rescue.fail_errno != 0 ) {
+        snprintf ( disc->save_error, sizeof ( disc->save_error ), "%s: %s",
+                   phase, strerror ( disc->rescue.fail_errno ) );
+    } else {
+        snprintf ( disc->save_error, sizeof ( disc->save_error ), "%s", phase );
+    }
+
+    /* Vedená kopie patří tomuto souboru. */
+    if ( disc->rescue.path != NULL && disc->rescue_target == NULL ) {
+        disc->rescue_target = strdup ( disc->filename );
+        if ( disc->rescue_target == NULL ) {
+            generic_driver_rescue_forget ( &disc->rescue );
+        }
+    }
+
+    return MZDSK_RES_DSK_ERROR;
+}
+
+
+/**
+ * @brief Cesta k vedené obnovovací kopii z neúspěšného uložení.
+ *
+ * Kopie nemusí obsahovat obraz z posledního uložení (selhání ve fázi
+ * RESCUE_* nechá vést starší kopii); rozliší to mzdsk_disc_rescue_is_current().
+ *
+ * @param disc Disk (může být NULL).
+ * @return Cesta ke kopii nebo NULL, pokud žádná kopie není vedena.
+ *         Řetězec vlastní disk; platí do dalšího mzdsk_disc_save()
+ *         nebo mzdsk_disc_close().
+ */
+const char* mzdsk_disc_rescue_path ( const st_MZDSK_DISC *disc ) {
+    if ( disc == NULL ) return NULL;
+    return generic_driver_rescue_path ( &disc->rescue );
+}
+
+
+/**
+ * @brief Zjistí, zda vedená obnovovací kopie obsahuje obraz z posledního uložení.
+ *
+ * generic_driver_save_memory_safe() po selhání ve fázi RESCUE_* (i při
+ * neplatném handleru, fáze NONE) nechá vést dřívější kopii; obraz z tohoto
+ * uložení je v kopii jen po selhání ve fázi ORIG_* (kontrakt @post
+ * v generic_driver.h).
+ *
+ * @param disc Disk (může být NULL).
+ * @return true, pokud je kopie vedena a poslední zápis selhal ve fázi
+ *         ORIG_OPEN až ORIG_CLOSE; jinak false.
+ * @pre Smysl má po návratu MZDSK_RES_DSK_ERROR z mzdsk_disc_save().
+ */
+bool mzdsk_disc_rescue_is_current ( const st_MZDSK_DISC *disc ) {
+    if ( disc == NULL || disc->rescue.path == NULL ) return false;
+    return ( disc->rescue.fail_phase >= GENERIC_DRIVER_SAVE_PHASE_ORIG_OPEN &&
+             disc->rescue.fail_phase < GENERIC_DRIVER_SAVE_PHASE_COUNT );
+}
+
+
+/**
+ * @brief Anglický popis posledního selhání uložení.
+ *
+ * @param disc Disk (může být NULL).
+ * @return Text "<fáze>[: <strerror>]" z bufferu disku, NULL pokud poslední
+ *         volání mzdsk_disc_save() nevrátilo MZDSK_RES_DSK_ERROR (nebo žádné
+ *         neproběhlo). Platí do dalšího mzdsk_disc_save() nebo
+ *         mzdsk_disc_close().
+ */
+const char* mzdsk_disc_save_error_detail ( const st_MZDSK_DISC *disc ) {
+    if ( disc == NULL || disc->save_error[0] == '\0' ) return NULL;
+    return disc->save_error;
 }
 
 
@@ -469,23 +600,11 @@ en_MZDSK_RES mzdsk_disc_save ( st_MZDSK_DISC *disc ) {
 
 
 /**
- * @brief Přečte sektor z DSK obrazu s automatickou detekcí inverze.
+ * @brief Přečte sektor o dané velikosti s automatickou detekcí inverze.
  *
- * Přečte data sektoru do interního cache bufferu disc->cache.
- * Pokud sector_info_cb indikuje invertovaná data (FSMZ formát),
- * automaticky provede bitovou inverzi nad přečtenými daty.
- *
- * @param disc Ukazatel na otevřený disk. Nesmí být NULL.
- * @param track Absolutní číslo stopy.
- * @param sector ID sektoru na stopě.
- *
- * @return MZDSK_RES_OK při úspěchu - data jsou v disc->cache.
- * @return MZDSK_RES_DSK_ERROR při chybě čtení.
- *
- * @pre disc musí být úspěšně otevřený přes mzdsk_disc_open().
- * @post Při úspěchu disc->cache obsahuje data sektoru (případně deinvertovaná).
+ * Kontrakt viz mzdsk_global.h.
  */
-en_MZDSK_RES mzdsk_disc_read_sector ( st_MZDSK_DISC *disc, uint16_t track, uint16_t sector, void *dma ) {
+en_MZDSK_RES mzdsk_disc_read_sector_sized ( st_MZDSK_DISC *disc, uint16_t track, uint16_t sector, void *dma, uint16_t size ) {
 
     st_HANDLER *h = disc->handler;
     st_DRIVER *d = h->driver;
@@ -495,15 +614,11 @@ en_MZDSK_RES mzdsk_disc_read_sector ( st_MZDSK_DISC *disc, uint16_t track, uint1
      * by byl segfault. */
     if ( d == NULL ) return MZDSK_RES_DSK_ERROR;
 
-    int ret = dsk_read_sector ( h, (uint8_t) track, (uint8_t) sector, dma );
+    const uint8_t sector_info = disc->sector_info_cb ( track, sector, disc->sector_info_cb_data );
+    int ret = dsk_read_sector_sized ( h, (uint8_t) track, (uint8_t) sector, dma, size );
 
-    if ( EXIT_SUCCESS == ret ) {
-        uint8_t sector_info = disc->sector_info_cb ( track, sector, disc->sector_info_cb_data );
-
-        if ( ( sector_info & 0x80 ) == MZDSK_MEDIUM_INVERTED ) {
-            uint16_t sector_size = dsk_decode_sector_size ( sector_info & 0x03 );
-            mzdsk_invert_data ( dma, sector_size );
-        }
+    if ( EXIT_SUCCESS == ret && ( sector_info & 0x80 ) == MZDSK_MEDIUM_INVERTED ) {
+        mzdsk_invert_data ( dma, size );
     }
 
     if ( ( d->err ) || ( h->err ) ) {
@@ -519,43 +634,22 @@ en_MZDSK_RES mzdsk_disc_read_sector ( st_MZDSK_DISC *disc, uint16_t track, uint1
 
 
 /**
- * @brief Zapíše sektor do DSK obrazu s automatickou detekcí inverze.
+ * @brief Zapíše sektor o dané velikosti s automatickou detekcí inverze.
  *
- * Zapíše data z interního cache bufferu disc->cache do DSK obrazu.
- * Pokud sector_info_cb indikuje invertovaná data (FSMZ formát),
- * data se před zápisem invertují a po zápisu se vrátí do původního
- * stavu (druhá inverze).
- *
- * @param disc Ukazatel na otevřený disk. Nesmí být NULL.
- * @param track Absolutní číslo stopy.
- * @param sector ID sektoru na stopě.
- *
- * @return MZDSK_RES_OK při úspěchu.
- * @return MZDSK_RES_DSK_ERROR při chybě zápisu.
- *
- * @pre disc musí být úspěšně otevřený přes mzdsk_disc_open().
- * @pre disc->cache musí obsahovat data k zápisu.
- * @post Data jsou zapsána do DSK obrazu (případně invertovaná).
- * @post disc->cache obsahuje původní (neinvertovaná) data.
+ * Kontrakt viz mzdsk_global.h.
  */
-en_MZDSK_RES mzdsk_disc_write_sector ( st_MZDSK_DISC *disc, uint16_t track, uint16_t sector, void *dma ) {
+en_MZDSK_RES mzdsk_disc_write_sector_sized ( st_MZDSK_DISC *disc, uint16_t track, uint16_t sector, void *dma, uint16_t size ) {
 
     st_HANDLER *h = disc->handler;
     st_DRIVER *d = h->driver;
+    if ( d == NULL ) return MZDSK_RES_DSK_ERROR;
 
-    uint8_t sector_info = disc->sector_info_cb ( track, sector, disc->sector_info_cb_data );
-    uint16_t sector_size = 0;
+    const uint8_t sector_info = disc->sector_info_cb ( track, sector, disc->sector_info_cb_data );
+    const int is_inverted = ( sector_info & 0x80 ) == MZDSK_MEDIUM_INVERTED;
 
-    if ( ( sector_info & 0x80 ) == MZDSK_MEDIUM_INVERTED ) {
-        sector_size = dsk_decode_sector_size ( sector_info & 0x03 );
-        mzdsk_invert_data ( dma, sector_size );
-    }
-
-    int ret = dsk_write_sector ( h, (uint8_t) track, (uint8_t) sector, dma );
-
-    if ( ( sector_info & 0x80 ) == MZDSK_MEDIUM_INVERTED ) {
-        mzdsk_invert_data ( dma, sector_size );
-    }
+    if ( is_inverted ) mzdsk_invert_data ( dma, size );
+    int ret = dsk_write_sector_sized ( h, (uint8_t) track, (uint8_t) sector, dma, size );
+    if ( is_inverted ) mzdsk_invert_data ( dma, size );
 
     if ( d->err ) {
         return MZDSK_RES_DSK_ERROR;
@@ -779,6 +873,16 @@ en_MZDSK_NAMEVAL mzdsk_validate_83_name ( const char *input,
     }
 
     return MZDSK_NAMEVAL_OK;
+}
+
+
+int mzdsk_83_field_bad_char ( const uint8_t *field, size_t size, const char *allowed ) {
+    for ( size_t i = 0; i < size; i++ ) {
+        const uint8_t c = field[i];
+        if ( c != 0 && strchr ( allowed, c ) != NULL ) continue;
+        if ( c > 0x7E || name_char_is_forbidden ( c ) ) return c;
+    }
+    return -1;
 }
 
 

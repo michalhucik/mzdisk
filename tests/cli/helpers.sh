@@ -26,6 +26,7 @@ MZDSK_CPM="$CLI_DIR/mzdsk-cpm"
 MZDSK_MRS="$CLI_DIR/mzdsk-mrs"
 MZDSK_RAW="$CLI_DIR/mzdsk-raw"
 MZDSK_DSK="$CLI_DIR/mzdsk-dsk"
+MZDSK_QD="$CLI_DIR/mzdsk-qd"
 
 # Temp adresář pro testy
 TEST_TMPDIR=$(mktemp -d)
@@ -159,7 +160,9 @@ test_summary() {
 #
 # Historicky testy četly přímo z refdata/dsk/*.dsk. Nyní si syntetické verze
 # umí vyrobit CLI nástroji za běhu. Refdata zůstávají dostupná přes
-# USE_REFDATA=1 (spouštěno z `make test-cli-refdata`).
+# USE_REFDATA=1 (spouštěno z `make test-cli-refdata`); výjimka: MRS fixture
+# fixture_mrs_inconsistent a fixture_mrs_with_read_errors jsou vždy
+# syntetické (bug 2026-12-13-001).
 #
 # Každá fixture funkce vrací (echo) cestu k disku a nastavuje metadata
 # proměnné (počty, typ inkonzistence) - testy se podle nich přizpůsobí.
@@ -180,7 +183,7 @@ make_mzf() {
         | dd of="$out" bs=1 seek=18 conv=notrunc 2>/dev/null
     printf '\x00\x12' | dd of="$out" bs=1 seek=20 conv=notrunc 2>/dev/null
     printf '\x00\x12' | dd of="$out" bs=1 seek=22 conv=notrunc 2>/dev/null
-    dd if=/dev/urandom bs="$size" count=1 2>/dev/null >> "$out"
+    head -c "$size" /dev/urandom >> "$out"
 }
 
 
@@ -205,11 +208,12 @@ _build_fsmz_dups_fixture() {
     # Slot 0 = rezervovaný, slot 1 = první soubor (FA), ..., slot 6 = FF.
     # Přepíšeme fname slotu 2 (FB -> FA) a slotu 4 (FD -> FC) => 2 páry duplicit.
     local sec="$TEST_TMPDIR/_fx_fsmz_dir.bin"
-    "$MZDSK_RAW" --noinv "$out" get "$sec" --track 0 --sector 1 --sectors 1 \
+    # automatický režim mzdsk-raw invertuje stopu 16x256 B (data jako je vidí počítač)
+    "$MZDSK_RAW" "$out" get "$sec" --track 0 --sector 1 --sectors 1 \
         >/dev/null 2>&1 || return 1
     printf 'FA\x0d' | dd of="$sec" bs=1 seek=$((2*32 + 1)) count=3 conv=notrunc 2>/dev/null
     printf 'FC\x0d' | dd of="$sec" bs=1 seek=$((4*32 + 1)) count=3 conv=notrunc 2>/dev/null
-    "$MZDSK_RAW" --noinv "$out" put "$sec" --track 0 --sector 1 --sectors 1 \
+    "$MZDSK_RAW" "$out" put "$sec" --track 0 --sector 1 --sectors 1 \
         >/dev/null 2>&1 || return 1
     rm -f "$sec"
     return 0
@@ -322,16 +326,13 @@ fixture_fsmz_with_dups() {
 
 ## fixture_mrs_inconsistent
 ## MRS disk s FAT vs. dir bsize inkonzistencí, kterou defrag dokáže opravit.
-## V syntetické variantě je inkonzistence vyrobená snížením bsize v adresáři.
-## V refdata má disk navíc scénář s "skrytým 3. FAT sektorem" (viz fsmrs_defrag),
-## díky čemuž defrag opraví i soubory, které by jinak vypadaly jako unreadable.
+## Inkonzistence je vyrobená snížením bsize v adresáři. Disk je vždy syntetický,
+## i s USE_REFDATA=1: refdata/dsk/mrs.dsk je dnes konzistentní (Files (FAT)
+## = Files (dir), bez varování "run defrag"), takže vlastnost nemá
+## (bug 2026-12-13-001).
 ## Nastavuje globál:
 ##   FIXTURE_MRS_DSK  - cesta k disku
 fixture_mrs_inconsistent() {
-    if [ "${USE_REFDATA:-0}" = "1" ]; then
-        FIXTURE_MRS_DSK="$REFDATA_DIR/mrs.dsk"
-        return 0
-    fi
     local out="$TEST_TMPDIR/_fixture_mrs_inconsistent.dsk"
     if [ ! -f "$out" ]; then
         _build_mrs_inconsistent_fixture "$out" || return 1
@@ -344,14 +345,11 @@ fixture_mrs_inconsistent() {
 ## fixture_mrs_with_read_errors
 ## MRS disk s několika neporušenými soubory a několika nečitelnými
 ## (bsize=1, ale FAT říká 0 bloků - `fsmrs_read_file` selže).
-## Refdata sdílí tuto vlastnost se základním mrs.dsk.
+## Disk je vždy syntetický, i s USE_REFDATA=1: refdata/dsk/mrs.dsk nečitelné
+## soubory nemá (`get --all` vrací 0), viz bug 2026-12-13-001.
 ## Nastavuje globál:
 ##   FIXTURE_MRS_ERR_DSK  - cesta k disku
 fixture_mrs_with_read_errors() {
-    if [ "${USE_REFDATA:-0}" = "1" ]; then
-        FIXTURE_MRS_ERR_DSK="$REFDATA_DIR/mrs.dsk"
-        return 0
-    fi
     local out="$TEST_TMPDIR/_fixture_mrs_read_errors.dsk"
     if [ ! -f "$out" ]; then
         _build_mrs_read_errors_fixture "$out" || return 1

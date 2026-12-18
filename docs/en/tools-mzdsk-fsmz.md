@@ -1,6 +1,6 @@
 # mzdsk-fsmz - FSMZ Filesystem Tool (MZ-BASIC)
 
-Tool version: 1.14.3. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
+Tool version: 1.15.3. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
 
 > **Disclaimer:** Always work on a copy of your DSK image, never on the
 > original. The author provides no warranty and accepts no liability for
@@ -22,9 +22,16 @@ the file area starting at the block specified by DINFO (typically block 48).
 `set`, `format`, `repair`, `defrag`, `put-block`, `boot put/clear/bottom/mini/over`,
 `boot` with `--fstrt`/`--fexec`/`--ftype`/`--name`)
 are atomic - the entire DSK image is loaded into memory, operations run in
-RAM, and the result is flushed back in a single write only after successful
-completion. If an operation fails midway, the original file is left
-unchanged. Keeping backups for critical data is still recommended -
+RAM, and the result is saved back only after
+successful completion. If an operation fails midway, the original file is
+left unchanged. Saving takes two steps: first a complete rescue copy
+`<name>.rescue-YYYYMMDD-HHMMSS.<ext>` is written next to the image, only then
+is the original overwritten (and truncated to the image length at the end);
+after success the copy is deleted. The image is therefore written twice and
+the volume needs free space for its second copy. When saving fails, the tool
+exits with an error and prints the path of the copy holding the modified
+image, which stays on disk; if creating the copy already fails, the original
+is left unchanged. Keeping backups for critical data is still recommended -
 completed changes are irreversible.
 
 ## Usage
@@ -63,7 +70,7 @@ Options can be placed before the DSK file or between the DSK file and the comman
 | `set <name> [--fstrt HEX] [--fexec HEX] [--ftype HEX]` | Update STRT/EXEC/ftype of existing file by name |
 | `set --id N [--fstrt HEX] [--fexec HEX] [--ftype HEX]` | Update STRT/EXEC/ftype of existing file by ID |
 | `boot` | Show bootstrap info (with type classification) |
-| `boot [--fstrt HEX] [--fexec HEX] [--ftype HEX] [--name NAME]` | Update bootstrap header fields and show info |
+| `boot [--fstrt HEX] [--fexec HEX] [--ftype 03] [--name NAME]` | Update bootstrap header fields and show info; the type can only be 03 |
 | `boot put <mzf>` | Install normal bootstrap from MZF |
 | `boot get <mzf>` | Extract bootstrap to MZF |
 | `boot clear` | Clear bootstrap |
@@ -84,7 +91,7 @@ Options can be placed before the DSK file or between the DSK file and the comman
 |--------|--------|---------|-------------|
 | `--ipldisk` | - | off | Use IPLDISK extended directory (127 entries instead of 63) |
 | `--ro` | - | off | Open disk image in read-only mode |
-| `--overwrite` | - | off | Allow `get` and `get-block` to overwrite an existing output file |
+| `--overwrite` | - | off | Allow `get`, `get-block` and `boot get` to overwrite an existing output file |
 | `--yes`, `-y` | - | off | Skip the interactive confirmation prompt of `format` and `defrag` |
 | `--output FMT` | text\|json\|csv | text | Output format (text, json, csv) |
 | `-o FMT` | text\|json\|csv | text | Short for --output |
@@ -136,10 +143,11 @@ Available modes:
 only. Selects the Sharp MZ character set conversion for the hexdump ASCII
 column. Mode meanings are the same as for --charset, see above.
 
-**--overwrite** - By default `get` and `get-block` refuse to write to
+**--overwrite** - By default `get`, `get-block` and `boot get` refuse to write to
 an output file that already exists on the host (error
 `Output file '...' already exists. Use --overwrite to replace it.`,
-exit code 1). The `--overwrite` option allows the file to be replaced.
+exit code 1). The `--overwrite` option allows the file to be replaced,
+except for the disk image being read.
 It does not apply to `get --all`, where name collisions are handled by
 `--on-duplicate`.
 
@@ -169,6 +177,11 @@ mzdsk-fsmz [options] <image.dsk> dir [--type T]
 The optional `--type T` filter shows only files with the given ftype
 (hex value, e.g. 01 for OBJ).
 
+The block count in the `dir` and `file` listings (text and `block_count` in
+JSON/CSV) follows the actual layout: chain blocks for a 03h file, the index
+block plus 16 blocks per segment for a 04h file. For a 04h file the size is
+the number of records; the text listing shows it as "N records".
+
 ### Example
 
 ```bash
@@ -182,7 +195,7 @@ Output:
 FSMZ Disk info:
 	Total disk size: 2048 blocks ( 512 kB )
 	Used: 123 blocks ( 30 kB )
-	Free: 1925 blocks ( 481 kB )
+	Free: 1924 blocks ( 481 kB )
 
 
 FSMZ Read directory items:
@@ -198,6 +211,11 @@ id = 1 - "ZAPIS DAT"
 
 COUNT ITEMS: 2
 ```
+
+`Free` is `blocks - used` from DINFO, the same as `DIR` in the disk BASIC:
+BASIC never uses the block numbered `blocks` (block 2047 on a 2 x 80 track
+disk), so it is not counted. Whether a file fits is decided by the bitmap,
+not by `used`.
 
 The file type is printed as the numeric `ftype` value (e.g. `0x03`),
 not as a mnemonic. See [chtype](#chtype---change-file-type) for the
@@ -249,6 +267,23 @@ mzdsk-fsmz [options] <image.dsk> get --id N <mzf>
 
 The output MZF file is a required argument.
 
+The data are read according to the actual file layout (the same as for `era`):
+
+- a type 03h file (BSD) along its chain of blocks; the MZF body contains
+  only the data (254 B from each block, without the links in bytes
+  254-255), `fsize` is the data length,
+- a type 04h file (BRD) as records 1 to N of 32 B each, following the index
+  (N = `fsize` in the directory); the MZF body has N x 32 B and the MZF
+  header `fsize` is this length, not the number of records. Records never
+  written are filled with spaces (0x20). A file with more than 2047
+  records does not fit into an MZF (at most 65535 B) and `get` fails,
+- other types as a contiguous run from the first block.
+
+When a 03h or 04h file has no usable chain or index (e.g. it was stored
+contiguously by an older version of the tool, or it is a contiguous copy
+with stale links), the contiguous run is exported and a warning is printed. When a block of the file cannot be read,
+`get` fails.
+
 ### Example
 
 Extract a file by name:
@@ -279,7 +314,7 @@ mzdsk-fsmz [options] <image.dsk> get --all <directory> [--on-duplicate MODE]
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--on-duplicate MODE` | rename | Handling of duplicate output filenames: `rename` (append `~2`, `~3`, ... before `.mzf`), `overwrite` (overwrite existing), `skip` (skip with a warning on stderr). |
+| `--on-duplicate MODE` | rename | Handling of duplicate output filenames: `rename` (append `~2`, `~3`, ... before `.mzf`), `overwrite` (overwrite existing, but never the disk image being read), `skip` (skip with a warning on stderr). |
 
 The FSMZ filesystem allows two files with the same name in the
 directory (see e.g. `refdata/dsk/basic.dsk`). Without an explicit strategy
@@ -295,7 +330,10 @@ mzdsk-fsmz mydisk.dsk get --all export/ --on-duplicate overwrite
 ```
 
 After completion, a summary is printed on stdout: number of extracted,
-renamed and skipped files.
+renamed, skipped and failed files. A file that cannot be exported
+(unreadable block, a 04h file with more than 65535 B of data, write error)
+is left out after its error is printed and the export continues; when at
+least one file failed, the command exits with a non-zero code.
 
 ---
 
@@ -303,7 +341,18 @@ renamed and skipped files.
 
 Writes an MZF file (128 B header + data) onto the DSK image. The filename
 and metadata (type, load address, exec address) are taken from the MZF
-header. The file is stored as a contiguous sequence of allocation blocks.
+header. The layout on the disk follows the file type, as in the disk BASIC:
+
+- type 03h (BSD) as a chain of blocks: each block holds 254 B of data and
+  a link to the next block in bytes 254-255 (0 = end); blocks are taken
+  first-free (the chain skips holes); a file whose data length is
+  a multiple of 254 B gets one more, empty block,
+- type 04h (BRD) as an index block (first free) and a segment of 16
+  contiguous blocks for every 128 records; the MZF body must be a multiple
+  of 32 B (32-byte records, the `get` convention) and the directory gets the
+  number of records. When there are no 16 contiguous free blocks for
+  a segment, `put` fails with an out-of-space error,
+- other types as a contiguous sequence of allocation blocks.
 
 ```
 mzdsk-fsmz [options] <image.dsk> put <mzf>
@@ -315,10 +364,14 @@ Before writing, the MZF file is validated:
 
 - Minimum size 128 B (MZF header size). Smaller files are rejected
   with "too small to be an MZF file".
-- Presence of the filename terminator (0x0D) in the fname field.
+- The filename terminator (0x0D) at the end of the fname field is not
+  checked: if it is missing from the file, the tool adds it when reading the
+  header.
 - Consistency of the `fsize` field with the available data size
   (header + body must not exceed file size). Otherwise "File size
   does not match fsize field".
+- For type 04h, `fsize` must be a multiple of 32 B. Otherwise "BASIC random
+  access file (type 04) must contain whole 32-byte records".
 
 If validation fails, the command aborts with a non-zero exit code and
 the disk image is left untouched.
@@ -334,8 +387,19 @@ mzdsk-fsmz mydisk.dsk put loader.mzf
 
 ## era - Delete File
 
-Deletes a file from the disk image. Sets the directory entry's file type to 0
-and releases allocated blocks in the DINFO bitmap.
+Deletes a file from the disk image. Sets the directory entry's file type to 0,
+releases allocated blocks in the DINFO bitmap and decreases the `used`
+counter by their number. BASIC data files are released according to their
+actual layout: a type 03h file (BSD) along its chain of linked blocks,
+a type 04h file (BRD) as its index block plus all its 16-block segments.
+When the chain or index does not match the layout written by the disk BASIC
+(e.g. a 03h file stored contiguously without links by an older version of
+the tool), or when its blocks are
+claimed by another file, the contiguous run given by the file size is
+released, as for any other file. A block that also belongs to another file
+or to the bootstrap is never released. When any 03h or 04h file cannot be
+read (another one or the deleted one), the entry is deleted but its blocks
+stay allocated (space may be lost, data is not).
 
 If the file has the `locked` flag set, the operation fails with
 "File is locked" by default. To delete a locked file, use the `--force`
@@ -479,7 +543,7 @@ Displays or modifies the IPLPRO block (block 0) and DINFO block (block 15).
 | Subcommand | Description |
 |------------|-------------|
 | `boot` | Show bootstrap info (with type classification) |
-| `boot [--fstrt HEX] [--fexec HEX] [--ftype HEX] [--name NAME]` | Update bootstrap header fields and show info |
+| `boot [--fstrt HEX] [--fexec HEX] [--ftype 03] [--name NAME]` | Update bootstrap header fields and show info; the type can only be 03 |
 | `boot put <mzf>` | Install normal bootstrap from MZF |
 | `boot get <mzf>` | Extract bootstrap to MZF |
 | `boot clear` | Clear bootstrap |
@@ -490,7 +554,7 @@ Displays or modifies the IPLPRO block (block 0) and DINFO block (block 15).
 
 ```
 mzdsk-fsmz [options] <image.dsk> boot
-mzdsk-fsmz [options] <image.dsk> boot [--fstrt HEX] [--fexec HEX] [--ftype HEX] [--name NAME]
+mzdsk-fsmz [options] <image.dsk> boot [--fstrt HEX] [--fexec HEX] [--ftype 03] [--name NAME]
 mzdsk-fsmz [options] <image.dsk> boot put <mzf>
 mzdsk-fsmz [options] <image.dsk> boot get <mzf>
 mzdsk-fsmz [options] <image.dsk> boot clear
@@ -534,7 +598,7 @@ update, analogous to the `set` command for directory files.
 |--------|-------------|
 | `--fstrt HEX` | New Z80 start (load) address (0x0000-0xFFFF) |
 | `--fexec HEX` | New Z80 exec address (0x0000-0xFFFF) |
-| `--ftype HEX` | New bootstrap type (0x01-0xFF; 0x00 is rejected) |
+| `--ftype HEX` | Bootstrap type; only `03` is accepted, the ROM boots no other type |
 | `--name NAME` | New bootstrap name (max 12 ASCII characters) |
 
 At least one option must be supplied; otherwise the command only shows info.
@@ -624,7 +688,16 @@ Fully reinitializes the DINFO block:
 - `farea` is reset to the default value (`FSMZ_DEFAULT_FAREA_BLOCK`),
 - `blocks` (total block count) is derived from the DSK image geometry,
 - the allocation bitmap and the `used` counter are rebuilt from the
-  current directory contents and the bootstrap, if any.
+  current directory contents and the bootstrap, if any; `used` = `farea`
+  + the number of allocated blocks in the bitmap. BASIC data files (types
+  03h and 04h) are counted by their actual layout, as with `era`. The original
+  bitmap serves as a hint: a file with a valid chain or index allocates its
+  whole chain, and of the contiguous run given by its size only the blocks
+  that were already allocated. When the original bitmap does not match the
+  directory (it lacks blocks the files certainly occupy, e.g. after being
+  zeroed), the whole contiguous run is allocated.
+  When a data block cannot be read, all blocks of the original bitmap stay
+  allocated.
 
 After `repair` the DINFO is consistent with the DSK geometry even when
 the whole DINFO block had been overwritten with random data.
@@ -646,6 +719,12 @@ mzdsk-fsmz mydisk.dsk repair
 Defragments the file area by moving files so they occupy contiguous blocks
 starting from the beginning of the file area. This maximizes the largest
 available contiguous free space for new files.
+
+BASIC data files keep their layout: a 03h file stays a chain and a 04h file
+an index with segments; the links and index entries are recomputed for the
+new blocks. A 03h or 04h file without a valid chain or index is moved
+contiguously with its content unchanged. When a data block cannot be read,
+`defrag` fails before formatting and the disk is left unchanged.
 
 ```
 mzdsk-fsmz [options] <image.dsk> defrag

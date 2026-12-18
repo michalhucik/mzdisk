@@ -1,15 +1,12 @@
 /**
  * @file panel_cpm.c
- * @brief Naplnění datového modelu CP/M adresáře, souborové operace a alloc mapa.
+ * @brief Naplnění datového modelu CP/M adresáře a souborové operace.
  *
- * Implementuje panel_cpm_load() - načtení directory listingu, sestavení
- * alokační bitmapy a per-blokového vlastnictví (block_owner[]). Dále
- * souborové operace Get/Put/Delete/Rename/atributy volající knihovnu
- * mzdsk_cpm.
- *
- * Per-blokové vlastnictví se sestavuje čtením raw adresářových položek
- * a parsováním jejich alokačních polí (8-bit nebo 16-bit čísla bloků
- * podle DSM). Adresářové bloky se identifikují z AL0/AL1 bitmapy v DPB.
+ * Implementuje panel_cpm_load() - načtení directory listingu - a souborové
+ * operace Get/Put/Delete/Rename/atributy volající knihovnu mzdsk_cpm,
+ * viditelnost řádků (filtr jména a usera) a panel_cpm_reveal() pro
+ * "Show in Directory" z Block Map. Vlastníky bloků a mapu disku počítá
+ * od dávky D4 jen model Block Map (panel_map.c).
  *
  * @par Licence:
  * GNU General Public License v3 (GPLv3)
@@ -18,145 +15,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include "panel_cpm.h"
+#include "cpm_names.h"
 #include "libs/mzdsk_cpm/mzdsk_cpm_mzf.h"
+#include "dialogs.h"
+#include "i18n.h"
 
 
-/**
- * @brief Extrahuje jméno souboru z raw adresářové položky.
- *
- * Kopíruje fname[0..7] s ořezáním koncových mezer, null-terminuje.
- *
- * @param entry Raw adresářová položka.
- * @param name Výstupní buffer (min 9 bajtů).
- */
-static void extract_raw_filename ( const st_MZDSK_CPM_DIRENTRY *entry, char *name )
-{
-    int len = 8;
-    while ( len > 0 && entry->fname[len - 1] == 0x20 ) len--;
-    for ( int i = 0; i < len; i++ ) {
-        uint8_t c = entry->fname[i];
-        name[i] = ( c >= 0x20 && c <= 0x7E ) ? (char) c : ' ';
-    }
-    name[len] = '\0';
-}
-
-
-/**
- * @brief Extrahuje příponu z raw adresářové položky.
- *
- * Kopíruje ext[0..2] s maskováním bitu 7 (atributy) a ořezáním
- * koncových mezer, null-terminuje.
- *
- * @param entry Raw adresářová položka.
- * @param ext Výstupní buffer (min 4 bajty).
- */
-static void extract_raw_extension ( const st_MZDSK_CPM_DIRENTRY *entry, char *ext )
-{
-    int len = 3;
-    while ( len > 0 && ( entry->ext[len - 1] & 0x7F ) == 0x20 ) len--;
-    for ( int i = 0; i < len; i++ ) {
-        uint8_t c = entry->ext[i] & 0x7F;
-        ext[i] = ( c >= 0x20 && c <= 0x7E ) ? (char) c : ' ';
-    }
-    ext[len] = '\0';
-}
-
-
-/**
- * @brief Najde index souboru v poli files[] odpovídající raw dir entry.
- *
- * Porovnává user, filename a extension (po maskování atributových bitů).
- *
- * @param data Datový model s naplněným files[].
- * @param user Číslo uživatele z raw entry.
- * @param fname Extrahované jméno (null-terminated).
- * @param ext Extrahovaná přípona (null-terminated).
- * @return Index do files[] při nalezení, -1 pokud nenalezeno.
- */
-static int find_file_index ( const st_PANEL_CPM_DATA *data, uint8_t user,
-                              const char *fname, const char *ext )
-{
-    for ( int i = 0; i < data->file_count; i++ ) {
-        if ( data->files[i].user == user &&
-             strcmp ( data->files[i].filename, fname ) == 0 &&
-             strcmp ( data->files[i].extension, ext ) == 0 ) {
-            return i;
-        }
-    }
-    return -1;
-}
-
-
-/**
- * @brief Sestaví block_owner[] pole z raw adresářových položek.
- *
- * Pro každý alokační blok určí vlastníka:
- * - PANEL_CPM_BLOCK_FREE pro neobsazené bloky
- * - PANEL_CPM_BLOCK_DIR pro adresářové bloky (z AL0/AL1)
- * - index do files[] pro souborové bloky
- *
- * @param data Datový model (vstup: files[], dpb; výstup: block_owner[]).
- * @param disc Otevřený disk pro čtení raw adresáře.
- */
-static void build_block_ownership ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc )
-{
-    uint16_t total = data->dpb.dsm + 1;
-    if ( total > PANEL_CPM_MAX_BLOCKS ) total = PANEL_CPM_MAX_BLOCKS;
-
-    /* inicializace na FREE */
-    for ( uint16_t i = 0; i < total; i++ ) {
-        data->block_owner[i] = PANEL_CPM_BLOCK_FREE;
-    }
-
-    /* označit adresářové bloky z AL0/AL1 */
-    uint16_t al = ( (uint16_t) data->dpb.al0 << 8 ) | data->dpb.al1;
-    for ( int b = 0; b < 16 && b < (int) total; b++ ) {
-        if ( al & ( 0x8000u >> b ) ) {
-            data->block_owner[b] = PANEL_CPM_BLOCK_DIR;
-        }
-    }
-
-    /* přečíst raw adresář a mapovat bloky na soubory */
-    st_MZDSK_CPM_DIRENTRY raw_entries[256];
-    int raw_count = mzdsk_cpm_read_raw_directory ( disc, &data->dpb, raw_entries, 256 );
-    if ( raw_count <= 0 ) return;
-
-    for ( int i = 0; i < raw_count; i++ ) {
-        if ( raw_entries[i].user == MZDSK_CPM_DELETED_ENTRY ) continue;
-        if ( raw_entries[i].user > 15 ) continue;
-
-        /* extrahovat jméno a příponu */
-        char fname[9], ext[4];
-        extract_raw_filename ( &raw_entries[i], fname );
-        extract_raw_extension ( &raw_entries[i], ext );
-
-        int file_idx = find_file_index ( data, raw_entries[i].user, fname, ext );
-        if ( file_idx < 0 ) continue;
-
-        /* zpracovat alokační bloky */
-        if ( data->dpb.dsm <= 255 ) {
-            /* 8-bitová čísla bloků (16 slotů) */
-            for ( int b = 0; b < 16; b++ ) {
-                uint8_t blk = raw_entries[i].alloc[b];
-                if ( blk == 0 ) continue;
-                if ( blk <= data->dpb.dsm && blk < total ) {
-                    data->block_owner[blk] = (uint16_t) file_idx;
-                }
-            }
-        } else {
-            /* 16-bitová čísla bloků (8 slotů, LE) */
-            for ( int b = 0; b < 8; b++ ) {
-                uint16_t blk = (uint16_t) raw_entries[i].alloc[b * 2]
-                             | ( (uint16_t) raw_entries[i].alloc[b * 2 + 1] << 8 );
-                if ( blk == 0 ) continue;
-                if ( blk <= data->dpb.dsm && blk < total ) {
-                    data->block_owner[blk] = (uint16_t) file_idx;
-                }
-            }
-        }
-    }
-}
+_Static_assert ( PANEL_CPM_MAX_FILES <= PANEL_DIR_MAX_ROWS, "model adresáře musí pojmout všechny CP/M soubory" );
 
 
 void panel_cpm_load ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc, st_MZDSK_DETECT_RESULT *detect )
@@ -166,9 +33,21 @@ void panel_cpm_load ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc, st_MZDSK_DET
     char saved_msg[512];
     if ( had_error ) strncpy ( saved_msg, data->error_msg, sizeof ( saved_msg ) );
     int saved_filter_user = data->filter_user;
+    /* filtr jména, dočasný detail úzkého okna a stav dialogů přežijí načtení disku */
+    char saved_filter[PANEL_DIR_FILTER_MAX];
+    memcpy ( saved_filter, data->dir.filter, sizeof ( saved_filter ) );
+    st_PANEL_CPM_DLG saved_dlg = data->dlg;
+    const bool saved_narrow_on = data->dir.detail_narrow_on;
 
+    /* rozpracovaný hromadný Get končí: memset by buffer jen zapomněl (únik) */
+    free ( data->bulk_get.shared_buf );
     memset ( data, 0, sizeof ( *data ) );
-    data->detail_index = -1;
+    panel_dir_init ( &data->dir );
+    memcpy ( data->dir.filter, saved_filter, sizeof ( saved_filter ) );
+    data->dir.filter[sizeof ( saved_filter ) - 1] = '\0';
+    /* dočasné zapnutí detailu v úzkém okně končí až rozšířením okna, ne zápisem na disk */
+    data->dir.detail_narrow_on = saved_narrow_on;
+    data->dlg = saved_dlg;
     data->filter_user = saved_filter_user;
 
     /* uložit kopii DPB a formátu pro souborové operace */
@@ -184,16 +63,9 @@ void panel_cpm_load ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc, st_MZDSK_DET
         return;
     }
 
-    /* sanitizace jmen - nahradit znaky mimo 0x20-0x7E mezerou */
+    /* sanitizace jmen sdílená s klíčem souboru Block Map (panel_cpm_reveal()) */
     for ( int i = 0; i < data->file_count; i++ ) {
-        for ( int j = 0; data->files[i].filename[j]; j++ ) {
-            uint8_t c = (uint8_t) data->files[i].filename[j];
-            if ( c < 0x20 || c > 0x7E ) data->files[i].filename[j] = ' ';
-        }
-        for ( int j = 0; data->files[i].extension[j]; j++ ) {
-            uint8_t c = (uint8_t) data->files[i].extension[j];
-            if ( c < 0x20 || c > 0x7E ) data->files[i].extension[j] = ' ';
-        }
+        cpm_names_sanitize ( &data->files[i] );
     }
 
     switch ( detect->cpm_format ) {
@@ -203,21 +75,15 @@ void panel_cpm_load ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc, st_MZDSK_DET
         case MZDSK_CPM_FORMAT_HD:
             strncpy ( data->preset_name, "HD (Lucky-Soft)", sizeof ( data->preset_name ) );
             break;
+        case MZDSK_CPM_FORMAT_PCPM80:
+            strncpy ( data->preset_name, "P-CP/M80 (Sharp)", sizeof ( data->preset_name ) );
+            break;
+        case MZDSK_CPM_FORMAT_PCPM80_10:
+            strncpy ( data->preset_name, "P-CP/M80 10x512 (Sharp)", sizeof ( data->preset_name ) );
+            break;
         default:
             strncpy ( data->preset_name, "Custom", sizeof ( data->preset_name ) );
             break;
-    }
-
-    /* sestavit alokační mapu a block ownership */
-    en_MZDSK_RES alloc_res = mzdsk_cpm_get_alloc_map ( disc, &data->dpb, &data->alloc_map );
-    if ( alloc_res == MZDSK_RES_OK ) {
-        build_block_ownership ( data, disc );
-        data->alloc_loaded = true;
-    }
-
-    /* Statistika obsazení directory slotů (total/used/free/blocked). */
-    if ( mzdsk_cpm_get_dir_stats ( disc, &data->dpb, &data->dir_stats ) == MZDSK_RES_OK ) {
-        data->dir_stats_loaded = true;
     }
 
     data->is_loaded = true;
@@ -261,9 +127,9 @@ en_MZDSK_RES panel_cpm_get_file_with_buffer ( st_MZDSK_DISC *disc, const st_MZDS
     if ( !fp ) return MZDSK_RES_DSK_ERROR;
 
     size_t written = fwrite ( buffer, 1, bytes_read, fp );
-    fclose ( fp );
+    const bool closed = ( fclose ( fp ) == 0 );  /* plný svazek se může ohlásit až tady */
 
-    return ( written == bytes_read ) ? MZDSK_RES_OK : MZDSK_RES_DSK_ERROR;
+    return ( closed && written == bytes_read ) ? MZDSK_RES_OK : MZDSK_RES_DSK_ERROR;
 }
 
 
@@ -367,10 +233,10 @@ en_MZDSK_RES panel_cpm_get_file_mzf ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DP
     }
 
     size_t written = fwrite ( mzf_data, 1, mzf_size, fp );
-    fclose ( fp );
+    const bool closed = ( fclose ( fp ) == 0 );  /* plný svazek se může ohlásit až tady */
     free ( mzf_data );
 
-    return ( written == mzf_size ) ? MZDSK_RES_OK : MZDSK_RES_DSK_ERROR;
+    return ( closed && written == mzf_size ) ? MZDSK_RES_OK : MZDSK_RES_DSK_ERROR;
 }
 
 
@@ -423,10 +289,10 @@ en_MZDSK_RES panel_cpm_get_file_mzf_ex ( st_MZDSK_DISC *disc, const st_MZDSK_CPM
     }
 
     size_t written = fwrite ( mzf_data, 1, mzf_size, fp );
-    fclose ( fp );
+    const bool closed = ( fclose ( fp ) == 0 );  /* plný svazek se může ohlásit až tady */
     free ( mzf_data );
 
-    return ( written == mzf_size ) ? MZDSK_RES_OK : MZDSK_RES_DSK_ERROR;
+    return ( closed && written == mzf_size ) ? MZDSK_RES_OK : MZDSK_RES_DSK_ERROR;
 }
 
 
@@ -551,4 +417,295 @@ en_MZDSK_RES panel_cpm_set_user ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *d
 {
     return mzdsk_cpm_set_user ( disc, dpb, file->filename, file->extension,
                                  file->user, new_user );
+}
+
+
+void panel_cpm_dlg_release ( st_PANEL_CPM_DATA *data )
+{
+    if ( !data ) return;
+    free ( data->bulk_get.shared_buf );
+    memset ( &data->bulk_get, 0, sizeof ( data->bulk_get ) );
+    memset ( &data->dlg, 0, sizeof ( data->dlg ) );
+    data->dlg.rename_index = -1;
+}
+
+
+void panel_cpm_dir_update ( st_PANEL_CPM_DATA *data )
+{
+    bool match[PANEL_CPM_MAX_FILES];
+    int n = data->file_count;
+    if ( n < 0 ) n = 0;
+    if ( n > PANEL_CPM_MAX_FILES ) n = PANEL_CPM_MAX_FILES;
+
+    for ( int i = 0; i < n; i++ ) {
+        const st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[i];
+        char name[32];
+        cpm_names_key_name ( f, name, sizeof ( name ) );
+        match[i] = ( data->filter_user < 0 || f->user == (uint8_t) data->filter_user )
+                   && panel_dir_name_match ( data->dir.filter, name );
+    }
+    panel_dir_update_visible ( &data->dir, data->selected, n, match );
+}
+
+
+bool panel_cpm_reveal ( st_PANEL_CPM_DATA *data, int user, const char *name )
+{
+    if ( !data || !name || user < 0 || user > 15 ) return false;
+    int n = data->file_count;
+    if ( n > PANEL_CPM_MAX_FILES ) n = PANEL_CPM_MAX_FILES;
+
+    int row = -1;
+    for ( int i = 0; i < n; i++ ) {
+        if ( data->files[i].user != (uint8_t) user ) continue;
+        char full[32];
+        cpm_names_key_name ( &data->files[i], full, sizeof ( full ) );
+        if ( strcmp ( full, name ) == 0 ) {
+            row = i;
+            break;
+        }
+    }
+    if ( row < 0 ) return false;
+
+    data->dir.filter[0] = '\0';
+    data->filter_user = user;
+    panel_cpm_dir_update ( data );
+    panel_dir_select_only ( &data->dir, data->selected, row );
+    data->dir.scroll_to_selected = true;
+    return true;
+}
+
+
+/**
+ * @brief Připojí řádek chyby souboru CP/M "JMÉNO.EXT (user N): <důvod>" do bufferu chyb.
+ *
+ * Společný tvar jména pro chyby Delete i Attributes (oprava M3 review vlny 2):
+ * jméno sanitizované cpm_names_key_name() (stejné jako klíč Block Map)
+ * a user přes přeložený msgid "%s (user %d)" (stejný jako seznam modálu
+ * Delete). User je v řádku vždy, protože adresář s filtrem "All users"
+ * může mít stejné jméno ve více userech. Řádek a důvod skládá
+ * mzdisk_dlg_append_file_error().
+ *
+ * @param err      Buffer chyb (ukončený nulou) nebo NULL (pak bez efektu).
+ * @param err_size Velikost bufferu; <= 0 = bez efektu.
+ * @param f        Soubor, u kterého operace selhala; NULL = bez efektu.
+ * @param res      Kód chyby knihovní operace souboru.
+ * @param trailing true = řádek končí '\n' (Delete); false = řádky odděluje '\n' (Attributes).
+ * @post `err` zůstane ukončený nulou; ořez po celých znacích UTF-8.
+ */
+static void cpm_err_append ( char *err, int err_size, const st_MZDSK_CPM_FILE_INFO_EX *f, en_MZDSK_RES res,
+                             bool trailing )
+{
+    if ( !err || err_size <= 0 || !f ) return;
+    char fn[16];
+    cpm_names_key_name ( f, fn, sizeof ( fn ) );
+    char who[96];
+    snprintf ( who, sizeof ( who ), _ ( "%s (user %d)" ), fn, (int) f->user );
+    (void) mzdisk_dlg_append_file_error ( err, (size_t) err_size, who, res, trailing );
+}
+
+
+int panel_cpm_delete_selected ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc, en_MZDSK_RES *first_err,
+                                char *err, int err_size )
+{
+    int failed = 0;
+    if ( first_err ) *first_err = MZDSK_RES_OK;
+    if ( err && err_size > 0 ) err[0] = '\0';
+
+    for ( int i = data->file_count - 1; i >= 0; i-- ) {
+        if ( !data->selected[i] ) continue;
+        en_MZDSK_RES res = panel_cpm_delete_file ( disc, &data->dpb, &data->files[i] );
+        if ( res == MZDSK_RES_OK ) {
+            data->selected[i] = false;
+        } else {
+            if ( failed == 0 && first_err ) *first_err = res;
+            /* každý soubor svůj důvod (dřív všechny řádky dostaly důvod první chyby) */
+            cpm_err_append ( err, err_size, &data->files[i], res, true );
+            failed++;
+        }
+    }
+    return failed;
+}
+
+
+int panel_cpm_find ( const st_PANEL_CPM_DATA *data, const char *name, const char *ext, int user )
+{
+    if ( !data || !name || !ext ) return -1;
+    for ( int i = 0; i < data->file_count; i++ ) {
+        const st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[i];
+        if ( (int) f->user == user && strcmp ( f->filename, name ) == 0 && strcmp ( f->extension, ext ) == 0 ) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+
+/**
+ * @brief Identita souboru přežívající nové načtení adresáře (indexy v files[] se mění).
+ */
+typedef struct st_CPM_ATTR_TARGET {
+    char name[9];               /**< Jméno bez přípony (jako v st_MZDSK_CPM_FILE_INFO_EX). */
+    char ext[4];                /**< Přípona. */
+    int user;                   /**< User po operaci (původní, nebo nový při úspěšné změně). */
+} st_CPM_ATTR_TARGET;
+
+
+int panel_cpm_apply_attr_form ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
+                                const st_PANEL_CPM_ATTR_FORM *f, int *writes, char *err, int err_size )
+{
+    st_CPM_ATTR_TARGET targets[PANEL_CPM_MAX_FILES];
+    int target_count = 0;
+    int failed = 0;
+    if ( err && err_size > 0 ) err[0] = '\0';
+    if ( writes ) *writes = 0;
+    if ( !data || !disc || !f ) return 0;
+
+    for ( int i = 0; i < data->file_count && i < PANEL_CPM_MAX_FILES; i++ ) {
+        if ( !data->selected[i] || !data->dir.visible[i] ) continue;
+        const st_MZDSK_CPM_FILE_INFO_EX *file = &data->files[i];
+        bool ok = true;
+        int user_after = file->user;
+
+        /* 1) atributy: stávající bity upravené třístavovými volbami */
+        uint8_t bits = 0;
+        if ( file->read_only ) bits |= MZDSK_CPM_ATTR_READ_ONLY;
+        if ( file->system ) bits |= MZDSK_CPM_ATTR_SYSTEM;
+        if ( file->archived ) bits |= MZDSK_CPM_ATTR_ARCHIVED;
+        uint8_t nbits = panel_dir_tri_apply ( bits, MZDSK_CPM_ATTR_READ_ONLY, f->ro );
+        nbits = panel_dir_tri_apply ( nbits, MZDSK_CPM_ATTR_SYSTEM, f->sys );
+        nbits = panel_dir_tri_apply ( nbits, MZDSK_CPM_ATTR_ARCHIVED, f->arc );
+        if ( nbits != bits ) {
+            en_MZDSK_RES res = panel_cpm_set_attrs ( disc, &data->dpb, file, nbits );
+            if ( res == MZDSK_RES_OK ) {
+                if ( writes ) ( *writes )++;
+            } else {
+                cpm_err_append ( err, err_size, file, res, false );
+                ok = false;
+            }
+        }
+
+        /* 2) user: jen při volbě jiného usera, než má soubor */
+        if ( f->user >= 0 && f->user <= 15 && f->user != (int) file->user ) {
+            en_MZDSK_RES res = panel_cpm_set_user ( disc, &data->dpb, file, (uint8_t) f->user );
+            if ( res == MZDSK_RES_OK ) {
+                user_after = f->user;
+                if ( writes ) ( *writes )++;
+            } else {
+                cpm_err_append ( err, err_size, file, res, false );
+                ok = false;
+            }
+        }
+
+        if ( !ok ) failed++;
+        st_CPM_ATTR_TARGET *t = &targets[target_count++];
+        snprintf ( t->name, sizeof ( t->name ), "%s", file->filename );
+        snprintf ( t->ext, sizeof ( t->ext ), "%s", file->extension );
+        t->user = user_after;
+    }
+
+    /* znovu načíst adresář a vybrat dotčené soubory (pokud jsou zobrazené) */
+    st_MZDSK_DETECT_RESULT det;
+    memset ( &det, 0, sizeof ( det ) );
+    memcpy ( &det.cpm_dpb, &data->dpb, sizeof ( det.cpm_dpb ) );
+    det.cpm_format = data->cpm_format;
+    panel_cpm_load ( data, disc, &det );
+    panel_cpm_dir_update ( data );
+    for ( int k = 0; k < target_count; k++ ) {
+        int idx = panel_cpm_find ( data, targets[k].name, targets[k].ext, targets[k].user );
+        if ( idx >= 0 && data->dir.visible[idx] ) data->selected[idx] = true;
+    }
+    return failed;
+}
+
+
+/**
+ * @brief Připíše text do logu kontroly, pokud se vejde (jinak ho zahodí).
+ *
+ * @param chk Výsledek kontroly.
+ * @param fmt printf formát.
+ * @post `chk->log` je ukončený nulou, `log_len < sizeof ( chk->log )`.
+ */
+static void check_log_append ( st_PANEL_CPM_CHECK *chk, const char *fmt, ... )
+{
+    size_t cap = sizeof ( chk->log );
+    if ( (size_t) chk->log_len >= cap - 1 ) return;
+    va_list ap;
+    va_start ( ap, fmt );
+    int n = vsnprintf ( chk->log + chk->log_len, cap - (size_t) chk->log_len, fmt, ap );
+    va_end ( ap );
+    if ( n < 0 ) return;
+    if ( (size_t) n >= cap - (size_t) chk->log_len ) {
+        chk->log_len = (int) ( cap - 1 );
+    } else {
+        chk->log_len += n;
+    }
+}
+
+
+void panel_cpm_check_extents ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc )
+{
+    st_PANEL_CPM_CHECK *chk = &data->check;
+    memset ( chk, 0, sizeof ( *chk ) );
+
+    int total_ok = 0;
+    for ( int i = 0; i < data->file_count; i++ ) {
+        const st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[i];
+        st_MZDSK_CPM_EXTENT_CHECK result;
+
+        /* jméno a příponu chce knihovna ořezané, jak je vrací výpis adresáře: se jménem doplněným mezerami
+         * nenajde žádný extent a soubor ohlásí jako v pořádku (bug 2026-12-17-020) */
+        int rc = mzdsk_cpm_check_extents ( disc, &data->dpb, f->filename, f->extension, f->user, &result );
+        if ( rc < 0 ) {
+            check_log_append ( chk, "%s.%s (U%d): read error\n", f->filename, f->extension, f->user );
+            chk->errors++;
+        } else if ( result.count > 0 ) {
+            check_log_append ( chk, "%s.%s (U%d): %d missing extent(s)\n",
+                               f->filename, f->extension, f->user, result.count );
+            chk->errors++;
+        } else {
+            total_ok++;
+        }
+    }
+
+    check_log_append ( chk, "\n--- %d file(s) checked, %d OK, %d error(s) ---\n",
+                       data->file_count, total_ok, chk->errors );
+    chk->done = true;
+    chk->report_pending = true;
+}
+
+
+bool panel_cpm_check_take_report ( st_PANEL_CPM_DATA *data, int *errors )
+{
+    if ( !data || !data->check.done || !data->check.report_pending ) return false;
+    data->check.report_pending = false;
+    if ( errors ) *errors = data->check.errors;
+    return true;
+}
+
+
+en_MZDSK_RES panel_cpm_defrag_job ( st_MZDSK_DISC *disc, const void *args,
+                                    mzdisk_bg_log_fn_t log, void *log_data )
+{
+    if ( !disc || !args ) return MZDSK_RES_INVALID_PARAM;
+    st_PANEL_CPM_DEFRAG_ARGS a;
+    memcpy ( &a, args, sizeof ( a ) );
+    return mzdsk_cpm_defrag ( disc, &a.dpb, log, log_data );
+}
+
+
+void panel_cpm_check_invalidate ( st_PANEL_CPM_DATA *data )
+{
+    if ( !data ) return;
+    memset ( &data->check, 0, sizeof ( data->check ) );
+}
+
+
+void panel_cpm_size_text ( uint64_t size, bool exact, char *out, int out_size )
+{
+    if ( !out || out_size <= 0 ) return;
+    if ( !exact && size >= 1024 ) {
+        snprintf ( out, (size_t) out_size, "%llu KB", (unsigned long long) ( size / 1024 ) );
+    } else {
+        snprintf ( out, (size_t) out_size, "%llu B", (unsigned long long) size );
+    }
 }

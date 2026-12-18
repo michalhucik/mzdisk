@@ -73,14 +73,18 @@
 #include "libs/dsk/dsk.h"
 #include "libs/dsk/dsk_tools.h"
 #include "tools/common/mzdisk_cli_version.h"
+#include "tools/common/mzdisk_cli_save.h"
 
 
 /** @brief Verze nástroje mzdsk-mrs. */
-#define MZDSK_MRS_TOOL_VERSION "2.12.1"
+#define MZDSK_MRS_TOOL_VERSION "2.12.3"
 
 
 /** @brief Globální flag `--overwrite` (audit M-16). */
 static int g_allow_overwrite = 0;
+
+/** @brief Cesta k otevřenému obrazu, kterou export nesmí přepsat (NULL před otevřením; řetězec z argv, nevlastní se). */
+static const char *g_image_path = NULL;
 
 
 /** @brief Globální flag `--yes` (audit M-17). */
@@ -112,6 +116,7 @@ static int confirm_destructive_op ( const char *op_name ) {
  */
 static int check_output_overwrite ( const char *path ) {
     if ( path == NULL || path[0] == '\0' ) return EXIT_SUCCESS;
+    if ( !mzdisk_cli_check_not_source ( g_image_path, path ) ) return EXIT_FAILURE;
     if ( g_allow_overwrite ) return EXIT_SUCCESS;
     if ( access ( path, F_OK ) == 0 ) {
         fprintf ( stderr,
@@ -967,7 +972,11 @@ static int cmd_get ( st_FSMRS_CONFIG *config, st_FSMRS_DIR_ITEM *item, const cha
         return EXIT_FAILURE;
     }
 
-    fclose ( f );
+    if ( fclose ( f ) != 0 ) {
+        fprintf ( stderr, "Error: Could not write file '%s': %s\n", output_file, strerror ( errno ) );
+        free ( data );
+        return EXIT_FAILURE;
+    }
     free ( data );
 
     printf ( "  Extracted " );
@@ -1248,6 +1257,10 @@ static int cmd_get_all ( st_FSMRS_CONFIG *config, const char *dir,
             skipped++;
             continue;
         }
+        if ( !mzdisk_cli_check_not_source ( g_image_path, path_buf ) ) {
+            errors++;
+            continue;
+        }
 
         /* Detekce přejmenování (pro statistiku) */
         char orig_path[MAX_PATH_LEN];
@@ -1358,7 +1371,12 @@ static int cmd_get_all ( st_FSMRS_CONFIG *config, const char *dir,
                 continue;
             }
 
-            fclose ( f );
+            if ( fclose ( f ) != 0 ) {
+                fprintf ( stderr, "Error: Write error to '%s': %s\n", path_buf, strerror ( errno ) );
+                free ( data );
+                errors++;
+                continue;
+            }
             free ( data );
 
             printf ( "  Extracted %s -> %s (%u blocks, %u bytes)\n",
@@ -1824,9 +1842,12 @@ static en_MZDSK_RES cmd_get_block ( st_FSMRS_CONFIG *config, uint16_t block,
              (unsigned) size, block, out_file,
              noinv ? " (raw, no inversion)" : "" );
 
-    FILE *fh = fopen ( out_file, "wb" );
-    if ( fh == NULL ) {
-        fprintf ( stderr, "Error: Could not open file '%s': %s\n", out_file, strerror ( errno ) );
+    /* Nejdřív se přečte všechno, soubor se otevře až potom: chyba čtení nesmí zničit existující soubor
+     * (bug 2026-12-17-022). */
+    const size_t total = size;
+    uint8_t *out = malloc ( total );
+    if ( out == NULL ) {
+        fprintf ( stderr, "Error: Out of memory\n" );
         return MZDSK_RES_UNKNOWN_ERROR;
     }
 
@@ -1836,7 +1857,7 @@ static en_MZDSK_RES cmd_get_block ( st_FSMRS_CONFIG *config, uint16_t block,
         size_t length = ( size >= FSMRS_SECTOR_SIZE ) ? FSMRS_SECTOR_SIZE : size;
 
         en_MZDSK_RES err = fsmrs_read_block ( config->disc, block, dma );
-        if ( err != MZDSK_RES_OK ) { fclose ( fh ); return err; }
+        if ( err != MZDSK_RES_OK ) { free ( out ); return err; }
 
         if ( !noinv ) {
             mzdsk_invert_data ( dma, FSMRS_SECTOR_SIZE );
@@ -1846,18 +1867,25 @@ static en_MZDSK_RES cmd_get_block ( st_FSMRS_CONFIG *config, uint16_t block,
         printf ( "  Block %u (track %u, sector %u): %u B\n",
                  block, ( trsec >> 8 ) & 0xff, trsec & 0xff, (unsigned) length );
 
-        if ( fwrite ( dma, 1, length, fh ) != length ) {
-            fprintf ( stderr, "Error: Could not write to file: %s\n", strerror ( errno ) );
-            fclose ( fh );
-            return MZDSK_RES_UNKNOWN_ERROR;
-        }
+        memcpy ( out + total - size, dma, length );
 
         block++;
         size -= length;
     }
 
+    FILE *fh = fopen ( out_file, "wb" );
+    if ( fh == NULL ) {
+        fprintf ( stderr, "Error: Could not open file '%s': %s\n", out_file, strerror ( errno ) );
+        free ( out );
+        return MZDSK_RES_UNKNOWN_ERROR;
+    }
+    const size_t written = fwrite ( out, 1, total, fh );
+    free ( out );
+    if ( fclose ( fh ) != 0 || written != total ) {
+        fprintf ( stderr, "Error: Could not write to file: %s\n", strerror ( errno ) );
+        return MZDSK_RES_UNKNOWN_ERROR;
+    }
     printf ( "\nDone.\n\n" );
-    fclose ( fh );
     return MZDSK_RES_OK;
 }
 
@@ -2271,6 +2299,7 @@ int main ( int argc, char *argv[] ) {
     /* Otevření DSK souboru */
     st_MZDSK_DISC disc;
     en_MZDSK_RES err;
+    g_image_path = dsk_filename;
 
     if ( is_write_op ) {
         err = mzdsk_disc_open_memory ( &disc, dsk_filename, FILE_DRIVER_OPMODE_RW );
@@ -2329,8 +2358,7 @@ int main ( int argc, char *argv[] ) {
         if ( ret == EXIT_SUCCESS ) {
             en_MZDSK_RES save_err = mzdsk_disc_save ( &disc );
             if ( save_err != MZDSK_RES_OK ) {
-                fprintf ( stderr, "Error: Could not save DSK file: %s\n",
-                          mzdsk_get_error ( save_err ) );
+                mzdisk_cli_report_save_error ( &disc, save_err );
                 ret = EXIT_FAILURE;
             }
         }
@@ -2962,7 +2990,7 @@ cleanup:
     if ( is_write_op && ret == EXIT_SUCCESS ) {
         en_MZDSK_RES save_err = mzdsk_disc_save ( &disc );
         if ( save_err != MZDSK_RES_OK ) {
-            fprintf ( stderr, "Error: Could not save DSK file: %s\n", mzdsk_get_error ( save_err ) );
+            mzdisk_cli_report_save_error ( &disc, save_err );
             ret = EXIT_FAILURE;
         }
     }

@@ -1,14 +1,18 @@
 /**
  * @file   mzf.c
  * @author Michal Hucik <hucik@ordoz.com>
- * @version 2.0.0
+ * @version 2.1.2
  * @brief  Implementace nízkoúrovňového I/O, validace a lifecycle API pro MZF formát.
  *
  * Implementace nízkoúrovňového I/O, validace a lifecycle API
  * pro MZF souborový formát. Viz mzf.h pro popis formátu.
  *
  * @par Changelog:
- * - 2026-03-14: Proběhla kompletní revize a refaktorizace. Vytvořeny unit testy.
+ * - 2026-03-14: Proběhla kompletní kontrola kódu a refaktorizace. Vytvořeny unit testy.
+ * - 2026-11-09: popisy typů souborů 02h-05h podle dokumentace BASICu 1Z-016 (2.1.1)
+ * - 2026-12-09: mzf_file_validate() kontroluje velikost i u souborového handleru
+ *   přes generic_driver_get_size() (audit M-11 z větve mzdisk 2.0.2); spojení
+ *   s větví mzdisk 2.0.x, jejíž 2.0.1 (anglické hlášky) už kopie měla (2.1.2)
  *
  * @par Licence:
  * GNU General Public License v3 (GPLv3)
@@ -65,6 +69,15 @@ static int mzf_write_word_le ( st_HANDLER *h, uint32_t offset, uint16_t w ) {
 /* ═══════════════════════════════════════════════════════════════════════
  * Konverze endianity
  * ═══════════════════════════════════════════════════════════════════════ */
+
+/** @copydoc mzf_header_swap_endianity */
+void mzf_header_swap_endianity ( st_MZF_HEADER *mzfhdr ) {
+    if ( !mzfhdr ) return;
+    mzfhdr->fsize = endianity_bswap16_LE ( mzfhdr->fsize );
+    mzfhdr->fstrt = endianity_bswap16_LE ( mzfhdr->fstrt );
+    mzfhdr->fexec = endianity_bswap16_LE ( mzfhdr->fexec );
+}
+
 
 /** @copydoc mzf_header_items_correction */
 void mzf_header_items_correction ( st_MZF_HEADER *mzfhdr ) {
@@ -167,12 +180,12 @@ const char* mzf_error_string ( en_MZF_ERROR err ) {
     switch ( err ) {
         case MZF_OK:                        return "OK";
         case MZF_ERROR_IO:                  return "I/O error";
-        case MZF_ERROR_INVALID_HEADER:      return "Invalid MZF header";
-        case MZF_ERROR_NO_FNAME_TERMINATOR: return "Missing filename terminator (0x0d)";
-        case MZF_ERROR_SIZE_MISMATCH:       return "File size does not match fsize field";
-        case MZF_ERROR_ALLOC:               return "Memory allocation failed";
+        case MZF_ERROR_INVALID_HEADER:      return "invalid MZF header";
+        case MZF_ERROR_NO_FNAME_TERMINATOR: return "missing filename terminator (0x0d)";
+        case MZF_ERROR_SIZE_MISMATCH:       return "file size does not match fsize field";
+        case MZF_ERROR_ALLOC:               return "memory allocation failed";
     }
-    return "Unknown error";
+    return "unknown error";
 }
 
 
@@ -232,29 +245,15 @@ en_MZF_ERROR mzf_file_validate ( st_HANDLER *h ) {
     en_MZF_ERROR err = mzf_header_validate ( &hdr );
     if ( err != MZF_OK ) return err;
 
-    /* Kontrola velikosti — soubor musí obsahovat minimálně header + fsize bajtů.
-     * U paměťového handleru použijeme velikost bufferu, u souborového
-     * handleru (audit M-11) fseek/ftell pro zjištění velikosti souboru. */
+    /* Kontrola velikosti - médium musí obsahovat aspoň hlavičku a fsize bajtů.
+     * Paměťový handler dá velikost bufferu, souborový délku souboru (od 2.1.2,
+     * audit M-11 z větve mzdisk; dřív se u souboru kontrola přeskakovala).
+     * Když velikost zjistit nejde, kontrola se přeskočí jako dřív. */
     uint32_t expected = MZF_HEADER_SIZE + hdr.fsize;
-    if ( h->type == HANDLER_TYPE_MEMORY ) {
-        st_HANDLER_MEMSPC *memspec = &h->spec.memspec;
-        if ( memspec->size < expected ) return MZF_ERROR_SIZE_MISMATCH;
+    uint32_t media_size;
+    if ( ( EXIT_SUCCESS == generic_driver_get_size ( h, &media_size ) ) && ( media_size < expected ) ) {
+        return MZF_ERROR_SIZE_MISMATCH;
     }
-#ifdef GENERIC_DRIVER_FILE
-    else if ( h->type == HANDLER_TYPE_FILE ) {
-        st_HANDLER_FILESPC *filespec = &h->spec.filespec;
-        if ( filespec->fh != NULL ) {
-            long cur = ftell ( filespec->fh );
-            if ( cur >= 0 && fseek ( filespec->fh, 0, SEEK_END ) == 0 ) {
-                long end = ftell ( filespec->fh );
-                fseek ( filespec->fh, cur, SEEK_SET );
-                if ( end >= 0 && (uint32_t) end < expected ) {
-                    return MZF_ERROR_SIZE_MISMATCH;
-                }
-            }
-        }
-    }
-#endif
 
     return MZF_OK;
 }

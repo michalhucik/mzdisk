@@ -302,6 +302,149 @@ static int test_detect_unknown_empty ( void )
 }
 
 
+/** @brief Sharp P-CP/M80 (40x2, 8x512, boot 16x256) s adresářem je CP/M PCPM80 (bug 2026-04-22-002). */
+static int test_detect_pcpm80_formatted ( void )
+{
+    st_MZDSK_DISC disc;
+    TEST_ASSERT_OK ( create_cpm_like_disc ( &disc, 40, 2, 8, DSK_SECTOR_SIZE_512 ) );
+
+    st_MZDSK_CPM_DPB dpb;
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_PCPM80 );
+    TEST_ASSERT ( mzdsk_cpm_format_directory ( &disc, &dpb ) == MZDSK_RES_OK, "format" );
+    const uint8_t data[300] = { 0xC3, 0x00, 0x01 };
+    TEST_ASSERT ( mzdsk_cpm_write_file ( &disc, &dpb, "PCPM", "SYS", 0, data, sizeof ( data ) ) == MZDSK_RES_OK,
+                  "write" );
+
+    st_MZDSK_DETECT_RESULT result;
+    TEST_ASSERT ( mzdsk_detect_filesystem ( &disc, &result ) == MZDSK_RES_OK, "detect" );
+    TEST_ASSERT_EQ_INT ( result.type, MZDSK_FS_CPM );
+    TEST_ASSERT_EQ_INT ( result.cpm_format, MZDSK_CPM_FORMAT_PCPM80 );
+    TEST_ASSERT_EQ_INT ( result.cpm_dpb.dsm, 155 );
+    TEST_ASSERT_EQ_INT ( result.cpm_dpb.side_map, MZDSK_CPM_SIDE_MAP_SIDE1_REVERSED );
+
+    close_disc ( &disc );
+    return 0;
+}
+
+
+/** @brief Geometrie P-CP/M80 bez platného adresáře zůstane BOOT_ONLY. */
+static int test_detect_pcpm80_garbage_dir_boot_only ( void )
+{
+    st_MZDSK_DISC disc;
+    TEST_ASSERT_OK ( create_cpm_like_disc ( &disc, 40, 2, 8, DSK_SECTOR_SIZE_512 ) );
+
+    /* adresář (abs. stopa 2, sektor 1): user 0, rc 0xFF neprojde validací */
+    uint8_t sec[512];
+    memset ( sec, 0xE5, sizeof ( sec ) );
+    memset ( sec, 0x00, 32 );
+    sec[15] = 0xFF;
+    TEST_ASSERT_OK ( dsk_write_sector ( disc.handler, 2, 1, sec ) );
+
+    st_MZDSK_DETECT_RESULT result;
+    TEST_ASSERT ( mzdsk_detect_filesystem ( &disc, &result ) == MZDSK_RES_OK, "detect" );
+    TEST_ASSERT_EQ_INT ( result.type, MZDSK_FS_BOOT_ONLY );
+
+    close_disc ( &disc );
+    return 0;
+}
+
+
+/** @brief Sharp P-CP/M80 10x512 (40x2, boot 16x256) s invertovaným adresářem je CP/M PCPM80_10 (bug 2026-12-14-005). */
+static int test_detect_pcpm80_10_formatted ( void )
+{
+    st_MZDSK_DISC disc;
+    /* ID 1-10 na obou stranách: adresář (válec 1, strana 1, ID 1-8) jimi vystačí; soubor se
+       nezapisuje, blok 2 by potřeboval ID 11 strany 0 (zápis přes obě strany ověřuje test_cpm) */
+    TEST_ASSERT_OK ( create_cpm_like_disc ( &disc, 40, 2, 10, DSK_SECTOR_SIZE_512 ) );
+
+    st_MZDSK_CPM_DPB dpb;
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_PCPM80_10 );
+    TEST_ASSERT ( mzdsk_cpm_format_directory ( &disc, &dpb ) == MZDSK_RES_OK, "format" );
+
+    st_MZDSK_DETECT_RESULT result;
+    TEST_ASSERT ( mzdsk_detect_filesystem ( &disc, &result ) == MZDSK_RES_OK, "detect" );
+    TEST_ASSERT_EQ_INT ( result.type, MZDSK_FS_CPM );
+    TEST_ASSERT_EQ_INT ( result.cpm_format, MZDSK_CPM_FORMAT_PCPM80_10 );
+    TEST_ASSERT_EQ_INT ( result.cpm_dpb.dsm, 191 );
+    TEST_ASSERT_EQ_INT ( result.cpm_dpb.side_map, MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST );
+    TEST_ASSERT ( result.cpm_dpb.inverted, "inverted" );
+
+    close_disc ( &disc );
+    return 0;
+}
+
+
+/** @brief Geometrie P-CP/M80 10x512 s neinvertovanou výplní E5h (žádný adresář po inverzi) zůstane BOOT_ONLY. */
+static int test_detect_pcpm80_10_plain_boot_only ( void )
+{
+    st_MZDSK_DISC disc;
+    TEST_ASSERT_OK ( create_cpm_like_disc ( &disc, 40, 2, 10, DSK_SECTOR_SIZE_512 ) );
+
+    st_MZDSK_DETECT_RESULT result;
+    TEST_ASSERT ( mzdsk_detect_filesystem ( &disc, &result ) == MZDSK_RES_OK, "detect" );
+    TEST_ASSERT_EQ_INT ( result.type, MZDSK_FS_BOOT_ONLY );
+
+    close_disc ( &disc );
+    return 0;
+}
+
+
+/** @brief Inverze stop podle FS: MRS a CP/M s inverted celé, jinak jen stopy 16x256 (FSMZ, boot). */
+static int test_detect_track_inverted ( void )
+{
+    st_MZDSK_DETECT_RESULT r;
+    TEST_ASSERT ( !mzdsk_detect_all_tracks_inverted ( NULL ), "NULL" );
+    memset ( &r, 0, sizeof ( r ) );
+    r.type = MZDSK_FS_FSMZ;
+    TEST_ASSERT ( !mzdsk_detect_all_tracks_inverted ( &r ), "FSMZ by geometry only" );
+    r.type = MZDSK_FS_MRS;
+    TEST_ASSERT ( mzdsk_detect_all_tracks_inverted ( &r ), "MRS whole disk" );
+    r.type = MZDSK_FS_CPM;
+    mzdsk_cpm_init_dpb ( &r.cpm_dpb, MZDSK_CPM_FORMAT_SD );
+    TEST_ASSERT ( !mzdsk_detect_all_tracks_inverted ( &r ), "CP/M SD normal" );
+    mzdsk_cpm_init_dpb ( &r.cpm_dpb, MZDSK_CPM_FORMAT_PCPM80 );
+    TEST_ASSERT ( !mzdsk_detect_all_tracks_inverted ( &r ), "P-CP/M80 8x512 normal" );
+    mzdsk_cpm_init_dpb ( &r.cpm_dpb, MZDSK_CPM_FORMAT_PCPM80_10 );
+    TEST_ASSERT ( mzdsk_detect_all_tracks_inverted ( &r ), "P-CP/M80 10x512 inverted" );
+
+    st_MZDSK_DISC disc;
+    TEST_ASSERT_OK ( create_cpm_like_disc ( &disc, 40, 2, 10, DSK_SECTOR_SIZE_512 ) );
+    /* bez výsledku detekce: jen geometrie */
+    TEST_ASSERT ( !mzdsk_detect_track_inverted ( &disc, NULL, 0 ), "abs 0 geometry" );
+    TEST_ASSERT ( mzdsk_detect_track_inverted ( &disc, NULL, 1 ), "boot track" );
+    /* P-CP/M80 10x512: celý disk */
+    TEST_ASSERT ( mzdsk_detect_track_inverted ( &disc, &r, 0 ), "abs 0 inverted" );
+    TEST_ASSERT ( mzdsk_detect_track_inverted ( &disc, &r, 79 ), "abs 79 inverted" );
+    TEST_ASSERT ( !mzdsk_detect_track_inverted ( &disc, &r, 80 ), "past end" );
+    TEST_ASSERT ( !mzdsk_detect_track_inverted ( NULL, &r, 0 ), "NULL disc" );
+    /* CP/M SD výsledek: datové stopy normální, boot stopa invertovaná */
+    mzdsk_cpm_init_dpb ( &r.cpm_dpb, MZDSK_CPM_FORMAT_SD );
+    TEST_ASSERT ( !mzdsk_detect_track_inverted ( &disc, &r, 2 ), "CP/M data normal" );
+    TEST_ASSERT ( mzdsk_detect_track_inverted ( &disc, &r, 1 ), "CP/M boot inverted" );
+    close_disc ( &disc );
+    return 0;
+}
+
+
+/** @brief 8x512 se 80 stopami na stranu není P-CP/M80: zůstane BOOT_ONLY i s adresářem P-CP/M80. */
+static int test_detect_8x512_80cyl_not_pcpm80 ( void )
+{
+    st_MZDSK_DISC disc;
+    TEST_ASSERT_OK ( create_cpm_like_disc ( &disc, 80, 2, 8, DSK_SECTOR_SIZE_512 ) );
+
+    st_MZDSK_CPM_DPB dpb;
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_PCPM80 );
+    TEST_ASSERT ( mzdsk_cpm_format_directory ( &disc, &dpb ) == MZDSK_RES_OK, "format" );
+
+    st_MZDSK_DETECT_RESULT result;
+    TEST_ASSERT ( mzdsk_detect_filesystem ( &disc, &result ) == MZDSK_RES_OK, "detect" );
+    TEST_ASSERT_EQ_INT ( result.type, MZDSK_FS_BOOT_ONLY );
+
+    close_disc ( &disc );
+    return 0;
+}
+
+
 /* ====================================================================
  *  Testy: stabilita detekce po geometrických změnách
  * ==================================================================== */
@@ -572,6 +715,12 @@ int main ( void )
 
     /* tolerance ne-displayed user entries (DISK05_Artex) */
     RUN_TEST ( test_detect_cpm_with_nondisplayed_user );
+    RUN_TEST ( test_detect_pcpm80_formatted );
+    RUN_TEST ( test_detect_pcpm80_garbage_dir_boot_only );
+    RUN_TEST ( test_detect_8x512_80cyl_not_pcpm80 );
+    RUN_TEST ( test_detect_pcpm80_10_formatted );
+    RUN_TEST ( test_detect_pcpm80_10_plain_boot_only );
+    RUN_TEST ( test_detect_track_inverted );
 
     TEST_SUMMARY ();
 }

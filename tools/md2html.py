@@ -11,6 +11,7 @@ Requires: python3 -m pip install markdown
 
 import sys
 import os
+import re
 import markdown
 
 
@@ -60,6 +61,10 @@ th, td {{
 th {{
     background: #f0f0f0;
 }}
+img {{
+    max-width: 100%;
+    height: auto;
+}}
 </style>
 </head>
 <body>
@@ -89,6 +94,24 @@ def extract_title(md_text):
     return "mzdisk"
 
 
+def github_slugger():
+    """Return a slugify function that makes heading ids the way GitHub does, for one document.
+
+    Letters keep their accents, every space becomes a separator ("a - b" -> "a---b") and a repeated
+    heading gets "-1", "-2" and so on. The default slugify of the toc extension drops accents, joins
+    the dashes and numbers repeated headings "_1", so links written for GitHub would not work in HTML.
+    """
+    seen = {}
+
+    def slugify(value, separator):
+        slug = re.sub(r"[^\w\- ]", "", value.strip().lower()).replace(" ", separator)
+        count = seen.get(slug, 0)
+        seen[slug] = count + 1
+        return slug if count == 0 else f"{slug}{separator}{count}"
+
+    return slugify
+
+
 def convert(input_path, output_path=None):
     """Convert a single .md file to .html."""
     with open(input_path, "r", encoding="utf-8") as f:
@@ -97,6 +120,7 @@ def convert(input_path, output_path=None):
     body = markdown.markdown(
         md_text,
         extensions=["tables", "fenced_code", "toc"],
+        extension_configs={"toc": {"slugify": github_slugger()}},
         output_format="html5",
     )
 

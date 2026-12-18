@@ -9,6 +9,7 @@
  * GNU General Public License v3 (GPLv3)
  */
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -179,6 +180,51 @@ static int test_create_fsmz_geometry ( void )
     TEST_ASSERT_EQ_INT ( rules->rule[0].sectors, 16 );
     TEST_ASSERT_EQ_INT ( rules->rule[0].ssize, DSK_SECTOR_SIZE_256 );
     dsk_tools_destroy_track_rules ( rules );
+
+    free_test_disk ( &h );
+    return 0;
+}
+
+
+/**
+ * @brief Pravidlo se stejným řazením a jiným počtem sektorů dostane vlastní ID sektorů.
+ *
+ * Abs. stopa 0 = 8x512, abs. stopa 1 = 16x256, obě DSK_SEC_ORDER_NORMAL
+ * (geometrie Sharp P-CP/M80). Dřív se mapa ID přegenerovala jen při změně
+ * řazení, takže stopa 1 převzala mapu 8 sektorů a zbylých 8 ID bylo
+ * z neinicializované paměti.
+ */
+static int test_create_rules_same_order_new_sector_map ( void )
+{
+    st_HANDLER h;
+    memset ( &h, 0, sizeof ( h ) );
+    h.driver = &g_memory_driver_realloc;
+    h.spec.memspec.ptr = (uint8_t *) calloc ( 1, 1 );
+    h.spec.memspec.size = 1;
+    h.type = HANDLER_TYPE_MEMORY;
+    h.status = HANDLER_STATUS_READY;
+
+    size_t desc_size = dsk_tools_compute_description_size ( 3 );
+    st_DSK_DESCRIPTION *desc = (st_DSK_DESCRIPTION *) calloc ( 1, desc_size );
+    TEST_ASSERT_NOT_NULL ( desc );
+    desc->count_rules = 3;
+    desc->tracks = 4;
+    desc->sides = 2;
+    dsk_tools_assign_description ( desc, 0, 0, 8, DSK_SECTOR_SIZE_512, DSK_SEC_ORDER_NORMAL, NULL, 0xE5 );
+    dsk_tools_assign_description ( desc, 1, 1, 16, DSK_SECTOR_SIZE_256, DSK_SEC_ORDER_NORMAL, NULL, 0xE5 );
+    dsk_tools_assign_description ( desc, 2, 2, 8, DSK_SECTOR_SIZE_512, DSK_SEC_ORDER_NORMAL, NULL, 0xE5 );
+    int res = dsk_tools_create_image ( &h, desc );
+    free ( desc );
+    TEST_ASSERT_OK ( res );
+
+    uint8_t sec[512];
+    for ( int id = 1; id <= 16; id++ ) {
+        TEST_ASSERT_OK ( dsk_read_sector ( &h, 1, (uint8_t) id, sec ) );
+    }
+    for ( int id = 1; id <= 8; id++ ) {
+        TEST_ASSERT_OK ( dsk_read_sector ( &h, 0, (uint8_t) id, sec ) );
+        TEST_ASSERT_OK ( dsk_read_sector ( &h, 2, (uint8_t) id, sec ) );
+    }
 
     free_test_disk ( &h );
     return 0;
@@ -1111,6 +1157,570 @@ static int test_repair_keeps_nonzero_data_length ( void )
  * ==================================================================== */
 
 
+/* ====================================================================
+ *  Useknutý obraz (bug 2026-12-17-005)
+ * ==================================================================== */
+
+/** @brief Velikost stopy 9x512 B i s hlavičkou. */
+#define CUT_TRACK 0x1300
+
+/**
+ * @brief Vytvoří obraz 9x512 B a zkrátí ho na `size` bajtů.
+ * @param h     Výstupní handler (uvolnit free_test_disk()).
+ * @param size  Nová velikost obrazu v paměti.
+ * @param sides Počet stran; stop je vždy 6 celkem.
+ * @return EXIT_SUCCESS / EXIT_FAILURE
+ */
+static int cut_image ( st_HANDLER *h, uint32_t size, int sides )
+{
+    if ( EXIT_SUCCESS != create_test_disk ( h, 6 / sides, sides, 9, DSK_SECTOR_SIZE_512, 0xE5 ) ) return EXIT_FAILURE;
+    /* data první stopy a poslední strany odlišná od filleru, ať je vidět, že je oprava nemění */
+    h->spec.memspec.ptr[0x100 + 0x100] = 0x11;
+    h->spec.memspec.ptr[0x100 + 4 * CUT_TRACK + 0x100] = 0x44;
+    return generic_driver_truncate ( h, size );
+}
+
+/** @brief Čtení za koncem obrazu vrátí chybu a obraz v paměti nezvětší. */
+static int test_read_past_end_fails ( void )
+{
+    st_HANDLER h;
+    uint8_t buf[512];
+    /* poslední stopě chybí druhá půlka dat */
+    const uint32_t size = 0x100 + 5 * CUT_TRACK + 0x900;
+    TEST_ASSERT_OK ( cut_image ( &h, size, 1 ) );
+    TEST_ASSERT_OK ( dsk_read_sector ( &h, 5, 1, buf ) );
+    TEST_ASSERT ( EXIT_SUCCESS != dsk_read_sector ( &h, 5, 9, buf ), "sector behind the end" );
+    TEST_ASSERT ( EXIT_SUCCESS != dsk_read_on_offset ( &h, size - 1, buf, 2 ), "range over the end" );
+    TEST_ASSERT_OK ( dsk_read_on_offset ( &h, size - 2, buf, 2 ) );
+    TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) size );
+    free_test_disk ( &h );
+
+    /* hlavička stopy chybí: bez opravy rozhodoval náhodný obsah paměti */
+    const uint32_t cuts[4] = { 100, 0x100, 0x100 + 5 * CUT_TRACK, 0x100 + 5 * CUT_TRACK + 0x5c };
+    for ( int i = 0; i < 4; i++ ) {
+        st_DSK_SHORT_IMAGE_INFO iinfo;
+        st_DSK_SHORT_TRACK_INFO tinfo;
+        TEST_ASSERT_OK ( cut_image ( &h, cuts[i], 1 ) );
+        TEST_ASSERT_OK ( dsk_read_short_image_info ( &h, &iinfo ) );
+        TEST_ASSERT ( EXIT_SUCCESS != dsk_read_short_track_info ( &h, &iinfo, 5, &tinfo ), "missing track header" );
+        TEST_ASSERT ( dsk_tools_get_tracks_rules ( &h ) == NULL, "no geometry of an incomplete image" );
+        TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) cuts[i] );
+        free_test_disk ( &h );
+    }
+    TEST_ASSERT_OK ( cut_image ( &h, 50, 1 ) );
+    st_DSK_SHORT_IMAGE_INFO iinfo;
+    TEST_ASSERT ( EXIT_SUCCESS != dsk_read_short_image_info ( &h, &iinfo ), "missing image header" );
+    TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, 50 );
+    free_test_disk ( &h );
+    return 0;
+}
+
+/** @brief Diagnostika useknutého obrazu: počet skutečných stop, flagy a velikosti, obraz beze změny. */
+static int test_diag_truncated ( void )
+{
+    static const struct { uint32_t size; int sides; int actual; uint16_t flags; uint32_t expected; int repairable; } c[] = {
+        /* chybí data poslední stopy */
+        { 0x100 + 5 * CUT_TRACK + 0x900, 1, 6, DSK_DIAG_IMAGE_TRUNCATED | DSK_DIAG_IMAGE_TRACK_ERRORS, 0x100 + 6 * CUT_TRACK, 1 },
+        /* končí přesně za hlavičkou poslední stopy */
+        { 0x100 + 5 * CUT_TRACK + 0x100, 1, 6, DSK_DIAG_IMAGE_TRUNCATED | DSK_DIAG_IMAGE_TRACK_ERRORS, 0x100 + 6 * CUT_TRACK, 1 },
+        /* chybí celá poslední stopa (dřív "OK") */
+        { 0x100 + 5 * CUT_TRACK, 1, 5, DSK_DIAG_IMAGE_BAD_TRACKCOUNT | DSK_DIAG_IMAGE_TRACK_ERRORS, 0x100 + 5 * CUT_TRACK, 1 },
+        /* totéž u dvou stran: chybí druhá strana */
+        { 0x100 + 5 * CUT_TRACK, 2, 5, DSK_DIAG_IMAGE_BAD_TRACKCOUNT | DSK_DIAG_IMAGE_TRACK_ERRORS | DSK_DIAG_IMAGE_ODD_DOUBLE, 0x100 + 5 * CUT_TRACK, 1 },
+        /* není ani jedna stopa */
+        { 0x100, 1, 0, DSK_DIAG_IMAGE_BAD_TRACKCOUNT | DSK_DIAG_IMAGE_TRACK_ERRORS, 0x100, 0 },
+    };
+    for ( size_t i = 0; i < sizeof ( c ) / sizeof ( c[0] ); i++ ) {
+        st_HANDLER h;
+        TEST_ASSERT_OK ( cut_image ( &h, c[i].size, c[i].sides ) );
+        st_DSK_DIAG_RESULT *diag = dsk_tools_diagnose ( &h );
+        TEST_ASSERT_NOT_NULL ( diag );
+        TEST_ASSERT_EQ_INT ( diag->actual_tracks, c[i].actual );
+        TEST_ASSERT_EQ_INT ( diag->image_flags, c[i].flags );
+        TEST_ASSERT_EQ_INT ( (int) diag->expected_image_size, (int) c[i].expected );
+        TEST_ASSERT_EQ_INT ( (int) diag->actual_file_size, (int) c[i].size );
+        TEST_ASSERT_EQ_INT ( dsk_tools_diag_has_repairable_errors ( diag ), c[i].repairable );
+        TEST_ASSERT_EQ_INT ( dsk_tools_diag_has_fatal_errors ( diag ), !c[i].repairable );
+        TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) c[i].size );
+        dsk_tools_destroy_diag_result ( diag );
+        free_test_disk ( &h );
+    }
+    return 0;
+}
+
+/** @brief Oprava useknutého obrazu: zbylé bajty beze změny, chybějící data filler, výsledek bez nálezů. */
+static int test_repair_truncated ( void )
+{
+    static const struct { uint32_t size; int sides; int tracks; } c[] = {
+        { 0x100 + 5 * CUT_TRACK + 0x900, 1, 6 },         /* doplní data */
+        { 0x100 + 5 * CUT_TRACK + 0x100, 1, 6 },
+        { 0x100 + 5 * CUT_TRACK, 1, 5 },                 /* opraví počet stop */
+        { 0x100 + 5 * CUT_TRACK, 2, 6 },                 /* doplní prázdnou druhou stranu */
+        { 0x100 + 4 * CUT_TRACK + 0x900, 2, 6 },         /* doplní data i druhou stranu */
+    };
+    for ( size_t i = 0; i < sizeof ( c ) / sizeof ( c[0] ); i++ ) {
+        st_HANDLER full, h;
+        TEST_ASSERT_OK ( cut_image ( &full, 0x100 + 6 * CUT_TRACK, c[i].sides ) );
+        TEST_ASSERT_OK ( cut_image ( &h, c[i].size, c[i].sides ) );
+        st_DSK_DIAG_RESULT *diag = dsk_tools_diagnose ( &h );
+        TEST_ASSERT_NOT_NULL ( diag );
+        TEST_ASSERT_OK ( dsk_tools_repair ( &h, diag ) );
+        dsk_tools_destroy_diag_result ( diag );
+
+        diag = dsk_tools_diagnose ( &h );
+        TEST_ASSERT_NOT_NULL ( diag );
+        TEST_ASSERT_EQ_INT ( diag->image_flags, DSK_DIAG_IMAGE_OK );
+        TEST_ASSERT_EQ_INT ( diag->actual_tracks, c[i].tracks );
+        dsk_tools_destroy_diag_result ( diag );
+        TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, 0x100 + c[i].tracks * CUT_TRACK );
+        if ( c[i].tracks == 6 ) {
+            /* chyběl jen filler, takže vyjde původní obraz */
+            TEST_ASSERT ( memcmp ( h.spec.memspec.ptr, full.spec.memspec.ptr, full.spec.memspec.size ) == 0, "original image" );
+        } else {
+            TEST_ASSERT ( memcmp ( h.spec.memspec.ptr + 0x100, full.spec.memspec.ptr + 0x100, 5 * CUT_TRACK ) == 0, "tracks kept" );
+        }
+        free_test_disk ( &h );
+        free_test_disk ( &full );
+    }
+    return 0;
+}
+
+
+/** @brief Diagnostika musí vrátit přesně `flags`, po opravě čistý obraz. @return 1 = sedí, 0 = ne. */
+static int diagnose_and_repair ( st_HANDLER *h, int flags )
+{
+    st_DSK_DIAG_RESULT *diag = dsk_tools_diagnose ( h );
+    if ( diag == NULL ) return 0;
+    int ok = ( (int) diag->image_flags == flags ) && EXIT_SUCCESS == dsk_tools_repair ( h, diag );
+    dsk_tools_destroy_diag_result ( diag );
+    if ( ( diag = dsk_tools_diagnose ( h ) ) == NULL ) return 0;
+    ok = ok && diag->image_flags == DSK_DIAG_IMAGE_OK;
+    dsk_tools_destroy_diag_result ( diag );
+    return ok;
+}
+
+
+/** @brief Stopa se sektory různých velikostí není chyba a repair obraz nezmění ani nezkrátí (bug 2026-12-17-009). */
+static int test_mixed_sector_sizes_kept ( void )
+{
+    const uint32_t size = 0x100 + 6 * CUT_TRACK;
+    const uint32_t track2 = 0x100 + 2 * CUT_TRACK;
+    st_HANDLER h;
+    TEST_ASSERT_OK ( cut_image ( &h, size, 1 ) );
+    uint8_t *before = malloc ( size );
+    TEST_ASSERT_NOT_NULL ( before );
+
+    /* stopa 2: 8 x 512 a 2 x 256 B, v souboru stejně dlouhá jako 9 x 512 B */
+    st_DSK_TRACK_INFO *trk = (st_DSK_TRACK_INFO *) ( h.spec.memspec.ptr + track2 );
+    trk->sectors = 10;
+    trk->sinfo[9] = trk->sinfo[8];
+    for ( int i = 8; i < 10; i++ ) {
+        trk->sinfo[i].sector = (uint8_t) ( i + 1 );
+        trk->sinfo[i].ssize = DSK_SECTOR_SIZE_256;
+        dsk_sector_info_set_data_length ( &trk->sinfo[i], 256 );
+    }
+    memcpy ( before, h.spec.memspec.ptr, size );
+    TEST_ASSERT ( diagnose_and_repair ( &h, DSK_DIAG_IMAGE_OK ), "mixed track is valid" );
+    TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) size );
+    TEST_ASSERT_EQ_MEM ( h.spec.memspec.ptr, before, size );
+
+    /* špatná tsize v hlavičce obrazu se spočítá ze sektorů */
+    h.spec.memspec.ptr[offsetof ( st_DSK_HEADER, tsize ) + 2] = 0x20;
+    TEST_ASSERT ( diagnose_and_repair ( &h, DSK_DIAG_IMAGE_BAD_TSIZE ), "tsize repaired" );
+    TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) size );
+    TEST_ASSERT_EQ_MEM ( h.spec.memspec.ptr, before, size );
+
+    /* chybná velikost jen v Sector Info: velikost stopy platí z hlavičky, ale sektory by se četly na špatném místě */
+    trk = (st_DSK_TRACK_INFO *) ( h.spec.memspec.ptr + 0x100 + 3 * CUT_TRACK );
+    trk->sinfo[0].ssize = DSK_SECTOR_SIZE_1024;
+    st_DSK_DIAG_RESULT *diag = dsk_tools_diagnose ( &h );
+    TEST_ASSERT_NOT_NULL ( diag );
+    TEST_ASSERT_EQ_INT ( (int) diag->image_flags, DSK_DIAG_IMAGE_TRACK_ERRORS );
+    TEST_ASSERT_EQ_INT ( diag->tracks[3].flags, DSK_DIAG_TRACK_SECTOR_SIZES );
+    TEST_ASSERT ( !dsk_tools_diag_has_repairable_errors ( diag ) && dsk_tools_diag_has_fatal_errors ( diag ), "not repairable" );
+    TEST_ASSERT_OK ( dsk_tools_repair ( &h, diag ) );
+    dsk_tools_destroy_diag_result ( diag );
+    TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) size );
+
+    free ( before );
+    free_test_disk ( &h );
+    return 0;
+}
+
+
+/** @brief Výplň za posledním sektorem stopy, kterou potvrzují délky dat sektorů, není chyba; smíšená poslední stopa se neuřízne. */
+static int test_track_padding_is_valid ( void )
+{
+    const uint32_t size = 0x100 + 6 * CUT_TRACK;
+    for ( int t = 2; t <= 5; t += 3 ) {
+        st_HANDLER h;
+        TEST_ASSERT_OK ( cut_image ( &h, size, 1 ) );
+        uint8_t *before = malloc ( size );
+        TEST_ASSERT_NOT_NULL ( before );
+        st_DSK_TRACK_INFO *trk = (st_DSK_TRACK_INFO *) ( h.spec.memspec.ptr + 0x100 + (uint32_t) t * CUT_TRACK );
+        trk->sectors = 8; /* 8 x 512 B a 512 B výplně */
+        memcpy ( before, h.spec.memspec.ptr, size );
+        TEST_ASSERT ( diagnose_and_repair ( &h, DSK_DIAG_IMAGE_OK ), "padding is valid" );
+        TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) size );
+        TEST_ASSERT_EQ_MEM ( h.spec.memspec.ptr, before, size );
+
+        /* nepotvrzuje-li menší součet délka dat, sektory za chybným kódem leží jinde, než kde je čtení hledá */
+        trk->sinfo[0].ssize = DSK_SECTOR_SIZE_256;
+        st_DSK_DIAG_RESULT *diag = dsk_tools_diagnose ( &h );
+        TEST_ASSERT_NOT_NULL ( diag );
+        TEST_ASSERT_EQ_INT ( diag->tracks[t].flags, DSK_DIAG_TRACK_SECTOR_SIZES );
+        dsk_tools_destroy_diag_result ( diag );
+        free ( before );
+        free_test_disk ( &h );
+    }
+
+    /* poslední stopa 8 x 512 a 2 x 256 B se špatnou tsize a daty navíc za koncem obrazu */
+    st_HANDLER h;
+    TEST_ASSERT_OK ( cut_image ( &h, size, 1 ) );
+    st_DSK_TRACK_INFO *trk = (st_DSK_TRACK_INFO *) ( h.spec.memspec.ptr + 0x100 + 5 * CUT_TRACK );
+    trk->sectors = 10;
+    trk->sinfo[9] = trk->sinfo[8];
+    for ( int i = 8; i < 10; i++ ) {
+        trk->sinfo[i].sector = (uint8_t) ( i + 1 );
+        trk->sinfo[i].ssize = DSK_SECTOR_SIZE_256;
+        dsk_sector_info_set_data_length ( &trk->sinfo[i], 256 );
+    }
+    uint8_t *before = malloc ( size );
+    TEST_ASSERT_NOT_NULL ( before );
+    memcpy ( before, h.spec.memspec.ptr, size );
+    h.spec.memspec.ptr[offsetof ( st_DSK_HEADER, tsize ) + 5] = 0x20;
+    TEST_ASSERT_OK ( generic_driver_truncate ( &h, size + 0x300 ) );
+    TEST_ASSERT ( diagnose_and_repair ( &h, DSK_DIAG_IMAGE_BAD_TSIZE | DSK_DIAG_IMAGE_TRAILING_DATA ), "mixed last track repaired" );
+    TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) size );
+    TEST_ASSERT_EQ_MEM ( h.spec.memspec.ptr, before, size );
+    free ( before );
+    free_test_disk ( &h );
+    return 0;
+}
+
+
+/** @brief repair nezahodí platná data: delší sektor na poslední stopě a poškozená hlavička stopy uprostřed jsou neopravitelné. */
+static int test_repair_keeps_valid_data ( void )
+{
+    const uint32_t size = 0x100 + 6 * CUT_TRACK;
+    for ( int damage = 0; damage < 2; damage++ ) {
+        st_HANDLER h;
+        TEST_ASSERT_OK ( cut_image ( &h, size, 1 ) );
+        int track = 5, flags = DSK_DIAG_TRACK_SECTOR_SIZES;
+        if ( damage == 0 ) {
+            /* sektor 1 poslední stopy má tři kopie (1536 B), za obrazem je 300 B navíc */
+            TEST_ASSERT_OK ( generic_driver_truncate ( &h, size + 0x400 + 300 ) );
+            st_DSK_TRACK_INFO *trk = (st_DSK_TRACK_INFO *) ( h.spec.memspec.ptr + 0x100 + 5 * CUT_TRACK );
+            dsk_sector_info_set_data_length ( &trk->sinfo[0], 1536 );
+            h.spec.memspec.ptr[offsetof ( st_DSK_HEADER, tsize ) + 5] = 0x17;
+        } else {
+            track = 2;
+            flags = DSK_DIAG_TRACK_NO_TRACKINFO;
+            memset ( h.spec.memspec.ptr + 0x100 + 2 * CUT_TRACK, 0, 5 );
+        }
+        st_DSK_DIAG_RESULT *diag = dsk_tools_diagnose ( &h );
+        TEST_ASSERT_NOT_NULL ( diag );
+        TEST_ASSERT_EQ_INT ( diag->tracks[track].flags, flags );
+        TEST_ASSERT ( dsk_tools_diag_has_fatal_errors ( diag ), "fatal, the file is not saved" );
+        dsk_tools_destroy_diag_result ( diag );
+        free_test_disk ( &h );
+    }
+
+    /* za poslední platnou stopou jen neznámá data: obraz se dál zkrátí */
+    st_HANDLER h;
+    TEST_ASSERT_OK ( cut_image ( &h, size, 1 ) );
+    memset ( h.spec.memspec.ptr + 0x100 + 5 * CUT_TRACK, 0, 5 );
+    st_DSK_DIAG_RESULT *diag = dsk_tools_diagnose ( &h );
+    TEST_ASSERT_NOT_NULL ( diag );
+    TEST_ASSERT_EQ_INT ( diag->tracks[5].flags, DSK_DIAG_TRACK_NO_TRACKINFO );
+    TEST_ASSERT ( !dsk_tools_diag_has_fatal_errors ( diag ), "repairable" );
+    TEST_ASSERT_OK ( dsk_tools_repair ( &h, diag ) );
+    dsk_tools_destroy_diag_result ( diag );
+    TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) ( 0x100 + 5 * CUT_TRACK ) );
+    free_test_disk ( &h );
+    return 0;
+}
+
+
+/**
+ * @brief Obraz, ve kterém za poslední použitelnou stopou leží další, repair odmítne beze změny.
+ *
+ * Poškozená hlavička jedné stopy (i s chybným tsize), dvě poškozené hlavičky za sebou, nesmyslný počet sektorů
+ * a počet stop v hlavičce obrazu menší než skutečný.
+ */
+static int test_repair_refuses_tracks_behind ( void )
+{
+    const uint32_t size = 0x100 + 6 * CUT_TRACK;
+    for ( int damage = 0; damage < 6; damage++ ) {
+        st_HANDLER h;
+        TEST_ASSERT_OK ( cut_image ( &h, size, 1 ) );
+        uint8_t *img = h.spec.memspec.ptr;
+        uint8_t *track2 = img + 0x100 + 2 * CUT_TRACK;
+        uint8_t *tsize = img + offsetof ( st_DSK_HEADER, tsize );
+        if ( damage < 4 ) memset ( track2, 0, 5 );
+        if ( damage == 1 ) tsize[2] = 0;
+        if ( damage == 2 ) tsize[2]++;
+        if ( damage == 3 ) memset ( track2 + CUT_TRACK, 0, 5 );
+        if ( damage == 4 ) track2[offsetof ( st_DSK_TRACK_INFO, sectors )] = 0xff;
+        if ( damage == 5 ) img[offsetof ( st_DSK_HEADER, tracks )] = 3;
+        uint8_t *before = malloc ( size );
+        TEST_ASSERT_NOT_NULL ( before );
+        memcpy ( before, img, size );
+
+        st_DSK_DIAG_RESULT *diag = dsk_tools_diagnose ( &h );
+        TEST_ASSERT_NOT_NULL ( diag );
+        TEST_ASSERT ( diag->image_flags & DSK_DIAG_IMAGE_TRACKS_FOLLOW, "more tracks behind" );
+        TEST_ASSERT ( dsk_tools_diag_has_fatal_errors ( diag ), "fatal" );
+        TEST_ASSERT ( EXIT_SUCCESS != dsk_tools_repair ( &h, diag ), "refused" );
+        dsk_tools_destroy_diag_result ( diag );
+        TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) size );
+        TEST_ASSERT_EQ_MEM ( h.spec.memspec.ptr, before, size );
+        free ( before );
+        free_test_disk ( &h );
+    }
+    return 0;
+}
+
+
+/**
+ * @brief Diagnostika a oprava najdou všechny stopy, i když se údaje o velikosti stopy rozcházejí (bug 2026-12-17-009).
+ *
+ * Velikost stopy je v obrazu třikrát (hlavička obrazu, hlavička stopy, Sector Info). Rozhoduje ta, za kterou leží
+ * další stopa nebo konec obrazu. Ověřeno u prostřední i poslední stopy, jedno- i oboustranného obrazu.
+ */
+static int test_repair_ambiguous_track_size ( void )
+{
+    const uint32_t size = 0x100 + 6 * CUT_TRACK;
+    for ( int sides = 1; sides <= 2; sides++ ) {
+        for ( int t = 2; t <= 5; t += 3 ) {
+            for ( int damage = 0; damage < 4; damage++ ) {
+                st_HANDLER h;
+                TEST_ASSERT_OK ( cut_image ( &h, size, sides ) );
+                st_DSK_TRACK_INFO *trk = (st_DSK_TRACK_INFO *) ( h.spec.memspec.ptr + 0x100 + (uint32_t) t * CUT_TRACK );
+                uint8_t *tsize = h.spec.memspec.ptr + offsetof ( st_DSK_HEADER, tsize ) + t;
+                const uint8_t good = *tsize;
+                /* ve všech případech součet Sector Info nesedí: repair obraz zachová, ale stopu ohlásí jako neopravitelnou */
+                int flags = DSK_DIAG_IMAGE_TRACK_ERRORS;
+                switch ( damage ) {
+                    case 0: /* jeden chybný kód v Sector Info a zároveň chybná tsize */
+                        trk->sinfo[0].ssize = DSK_SECTOR_SIZE_1024;
+                        *tsize = 0x20;
+                        flags |= DSK_DIAG_IMAGE_BAD_TSIZE;
+                        break;
+                    case 1: /* kódy velikostí přepsané hodnotou E5h a tsize = 0 */
+                        for ( int i = 0; i < 9; i++ ) trk->sinfo[i].ssize = 0xE5;
+                        *tsize = 0;
+                        flags |= DSK_DIAG_IMAGE_BAD_TSIZE;
+                        break;
+                    case 2: /* platná stopa 8 x 512 a 4 x 128 B: kód 0 se čte jako velikost z hlavičky stopy */
+                        trk->sectors = 12;
+                        for ( int i = 8; i < 12; i++ ) {
+                            trk->sinfo[i] = trk->sinfo[7];
+                            trk->sinfo[i].sector = (uint8_t) ( i + 1 );
+                            trk->sinfo[i].ssize = DSK_SECTOR_SIZE_128;
+                            dsk_sector_info_set_data_length ( &trk->sinfo[i], 128 );
+                        }
+                        break;
+                    default: /* hlavička stopy tvrdí 256 B, Sector Info velikost neuvádí, tsize je správná */
+                        trk->ssize = DSK_SECTOR_SIZE_256;
+                        for ( int i = 0; i < 9; i++ ) trk->sinfo[i].ssize = 0;
+                        break;
+                }
+                uint8_t *expected = malloc ( size );
+                TEST_ASSERT_NOT_NULL ( expected );
+                memcpy ( expected, h.spec.memspec.ptr, size );
+                expected[offsetof ( st_DSK_HEADER, tsize ) + t] = good;
+                st_DSK_DIAG_RESULT *diag = dsk_tools_diagnose ( &h );
+                TEST_ASSERT_NOT_NULL ( diag );
+                TEST_ASSERT_EQ_INT ( (int) diag->image_flags, flags );
+                TEST_ASSERT ( dsk_tools_diag_has_fatal_errors ( diag ), "sector sizes are reported" );
+                TEST_ASSERT_OK ( dsk_tools_repair ( &h, diag ) );
+                dsk_tools_destroy_diag_result ( diag );
+                diag = dsk_tools_diagnose ( &h );
+                TEST_ASSERT_NOT_NULL ( diag );
+                TEST_ASSERT_EQ_INT ( (int) diag->image_flags, DSK_DIAG_IMAGE_TRACK_ERRORS );
+                for ( int i = 0; i < diag->count_tracks; i++ ) {
+                    TEST_ASSERT_EQ_INT ( diag->tracks[i].flags, i == t ? DSK_DIAG_TRACK_SECTOR_SIZES : DSK_DIAG_TRACK_OK );
+                }
+                dsk_tools_destroy_diag_result ( diag );
+                TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) size );
+                TEST_ASSERT_EQ_MEM ( h.spec.memspec.ptr, expected, size );
+                free ( expected );
+                free_test_disk ( &h );
+            }
+        }
+    }
+    return 0;
+}
+
+
+/** @brief Poslední smíšená stopa useknutá přesně za počtem krát velikost z hlavičky stopy je TRUNCATED a repair ji doplní. */
+static int test_truncated_mixed_last_track ( void )
+{
+    /* stopa 5: hlavička 256 B, sektory 5 x 256 a 5 x 512 B = 3840 B; v souboru zbylo 10 x 256 B */
+    const uint32_t track5 = 0x100 + 5 * CUT_TRACK;
+    st_HANDLER h;
+    TEST_ASSERT_OK ( cut_image ( &h, track5 + 0x100 + 2560, 1 ) );
+    st_DSK_TRACK_INFO *trk = (st_DSK_TRACK_INFO *) ( h.spec.memspec.ptr + track5 );
+    trk->ssize = DSK_SECTOR_SIZE_256;
+    trk->sectors = 10;
+    for ( int i = 0; i < 10; i++ ) {
+        trk->sinfo[i] = trk->sinfo[0];
+        trk->sinfo[i].sector = (uint8_t) ( i + 1 );
+        trk->sinfo[i].ssize = ( i < 5 ) ? DSK_SECTOR_SIZE_256 : DSK_SECTOR_SIZE_512;
+        dsk_sector_info_set_data_length ( &trk->sinfo[i], ( i < 5 ) ? 256 : 512 );
+    }
+    h.spec.memspec.ptr[offsetof ( st_DSK_HEADER, tsize ) + 5] = ( 0x100 + 3840 ) / 0x100;
+    TEST_ASSERT ( diagnose_and_repair ( &h, DSK_DIAG_IMAGE_TRUNCATED | DSK_DIAG_IMAGE_TRACK_ERRORS ), "truncated track repaired" );
+    TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) ( track5 + 0x100 + 3840 ) );
+    uint8_t sec[512];
+    TEST_ASSERT_OK ( dsk_read_sector_sized ( &h, 5, 10, sec, sizeof ( sec ) ) );
+    free_test_disk ( &h );
+    return 0;
+}
+
+
+/** @brief Pořadí zápisu (od 0), který failing_write_cb() odmítne; počítadlo g_write_no. */
+static int g_fail_write, g_write_no;
+
+/** @brief Zápis do paměti, ze kterého jediný (g_fail_write) selže. */
+static int failing_write_cb ( st_HANDLER *h, uint32_t offset, void *buffer, uint32_t count_bytes, uint32_t *writelen )
+{
+    *writelen = 0;
+    if ( g_write_no++ == g_fail_write ) return EXIT_FAILURE;
+    return g_memory_driver_realloc.write_cb ( h, offset, buffer, count_bytes, writelen );
+}
+
+/** @brief Chyba kteréhokoli zápisu při vytváření obrazu je chyba celé operace, i u posledního sektoru (bug 2026-12-17-028). */
+static int test_create_reports_write_error ( void )
+{
+    st_DRIVER driver = g_memory_driver_realloc;
+    driver.write_cb = failing_write_cb;
+
+    /* 1 stopa s 3 sektory po 128 B: lichý počet doplní výplň na 256 B */
+    st_DSK_DESCRIPTION *desc = calloc ( 1, dsk_tools_compute_description_size ( 1 ) );
+    TEST_ASSERT_NOT_NULL ( desc );
+    desc->count_rules = 1;
+    desc->tracks = 1;
+    desc->sides = 1;
+    dsk_tools_assign_description ( desc, 0, 0, 3, DSK_SECTOR_SIZE_128, DSK_SEC_ORDER_NORMAL, NULL, 0xE5 );
+
+    /* 6 zápisů: hlavička obrazu, hlavička stopy, 3 sektory a výplň; -1 = nic neselže */
+    for ( g_fail_write = -1; g_fail_write < 6; g_fail_write++ ) {
+        st_HANDLER *h = generic_driver_open_memory ( NULL, &driver, 1 );
+        TEST_ASSERT_NOT_NULL ( h );
+        h->spec.memspec.swelling_enabled = 1;
+        g_write_no = 0;
+        const int res = dsk_tools_create_image ( h, desc );
+        generic_driver_close ( h );
+        free ( h );
+        TEST_ASSERT_EQ_INT ( res, g_fail_write < 0 ? EXIT_SUCCESS : EXIT_FAILURE );
+        if ( g_fail_write < 0 ) TEST_ASSERT_EQ_INT ( g_write_no, 6 );
+    }
+    free ( desc );
+    return 0;
+}
+
+
+/** @brief Sektor menší než velikost z hlavičky stopy se čte a zapisuje jen ve své velikosti (bug 2026-12-17-013). */
+static int test_sector_own_size ( void )
+{
+    const uint32_t size = 0x100 + 6 * CUT_TRACK;
+    st_HANDLER h;
+    TEST_ASSERT_OK ( cut_image ( &h, size, 1 ) );
+
+    /* stopa 2: 8 x 512 a 2 x 256 B */
+    st_DSK_TRACK_INFO *trk = (st_DSK_TRACK_INFO *) ( h.spec.memspec.ptr + 0x100 + 2 * CUT_TRACK );
+    trk->sectors = 10;
+    trk->sinfo[9] = trk->sinfo[8];
+    for ( int i = 8; i < 10; i++ ) {
+        trk->sinfo[i].sector = (uint8_t) ( i + 1 );
+        trk->sinfo[i].ssize = DSK_SECTOR_SIZE_256;
+    }
+    uint8_t *before = malloc ( size );
+    TEST_ASSERT_NOT_NULL ( before );
+    memcpy ( before, h.spec.memspec.ptr, size );
+
+    uint32_t offset = 0;
+    uint16_t ssize = 0;
+    TEST_ASSERT_OK ( dsk_read_short_sector_info ( &h, NULL, NULL, 2, 8, &offset, &ssize ) );
+    TEST_ASSERT_EQ_INT ( ssize, 512 );
+    TEST_ASSERT_OK ( dsk_read_short_sector_info ( &h, NULL, NULL, 2, 10, &offset, &ssize ) );
+    TEST_ASSERT_EQ_INT ( ssize, 256 );
+    TEST_ASSERT_EQ_INT ( (int) offset, 0x100 + 3 * CUT_TRACK - 256 );
+
+    /* zápis posledního sektoru nesmí zasáhnout hlavičku další stopy, čtení buffer za 256 B */
+    uint8_t buf[512];
+    memset ( buf, 0xAA, sizeof ( buf ) );
+    TEST_ASSERT_OK ( dsk_write_sector ( &h, 2, 10, buf ) );
+    memset ( before + offset, 0xAA, 256 );
+    TEST_ASSERT_EQ_MEM ( h.spec.memspec.ptr, before, size );
+    memset ( buf, 0x55, sizeof ( buf ) );
+    TEST_ASSERT_OK ( dsk_read_sector ( &h, 2, 10, buf ) );
+    TEST_ASSERT_EQ_INT ( buf[255], 0xAA );
+    TEST_ASSERT_EQ_INT ( buf[256], 0x55 );
+
+    /* volající s pevnou velikostí dostane chybu a nic se nepřenese */
+    memset ( buf, 0x55, sizeof ( buf ) );
+    TEST_ASSERT_FAIL ( dsk_read_sector_sized ( &h, 2, 10, buf, 512 ) );
+    TEST_ASSERT_EQ_INT ( (int) h.err, (int) DSK_ERROR_SECTOR_SIZE );
+    TEST_ASSERT_EQ_INT ( buf[0], 0x55 );
+    TEST_ASSERT_FAIL ( dsk_write_sector_sized ( &h, 2, 10, buf, 512 ) );
+    TEST_ASSERT_EQ_MEM ( h.spec.memspec.ptr, before, size );
+    TEST_ASSERT_OK ( dsk_read_sector_sized ( &h, 2, 10, buf, 256 ) );
+    TEST_ASSERT_EQ_INT ( buf[0], 0xAA );
+
+    free ( before );
+    free_test_disk ( &h );
+    return 0;
+}
+
+
+/** @brief Useknutý obraz: přidání stop a změna velikosti stopy skončí chybou DSK_ERROR_TRUNCATED a obraz nezmění ani bajt. */
+static int test_truncated_refuses_resize ( void )
+{
+    const uint32_t size = 0x100 + 5 * CUT_TRACK + 0x900;
+    st_HANDLER h;
+    TEST_ASSERT_OK ( cut_image ( &h, size, 1 ) );
+    uint8_t *before = malloc ( size );
+    TEST_ASSERT_NOT_NULL ( before );
+    memcpy ( before, h.spec.memspec.ptr, size );
+
+    uint8_t map[DSK_MAX_SECTORS];
+    dsk_tools_make_sector_map ( 10, DSK_SEC_ORDER_NORMAL, map );
+    st_DSK_DESCRIPTION *desc = calloc ( 1, dsk_tools_compute_description_size ( 1 ) );
+    TEST_ASSERT_NOT_NULL ( desc );
+    desc->count_rules = 1;
+    desc->sides = 1;
+    desc->tracks = 8;
+    dsk_tools_assign_description ( desc, 0, 6, 9, DSK_SECTOR_SIZE_512, DSK_SEC_ORDER_NORMAL, NULL, 0xE5 );
+
+    TEST_ASSERT ( EXIT_SUCCESS != dsk_tools_add_tracks ( &h, desc ), "add tracks" );
+    TEST_ASSERT_EQ_INT ( (int) h.err, DSK_ERROR_TRUNCATED );
+    TEST_ASSERT ( strstr ( dsk_error_message ( &h, h.driver ), "truncated" ) != NULL, "message" );
+    /* zvětšení i zmenšení stopy přesouvá konec obrazu */
+    h.err = HANDLER_ERROR_NONE;
+    TEST_ASSERT ( EXIT_SUCCESS != dsk_tools_change_track ( &h, NULL, 1, 10, DSK_SECTOR_SIZE_512, map, 0 ), "grow" );
+    TEST_ASSERT_EQ_INT ( (int) h.err, DSK_ERROR_TRUNCATED );
+    TEST_ASSERT ( EXIT_SUCCESS != dsk_tools_change_track ( &h, NULL, 1, 8, DSK_SECTOR_SIZE_512, map, 0 ), "shrink" );
+    TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) size );
+    TEST_ASSERT_EQ_MEM ( h.spec.memspec.ptr, before, size );
+
+    /* stejná velikost nic nepřesouvá; po repair jde i přidání */
+    TEST_ASSERT_OK ( dsk_tools_change_track ( &h, NULL, 1, 9, DSK_SECTOR_SIZE_512, map, 0 ) );
+    st_DSK_DIAG_RESULT *diag = dsk_tools_diagnose ( &h );
+    TEST_ASSERT_NOT_NULL ( diag );
+    TEST_ASSERT_OK ( dsk_tools_repair ( &h, diag ) );
+    dsk_tools_destroy_diag_result ( diag );
+    TEST_ASSERT_OK ( dsk_tools_add_tracks ( &h, desc ) );
+    TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, 0x100 + 8 * CUT_TRACK );
+    free ( desc );
+    free ( before );
+    free_test_disk ( &h );
+    return 0;
+}
+
+
 int main ( void )
 {
     memory_driver_init ();
@@ -1123,6 +1733,7 @@ int main ( void )
     RUN_TEST ( test_create_fsmz_geometry );
     RUN_TEST ( test_create_filler );
     RUN_TEST ( test_create_all_sector_sizes );
+    RUN_TEST ( test_create_rules_same_order_new_sector_map );
 
     /* add_tracks */
     RUN_TEST ( test_append_1sided );
@@ -1163,6 +1774,20 @@ int main ( void )
     RUN_TEST ( test_diag_detects_zero_data_length );
     RUN_TEST ( test_repair_fills_zero_data_length );
     RUN_TEST ( test_repair_keeps_nonzero_data_length );
+
+    /* useknutý obraz (bug 2026-12-17-005) */
+    RUN_TEST ( test_read_past_end_fails );
+    RUN_TEST ( test_diag_truncated );
+    RUN_TEST ( test_repair_truncated );
+    RUN_TEST ( test_truncated_refuses_resize );
+    RUN_TEST ( test_mixed_sector_sizes_kept );
+    RUN_TEST ( test_track_padding_is_valid );
+    RUN_TEST ( test_repair_keeps_valid_data );
+    RUN_TEST ( test_repair_refuses_tracks_behind );
+    RUN_TEST ( test_repair_ambiguous_track_size );
+    RUN_TEST ( test_truncated_mixed_last_track );
+    RUN_TEST ( test_sector_own_size );
+    RUN_TEST ( test_create_reports_write_error );
 
     TEST_SUMMARY ();
 }

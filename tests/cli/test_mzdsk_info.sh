@@ -84,6 +84,22 @@ test_info_map_json() {
 }
 
 
+## mzdsk-info -o json a hlavička mzdsk-fsmz dir: volné místo jako DIR v BASICu
+## (blocks - used; blok s číslem blocks BASIC nepoužívá, měřeno v emulátoru).
+## Prázdný disk 2 x 80 stop: blocks 2047, used 48 -> 1999 bloků, 499 kB
+## (BASIC hlásí "499 KB FREE").
+test_info_free_blocks_like_basic() {
+    local dsk="$TEST_TMPDIR/info_free.dsk"
+    "$MZDSK_CREATE" "$dsk" --format-basic 80 2>/dev/null || return 1
+
+    local output
+    output=$("$MZDSK_INFO" -o json "$dsk" 2>/dev/null)
+    assert_eq "$(json_get "$output" free_blocks)" "1999" "JSON free_blocks" || return 1
+    output=$("$MZDSK_FSMZ" "$dsk" dir 2>/dev/null) || return 1
+    assert_contains "$output" "Free: 1999 blocks ( 499 kB )" "mzdsk-fsmz dir Free" || return 1
+}
+
+
 # === Sector/Block dump ===
 
 ## mzdsk-info --sector: hexdump sektoru (exit 0)
@@ -93,6 +109,42 @@ test_info_sector() {
 
     "$MZDSK_INFO" "$dsk" --sector 0 1 2>/dev/null
     assert_eq "$?" "0" "sector dump should succeed" || return 1
+}
+
+
+## --sector: automatická inverze podle FS (bug 2026-12-14-006). MRS má invertovaný celý disk:
+## FAT (blok 36 = abs. 4, sektor 1) s bloky 0-35 systémovými (FFh) ukáže FF jako "inverted",
+## --noinv surové 00 jako "forced NOT inverted"; datové stopy CP/M SD zůstanou "normal".
+test_info_sector_inversion_by_fs() {
+    local dsk="$TEST_TMPDIR/info_sector_mrs.dsk"
+    "$MZDSK_CREATE" "$dsk" --preset mrs >/dev/null 2>&1 || return 1
+    "$MZDSK_MRS" -y "$dsk" init >/dev/null 2>&1 || return 1
+
+    local out
+    out=$("$MZDSK_INFO" "$dsk" --sector 4 1 2>&1)
+    assert_contains "$out" "sector: 1 - ASCII, inverted:" "MRS data track labelled inverted" || return 1
+    assert_contains "$out" "0x0000:   FF FF FF FF" "MRS FAT shown de-inverted" || return 1
+    out=$("$MZDSK_INFO" --noinv "$dsk" --sector 4 1 2>&1)
+    assert_contains "$out" "forced NOT inverted:" "forced raw labelled" || return 1
+    assert_contains "$out" "0x0000:   00 00 00 00" "raw medium bytes" || return 1
+    out=$("$MZDSK_INFO" --inv "$dsk" --sector 4 1 2>&1)
+    assert_contains "$out" "sector: 1 - ASCII, inverted:" "forced on inverted medium" || return 1
+    assert_contains "$out" "0x0000:   FF FF FF FF" "forced shows de-inverted" || return 1
+
+    # FSMZ beze změny: volná stopa 0 sektor 16 (na médiu FFh) auto odinvertovaná, --noinv surová
+    local fsmz="$TEST_TMPDIR/info_sector_fsmz.dsk"
+    "$MZDSK_CREATE" "$fsmz" --preset basic >/dev/null 2>&1 || return 1
+    out=$("$MZDSK_INFO" "$fsmz" --sector 0 16 2>&1)
+    assert_contains "$out" "sector: 16 - ASCII, inverted:" "FSMZ auto label" || return 1
+    assert_contains "$out" "0x0000:   00 00 00 00" "FSMZ auto data" || return 1
+    out=$("$MZDSK_INFO" --noinv "$fsmz" --sector 0 16 2>&1)
+    assert_contains "$out" "forced NOT inverted:" "FSMZ forced raw label" || return 1
+    assert_contains "$out" "0x0000:   FF FF FF FF" "FSMZ raw data" || return 1
+
+    local cpm="$TEST_TMPDIR/info_sector_cpm.dsk"
+    "$MZDSK_CREATE" "$cpm" --preset cpm-sd >/dev/null 2>&1 || return 1
+    out=$("$MZDSK_INFO" "$cpm" --sector 4 1 2>&1)
+    assert_contains "$out" "sector: 1 - ASCII, normal:" "CP/M SD data track normal" || return 1
 }
 
 
@@ -141,7 +193,9 @@ run_test test_info_map_fsmz
 run_test test_info_map_cpm
 run_test test_info_json
 run_test test_info_map_json
+run_test test_info_free_blocks_like_basic
 run_test test_info_sector
+run_test test_info_sector_inversion_by_fs
 run_test test_info_sector_custom_map_valid_id
 run_test test_info_sector_custom_map_missing_id
 run_test test_info_sector_custom_map_out_of_range

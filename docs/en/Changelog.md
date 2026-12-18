@@ -1,5 +1,155 @@
 # Changelog
 
+## 2026-12-18
+
+### Quick Disk, a new user interface and safer file handling
+
+A major release. mzdisk now handles Quick Disk images, the GUI has been
+redesigned, and many fixes protect your data when saving, exporting and
+moving files between disks.
+
+**What to watch for when upgrading from 0.8.3**
+
+- **`mzdsk-raw get`, `put` and `dump`** in automatic mode now invert the
+  data according to the filesystem (FSMZ, MRS, P-CP/M80 10x512).
+  Previously they read and wrote it as stored on the medium. Use
+  `--noinv` for raw data. On 16x256 B tracks `--inv` and `--noinv` used
+  to work the other way round.
+- **`mzdsk-fsmz boot get`** does not overwrite an existing file without
+  `--overwrite`, same as `get`. `boot --ftype` accepts only type `03`;
+  the ROM does not boot any other.
+- **`mzdsk-dsk repair`** leaves the file untouched when the image
+  contains an error that cannot be repaired.
+- **`Free:` on FSMZ** in `mzdsk-fsmz` and `mzdsk-info` (and
+  `free_blocks` in JSON and CSV) shows the same number as `DIR` in the
+  disk BASIC, previously one block more.
+- **GUI settings** are now stored in the user folder instead of the
+  working directory. The first start takes over the old files and leaves
+  them unchanged.
+
+**Quick Disk (QDF and MZQ)**
+
+- **New tool `mzdsk-qd`:** listing files and blocks, checking,
+  transferring files as MZF, MZT and raw data, renaming, replacing,
+  reordering and deleting files, creating and formatting images,
+  compacting, converting between QDF and MZQ, recovering files from a
+  damaged image (`recover`) and expert changes of image bytes.
+- **The GUI** opens a Quick Disk image just like a floppy. It offers the
+  panels Info, Track (a map of the track with blocks and gaps), Hexdump,
+  Directory and Maintenance. New images are created in the New Disk
+  window.
+- **Drag and drop** also works between Quick Disks and floppies. A move
+  (Ctrl) deletes the source only after all files have been written to
+  the target and verified, and tells you beforehand what the conversion
+  would lose.
+- Files can be changed only in an image without findings. Conversion, recovery and
+  expert changes always write to a new file, never to the source.
+- `mzdsk-info` recognises a Quick Disk image and prints its summary.
+
+**GUI - new interface**
+
+- **New look:** a single dark theme, new fonts and icons. Settings offers
+  only the scale 75-150 %; the theme and font options are gone.
+- **Left navigation instead of tabs:** Info, Geometry, Boot Sector, Block
+  Map, Hexdump, Directory and Maintenance, also with Ctrl+1 to Ctrl+7.
+- **CP/M, FSMZ and MRS directories** share the same controls:
+  file-manager selection, a name filter, a context menu, the Delete and
+  F2 keys and a column with file details.
+- **Block Map** replaces Alloc Map and FAT Map and colours blocks by
+  file. **Geometry** combines the track overview with track editing.
+- **Hexdump** has a cursor inspector and automatic inversion. Unsaved
+  edits are not lost: the program asks before closing, saving or moving
+  elsewhere.
+- **Dialogs** are consistent. Enter never confirms an irreversible
+  action, and errors show the file and the reason in the program
+  language.
+- **The manual** is part of the package and opens with F1. The Help menu
+  also lists the keyboard shortcuts.
+
+**GUI - files and windows**
+
+- **Opening files from outside:** an image can be passed as a parameter,
+  opened with "Open with" or dropped into a window. An MZF dropped on the
+  directory is stored on the disk. A second start hands the file over to
+  the running program; `--new-process` starts a separate one.
+- **The file dialog** remembers recent folders and supports bookmarks.
+- **Save asks** when another program or window has changed the file on
+  disk in the meantime. Save As, New Disk and Get do not overwrite a file
+  that is open in another window.
+- **Put and Get ask when a name already exists** whether to skip, rename
+  or overwrite. If the new file does not fit on the disk when
+  overwriting, the old one stays there.
+- **During defragmentation** the window cannot be closed or saved, and
+  quitting the program can wait until it finishes.
+- **Linux:** separate windows also work in a Wayland session (through
+  XWayland).
+- **macOS:** the GUI can now be built. The automated tests pass, but it
+  has not been tried by hand yet. Shortcuts use Cmd instead of Ctrl
+  there.
+
+**CLI, formats and libraries**
+
+- **Safe DSK saving** (CLI and GUI): before the original is overwritten,
+  a complete copy `<name>.rescue-<date>-<time>.<ext>` is written next to
+  it and deleted after success. On failure the tool prints where the copy
+  was left. The volume therefore needs space for the copy as well.
+- **BASIC files 03h (BSD) and 04h (BRD) on FSMZ:** `mzdsk-fsmz` and the
+  GUI respect their actual layout on the disk. Previously `era` and
+  `repair` could release blocks of other files and `defrag` damaged these
+  files.
+- **Sharp P-CP/M80:** existing 8x512 and 10x512 disks are recognised and
+  can be read and written (`--format pcpm80` and `pcpm80-10`). New ones
+  are not created.
+- **Truncated and non-standard DSK:** `mzdsk-dsk check` detects a missing
+  end of the image and `repair` fills it in. Images with sectors of
+  different sizes are read and written correctly, and `repair` no longer
+  shortens them.
+- **Full volume:** exporting a file and creating a disk end with an
+  error. Previously they reported success and left a truncated file.
+- **Get into an existing longer file** replaces its whole content, and
+  never overwrites the image it reads from.
+- **Renaming on CP/M and MRS** rejects wildcards and control characters.
+- **JSON** prints UTF-8 names correctly (`--charset utf8-*`).
+
+**Build**
+
+- The GUI and CLI packages always contain the HTML documentation, so the
+  build needs Python 3 with the `markdown` module.
+- CI builds and tests the GUI as well, on Linux, macOS and Windows.
+
+**Release:**
+
+- **mzdisk GUI v0.9.0**
+- **mzdisk CLI v0.9.0**
+
+**Versions changed in this release:**
+
+| Component              | Version          |
+|------------------------|------------------|
+| `mzdsk-cpm`            | 1.19.1 -> 1.21.1 |
+| `mzdsk-create`         | 1.2.5 -> 1.2.7   |
+| `mzdsk-dsk`            | 1.6.0 -> 1.7.1   |
+| `mzdsk-fsmz`           | 1.14.3 -> 1.15.3 |
+| `mzdsk-info`           | 1.4.6 -> 1.6.1   |
+| `mzdsk-mrs`            | 2.12.1 -> 2.12.3 |
+| `mzdsk-qd`             | new, 1.3.2       |
+| `mzdsk-raw`            | 2.2.10 -> 2.3.2  |
+| `dsk` (lib)            | 2.1.0 -> 2.3.0   |
+| `dsk_tools` (lib)      | 3.4.0 -> 3.7.0   |
+| `generic_driver` (lib) | 2.1.5 -> 2.2.1   |
+| `mzdsk_cpm` (lib)      | 2.6.0 -> 2.9.0   |
+| `mzdsk_detect` (lib)   | 1.0.0 -> 1.3.0   |
+| `mzdsk_global` (lib)   | 1.3.0 -> 2.1.0   |
+| `mzdsk_ipldisk` (lib)  | 1.5.1 -> 1.7.3   |
+| `mzdsk_mrs` (lib)      | 2.6.0 -> 2.7.0   |
+| `mzdsk_qd` (lib)       | new, 1.13.2      |
+| `mzdsk_tools` (lib)    | 1.2.0 -> 1.2.1   |
+| `mzf` (lib)            | 2.0.2 -> 2.1.2   |
+| `output_format` (lib)  | 1.1.1 -> 1.1.2   |
+| `qd` (lib)             | new, 0.4.2       |
+
+Other libraries unchanged.
+
 ## 2026-11-14
 
 ### Sector data length in DSK images, make install

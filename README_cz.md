@@ -1,5 +1,5 @@
 <div align="right">
-<a href="README.md">🇬🇧 English</a> | <b>🇨🇿 Čeština</b>
+<a href="README.md">English</a> | <b>Čeština</b>
 </div>
 
 <p align="center">
@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/cz/Changelog.md"><img src="https://img.shields.io/badge/GUI%20ver.-0.8.3-brightgreen" alt="GUI 0.8.3"></a>
-  <a href="docs/cz/Changelog.md"><img src="https://img.shields.io/badge/CLI%20ver.-0.8.3-brightgreen" alt="CLI 0.8.3"></a>
+  <a href="docs/cz/Changelog.md"><img src="https://img.shields.io/badge/GUI%20ver.-0.9.0-brightgreen" alt="GUI 0.9.0"></a>
+  <a href="docs/cz/Changelog.md"><img src="https://img.shields.io/badge/CLI%20ver.-0.9.0-brightgreen" alt="CLI 0.9.0"></a>
   <a href="https://github.com/michalhucik/mzdisk/actions/workflows/ci.yml"><img src="https://github.com/michalhucik/mzdisk/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <img src="https://img.shields.io/badge/licence-GPLv3-blue" alt="GPLv3">
   <img src="https://img.shields.io/badge/platformy-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey" alt="platformy">
@@ -27,18 +27,32 @@
 
 ## Co je mzdisk
 
-**mzdisk** je sada nástrojů pro práci s diskovými obrazy (DSK) počítačů Sharp MZ.
+**mzdisk** je sada nástrojů pro práci s obrazy disket (DSK) a Quick Disků (QDF, MZQ)
+počítačů Sharp MZ.
 Projekt poskytuje:
 
 - **GUI aplikaci** (`mzdisk`) pro pohodlnou interaktivní správu disků,
-- **sadu sedmi CLI nástrojů** (`mzdsk-*`) pro skriptování a dávkové operace,
+- **sadu osmi CLI nástrojů** (`mzdsk-*`) pro skriptování a dávkové operace,
 - **sdílené C knihovny** pro integraci do vlastních projektů.
 
 Podporované souborové systémy:
 
 - **FSMZ** - původní MZ-BASIC formát s invertovanými daty a IPLPRO bootstrapem,
-- **CP/M 2.x** - presety SD Jiří Lamač - LEC (1988, 89), HD LuckySoft (1993), SD2S, HD2S i vlastní DPB,
+- **CP/M 2.x** - presety SD Jiří Lamač - LEC (1988, 89), HD LuckySoft (1993), SD2S, HD2S i vlastní DPB
+  a existující diskety Sharp P-CP/M80 (sektory 8x512 i 10x512 B),
 - **MRS** - FAT-based systém Vlastimila Veselého - TRIPS (1993).
+
+Podporované jsou i obrazy Quick Disku ve formátech QDF a MZQ (GUI a `mzdsk-qd`): výpis
+souborů, pohled na stopu, import a export souborů MZF a MZT, náhrada souborů a změna jejich
+pořadí, setřesení, formátování a převod mezi oběma formáty. Soubory se upravují jen v obrazech
+bez nálezů; soubory z poškozeného obrazu jde zachránit do nového obrazu.
+
+> **Proč je Quick Disk zrovna tady?**
+>
+> Jsem si vědom toho, že Quick Disk je spíš páska než disk: data leží v jediné spirální stopě
+> a čtou se pěkně popořadě, jako z kazety. Jeho obrazy by tedy patřily spíš do mého dalšího projektu
+> [TapeMZ](https://github.com/michalhucik/TapeMZ) než do nástroje na obrazy médií blokových
+> zařízení. Nakonec ale zvítězilo to, že má v názvu "Disk" a skutečně vypadá jako disketa :)
 
 > **Historická poznámka**
 >
@@ -51,24 +65,12 @@ Podporované souborové systémy:
 
 ## GUI ve zkratce
 
-<table>
-<tr>
-<td width="50%"><img src="screenshot/mzdisk-dir-mzfs.png" alt="FSMZ directory"></td>
-<td width="50%"><img src="screenshot/mzdisk-dir-map-cpm.png" alt="CP/M directory + alloc map"></td>
-</tr>
-<tr>
-<td align="center"><sub>FSMZ directory s konverzí znakové sady</sub></td>
-<td align="center"><sub>CP/M - directory, DPB a block map</sub></td>
-</tr>
-<tr>
-<td width="50%"><img src="screenshot/mzdisk-dir-fatmap-mrs.png" alt="MRS directory + FAT map"></td>
-<td width="50%"><img src="screenshot/mzdisk-hexview-hexedit.png" alt="Hexdump s CG-ROM glyfy"></td>
-</tr>
-<tr>
-<td align="center"><sub>MRS directory a FAT mapa</sub></td>
-<td align="center"><sub>Hex editor s auto-inverzí a CG-ROM glyfy</sub></td>
-</tr>
-</table>
+<p align="center">
+  <img src="screenshot/mzdisk-collage.png" alt="mzdisk: adresář FSMZ, hexdump, mapa bloků CP/M a stopa Quick Disku" width="100%">
+</p>
+
+Každý obraz má vlastní okno. Detailní snímky jednotlivých panelů jsou
+v kapitole [GUI aplikace mzdisk](#gui-aplikace-mzdisk).
 
 ---
 
@@ -79,6 +81,7 @@ Podporované souborové systémy:
 - Filesystemy: FSMZ, CP/M 2.x (SD/HD/SD2S/HD2S + custom DPB), MRS
 - Automatická detekce FS z geometrie a obsahu
 - Automatická detekce a zpracování inverze dat (FSMZ, MRS)
+- Obrazy Quick Disku: QDF a MZQ
 
 ### Práce se soubory
 - Procházení obsahu všech podporovaných FS
@@ -91,8 +94,8 @@ Podporované souborové systémy:
 - Editace DSK kontejneru (tracks, sector IDs, gap, filler, FDC status)
 - Úpravy geometrie disku, úpravy bootstrapu (IPLPRO)
 - Surový přístup k sektorům a blokům
-- Hex editor s volitelnou inverzí a šesti režimy zobrazení znaků
-  (Raw, Sharp MZ EU/JP ASCII, UTF-8 EU/JP, CG-ROM glyfy)
+- Hex editor s volitelnou inverzí a devíti kódováními (Raw, Sharp MZ EU/JP
+  do UTF-8 a ASCII, CG-ROM glyfy CG1/CG2)
 
 ### Sharp MZ znakové sady
 - Konverze mezi Sharp MZ ASCII a UTF-8 (varianty EU a JP)
@@ -105,34 +108,140 @@ Podporované souborové systémy:
 - Každé okno má vlastní menubar, toolbar a stavový řádek
 - Samostatné OS okno pro každou session (multi-viewport)
 - Nezávislé Open/Save/Close operace na úrovni okna
+- Soubory jdou otevřít i jako parametry programu, puštěním na jeho ikonu nebo do okna;
+  když už mzdisk běží, otevřou se v něm (samostatný program spustí `--new-process`)
 
 ---
 
 ## GUI aplikace mzdisk
 
-Hlavní okno Info tab otevřeného disku a dialog pro vytvoření nového disku:
+Snímky ukazují ukázkové disky s neutrálním obsahem vyrobené skriptem. Úplný popis
+je v [příručce GUI](docs/cz/gui-mzdisk.md).
+
+### Adresář
+
+Soubory na disku CP/M s user oblastmi, atributy a sloupcem detailu. Stejný panel mají
+FSMZ, MRS i Quick Disk.
 
 <p align="center">
-  <img src="screenshot/mzdisk-info.png" alt="Info panel" width="48%">
-  &nbsp;
-  <img src="screenshot/mzdisk-new-disk.png" alt="Nový disk" width="48%">
+  <img src="screenshot/mzdisk-dir-cpm.png" alt="Adresář CP/M" width="100%">
 </p>
 
-Editace geometrie a bootstrap sektoru:
+### Block Map
+
+Které bloky disku patří kterému souboru.
 
 <p align="center">
-  <img src="screenshot/mzdisk-geometry-edit.png" alt="Editor geometrie" width="48%">
-  &nbsp;
-  <img src="screenshot/mzdisk-bootstrap.png" alt="Bootstrap editor" width="48%">
+  <img src="screenshot/mzdisk-map-cpm.png" alt="Block Map CP/M" width="100%">
 </p>
 
-Vizualizace obsazení disku (CP/M block map):
+### Hexdump
+
+Editor sektorů a bloků s automatickou inverzí a inspektorem kurzoru.
 
 <p align="center">
-  <img src="screenshot/mzdisk-blockmap-cpm.png" alt="CP/M block map" width="80%">
+  <img src="screenshot/mzdisk-hexdump.png" alt="Hexdump v editaci" width="100%">
 </p>
 
-Další screenshoty najdete v adresáři [screenshot/](screenshot/).
+### Quick Disk
+
+Adresář souborů a pohled na stopu s bloky, kontrolními součty a vlastníky.
+
+<p align="center">
+  <img src="screenshot/mzdisk-qd-dir.png" alt="Panel Directory Quick Disku" width="100%">
+</p>
+
+<p align="center">
+  <img src="screenshot/mzdisk-qd-track.png" alt="Panel Track Quick Disku" width="100%">
+</p>
+
+<details>
+<summary><b>Další okna: diskety</b></summary>
+
+Úvodní obrazovka s nedávnými soubory:
+
+<p align="center">
+  <img src="screenshot/mzdisk-start.png" alt="Úvodní obrazovka" width="100%">
+</p>
+
+Nový disk (disketa nebo Quick Disk):
+
+<p align="center">
+  <img src="screenshot/mzdisk-new-disk.png" alt="Okno Create New Disk" width="100%">
+</p>
+
+Adresář FSMZ se jmény v CG-ROM glyfech:
+
+<p align="center">
+  <img src="screenshot/mzdisk-dir-fsmz.png" alt="Adresář FSMZ s CG-ROM glyfy" width="100%">
+</p>
+
+Adresář MRS s hlavičkou souboru:
+
+<p align="center">
+  <img src="screenshot/mzdisk-dir-mrs.png" alt="Adresář MRS" width="100%">
+</p>
+
+Info - geometrie, obsazenost a bootstrap:
+
+<p align="center">
+  <img src="screenshot/mzdisk-info.png" alt="Panel Info" width="100%">
+</p>
+
+Geometry - tabulka stop a úpravy vybrané stopy:
+
+<p align="center">
+  <img src="screenshot/mzdisk-geometry.png" alt="Panel Geometry" width="100%">
+</p>
+
+Boot Sector s bootstrapem IPLPRO:
+
+<p align="center">
+  <img src="screenshot/mzdisk-boot.png" alt="Panel Boot Sector" width="100%">
+</p>
+
+Údržba - kontrola, defragmentace a formátování:
+
+<p align="center">
+  <img src="screenshot/mzdisk-maint.png" alt="Panel Maintenance" width="100%">
+</p>
+
+Raw I/O - export a import sektorů nebo bloků:
+
+<p align="center">
+  <img src="screenshot/mzdisk-raw-io.png" alt="Okno Raw I/O" width="100%">
+</p>
+
+Nastavení:
+
+<p align="center">
+  <img src="screenshot/mzdisk-settings.png" alt="Okno Settings" width="100%">
+</p>
+
+</details>
+
+<details>
+<summary><b>Další okna: Quick Disk</b></summary>
+
+Info - volné místo a nálezy:
+
+<p align="center">
+  <img src="screenshot/mzdisk-qd-info.png" alt="Panel Info Quick Disku" width="100%">
+</p>
+
+Hexdump celého obrazu:
+
+<p align="center">
+  <img src="screenshot/mzdisk-qd-hexdump.png" alt="Panel Hexdump Quick Disku" width="100%">
+</p>
+
+Údržba - kontrola, převod, setřesení, expertní opravy a záchrana souborů:
+
+<p align="center">
+  <img src="screenshot/mzdisk-qd-maint.png" alt="Panel Maintenance Quick Disku s dialogem Recover files" width="100%">
+</p>
+
+</details>
 
 ### Technologie GUI
 - **SDL3** pro okna a vstup
@@ -144,7 +253,7 @@ Další screenshoty najdete v adresáři [screenshot/](screenshot/).
 
 ## CLI nástroje
 
-Sedm specializovaných binárek, každá zaměřená na jednu vrstvu
+Osm specializovaných binárek, každá zaměřená na jednu vrstvu
 nebo jeden filesystem. Všechny jsou součástí portable distribuce.
 
 | Nástroj | Popis | Dokumentace |
@@ -156,6 +265,7 @@ nebo jeden filesystem. Všechny jsou součástí portable distribuce.
 | `mzdsk-cpm` | Kompletní správa CP/M (dir, get/put/era/ren, attr, map, dpb, format) | [docs/cz/tools-mzdsk-cpm.md](docs/cz/tools-mzdsk-cpm.md) |
 | `mzdsk-mrs` | Operace s MRS (info, dir, fat, init, defrag) | [docs/cz/tools-mzdsk-mrs.md](docs/cz/tools-mzdsk-mrs.md) |
 | `mzdsk-raw` | Surový přístup k sektorům a blokům, modifikace geometrie | [docs/cz/tools-mzdsk-raw.md](docs/cz/tools-mzdsk-raw.md) |
+| `mzdsk-qd` | Obrazy Quick Disku (QDF, MZQ): info, dir, blocks, check, get/put (MZF, MZT, surová data), rename, replace, reorder, delete, create, format, compact, convert, recover, expertní opravy (patch, fix-crc, set-count, export-range) | [docs/cz/tools-mzdsk-qd.md](docs/cz/tools-mzdsk-qd.md) |
 
 Podporované volby napříč nástroji:
 
@@ -177,8 +287,8 @@ mzdsk-info moje.dsk --map
 # Import MZF souboru do FSMZ disku
 mzdsk-fsmz basic.dsk put program.mzf
 
-# Spuštění GUI (s volitelným vstupním souborem)
-mzdisk basic.dsk
+# Spuštění GUI (každý další soubor dostane vlastní okno)
+mzdisk basic.dsk games.qdf
 ```
 
 ---
@@ -192,8 +302,9 @@ v [GitHub Releases](https://github.com/michalhucik/mzdisk/releases).
 
 Portable distribuce obsahuje dvě samostatné složky:
 
-- `mzdisk/` - GUI aplikace + všechna potřebná DLL a UI resources
-- `mzdisk-cli/` - CLI nástroje + dokumentace (`.md`, volitelně i `.html`)
+- `mzdisk-gui-<verze>/` - GUI aplikace + všechna potřebná DLL a UI resources + příručka GUI
+  (`docs/cz`, `docs/en`, `gui-mzdisk.md` se snímky)
+- `mzdisk-cli-<verze>/` - CLI nástroje + dokumentace (`.md`, volitelně i `.html`)
 
 ### Build ze zdrojových kódů
 
@@ -202,10 +313,13 @@ Předpoklady:
 - CMake 3.16+
 - C kompilátor s podporou C11 (GCC 10+ nebo Clang 12+)
 - Pro GUI navíc: SDL3 a OpenGL
+- V Linuxu si GUI řekne SDL o ovladač videa `x11` (samostatná okna fungují jen s ním), proto
+  v relaci Wayland ponechte nainstalovaný `xwayland` a SDL3 sestavené ze zdrojů potřebuje
+  vývojové balíčky X11; viz "Linux: samostatná okna a Wayland" v `docs/cz/gui-mzdisk.md`
 - Linux, Windows (MSYS2 / MinGW-w64) nebo macOS
-- Na macOS: jen knihovny, CLI nástroje a testy (build GUI tam zatím
-  není podporován); testy potřebují `gettext` a GNU `coreutils`
-  z Homebrew
+- Na macOS: z Homebrew nainstalujte `sdl3`, `gettext` a GNU `coreutils`
+  a nastavte `CMAKE_PREFIX_PATH="$(brew --prefix gettext)"`. GUI tam jen
+  překládá CI, ručně ho zatím nikdo nevyzkoušel
 
 ```bash
 # Sdílené knihovny
@@ -217,17 +331,14 @@ make cli
 # GUI aplikace
 make gui
 
-# Portable distribuce (GUI + CLI, jen Markdown dokumentace)
+# Portable distribuce (GUI + CLI, dokumentace v Markdownu i HTML;
+# vyžaduje python3 a Python modul `markdown`)
 make portable
 
-# Portable distribuce včetně HTML dokumentace
-# (vyžaduje python3 a Python modul `markdown`)
-make portable-full
-
-# Samostatná HTML dokumentace (volitelně, generovaná z docs/*/*.md)
+# Samostatná HTML dokumentace (generovaná z docs/*/*.md)
 make docs-html
 
-# Testy (543 testů - knihovny, GUI logika, CLI integrační)
+# Testy (1809 testů - knihovny, GUI logika, CLI integrační)
 make test
 
 # Instalace CLI nástrojů a jejich dokumentace (výchozí /usr/local;
@@ -240,15 +351,15 @@ make uninstall
 > dokumentaci. GUI aplikace se neinstaluje - je to samostatný adresář
 > (`make portable-gui`), který si zkopírujete, kam chcete.
 
-> **Poznámka:** Generování HTML dokumentace je volitelný krok. `make portable`
-> a `make portable-cli` fungují i bez Pythonu a HTML soubory se do balíku
-> přidají, pouze pokud už adresář `docs-html/` existuje (typicky po
-> `make docs-html` nebo `make portable-full`).
+> **Poznámka:** Cíle portable a release vždy vygenerují HTML dokumentaci
+> (`docs-html`) a přibalí ji, proto potřebují python3 s modulem `markdown`
+> (MSYS2: `mingw-w64-ucrt-x86_64-python-markdown`); bez něj build skončí
+> chybou. `make portable-full` zůstává jako alias `make portable`.
 
 Build výstupy:
 
 - `build-libs/` - statické knihovny `.a`
-- `build-cli/` - sedm CLI binárek
+- `build-cli/` - osm CLI binárek
 - `build-gui/mzdisk` (Linux) nebo `build-gui/mzdisk.exe` (Windows)
 - `build-tests/` - testovací binárky
 - `portable/` - distribuční složky
@@ -258,13 +369,14 @@ Build výstupy:
 Každý push a pull request do větve `main` na GitHubu spouští workflow
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (GitHub Actions):
 
-- **Linux (Ubuntu)** - `make libs`, `make cli`, `make test`
-- **macOS** - `make libs`, `make cli`, `make test`
-- **Windows (MSYS2 UCRT64)** - `make libs`, `make cli`, `make test`, `make gui`
+- **Linux (Ubuntu)** - `make libs`, `make cli`, `make gui`, `make test`, potom se GUI spustí pod
+  virtuálním X serverem a uloží tři snímky (SDL3 se staví ze zdrojů a ukládá do cache)
+- **macOS** - `make libs`, `make cli`, `make gui`, `make test`
+- **Windows (MSYS2 UCRT64)** - `make libs`, `make cli`, `make gui`, `make test`,
+  `make portable-gui` (kontrola, že balík obsahuje příručku GUI včetně HTML se snímky)
 
-CI používá stejné cíle Makefile jako lokální build. GUI se v CI sestavuje
-jen na Windows. Na macOS testy potřebují `gettext` (libintl) a GNU
-`coreutils` z Homebrew. Aktuální stav ukazuje odznak CI v záhlaví tohoto
+CI používá stejné cíle Makefile jako lokální build. Na macOS bere SDL3,
+`gettext` (libintl) a GNU `coreutils` z Homebrew. Aktuální stav ukazuje odznak CI v záhlaví tohoto
 souboru; výsledky jednotlivých běhů jsou na záložce
 [Actions](https://github.com/michalhucik/mzdisk/actions).
 
@@ -272,6 +384,7 @@ souboru; výsledky jednotlivých běhů jsou na záložce
 
 ## Dokumentace
 
+- [Příručka GUI (cz)](docs/cz/gui-mzdisk.md) &middot; [Příručka GUI (en)](docs/en/gui-mzdisk.md)
 - [Dokumentace CLI nástrojů (cz)](docs/cz/) - `tools-mzdsk-*.md`
 - [Dokumentace CLI nástrojů (en)](docs/en/)
 - [Changelog (cz)](docs/cz/Changelog.md) &middot; [Changelog (en)](docs/en/Changelog.md)

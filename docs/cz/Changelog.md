@@ -1,5 +1,148 @@
 # Changelog
 
+## 2026-12-18
+
+### Quick Disk, nové uživatelské rozhraní a bezpečnější práce se soubory
+
+Velké vydání. mzdisk nově umí obrazy Quick Disku, GUI dostalo novou
+podobu a řada oprav chrání data při ukládání, exportu i přenosu mezi
+disky.
+
+**Na co si dát pozor při přechodu z 0.8.3**
+
+- **`mzdsk-raw get`, `put` a `dump`** v automatickém režimu nově
+  invertují data podle souborového systému (FSMZ, MRS, P-CP/M80
+  10x512). Dříve je četly a psaly tak, jak leží na médiu. Surová data
+  dá volba `--noinv`. `--inv` a `--noinv` na stopách 16x256 B dříve
+  fungovaly obráceně.
+- **`mzdsk-fsmz boot get`** nepřepíše existující soubor bez
+  `--overwrite`, stejně jako `get`. `boot --ftype` přijme jen typ `03`,
+  jiný bootstrap ROM nezavede.
+- **`mzdsk-dsk repair`** soubor vůbec nezmění, když obraz obsahuje
+  neopravitelnou chybu.
+- **`Free:` u FSMZ** v `mzdsk-fsmz` a `mzdsk-info` (i `free_blocks`
+  v JSON a CSV) ukazuje totéž co `DIR` v disketovém BASICu, dříve
+  o blok víc.
+- **Nastavení GUI** je nově v uživatelském adresáři místo pracovního.
+  Při prvním startu se převezme ze starých souborů, ty zůstanou beze
+  změny.
+
+**Quick Disk (QDF a MZQ)**
+
+- **Nový nástroj `mzdsk-qd`:** výpis souborů a bloků, kontrola, přenos
+  souborů ve formátu MZF, MZT i surových dat, přejmenování, náhrada,
+  změna pořadí a mazání souborů, nový obraz, formátování, setřesení
+  (`compact`), převod mezi QDF a MZQ, záchrana souborů z poškozeného
+  obrazu (`recover`) a expertní zásahy do bajtů.
+- **GUI** otevře obraz Quick Disku stejně jako disketu. Má pro něj
+  panely Info, Track (mapa stopy s bloky a mezerami), Hexdump, Directory
+  a Maintenance. Nový obraz se zakládá v okně New Disk.
+- **Přetahování** funguje i mezi Quick Diskem a disketami. Přesun
+  (Ctrl) smaže zdroj, až když jsou všechny soubory v cíli zapsané
+  a ověřené, a předem řekne, co by se převodem ztratilo.
+- Měnit soubory jde jen v obrazu bez nálezů. Převod, záchrana a expertní
+  zásahy zapisují vždy do nového souboru, nikdy do zdroje.
+- `mzdsk-info` obraz Quick Disku pozná a vypíše jeho souhrn.
+
+**GUI - nové rozhraní**
+
+- **Nový vzhled:** jedno tmavé téma, nová písma a ikony. V Settings se
+  volí jen měřítko 75-150 %, volby tématu a písma zanikly.
+- **Levá navigace místo záložek:** Info, Geometry, Boot Sector, Block
+  Map, Hexdump, Directory a Maintenance, také přes Ctrl+1 až Ctrl+7.
+- **Adresáře CP/M, FSMZ a MRS** mají stejné ovládání: výběr jako
+  v průzkumníku, filtr jména, kontextové menu, klávesy Delete a F2
+  a sloupec s detailem souboru.
+- **Block Map** nahrazuje Alloc Map a FAT Map a obarví bloky podle
+  souborů. **Geometry** spojuje přehled stop s jejich úpravou.
+- **Hexdump** má inspektor kurzoru a automatickou inverzi. Neuložená
+  editace se neztratí, před zavřením, uložením i přechodem jinam se
+  program zeptá.
+- **Dialogy** jsou jednotné. Nevratnou akci nepotvrdí Enter a chyby
+  ukazují soubor a důvod v jazyce programu.
+- **Příručka** je součástí balíku a otevře ji F1. Nabídka Help má také
+  přehled klávesových zkratek.
+
+**GUI - soubory a okna**
+
+- **Otevírání souborů zvenku:** obraz jde zadat jako parametr, otevřít
+  přes "Otevřít v programu" nebo pustit do okna. MZF puštěný do
+  adresáře se uloží na disk. Druhé spuštění předá soubor už běžícímu
+  programu, samostatný proces spustí `--new-process`.
+- **Souborový dialog** si pamatuje poslední složky a umí záložky.
+- **Save se zeptá,** když soubor na disku mezitím změnil jiný program
+  nebo jiné okno. Save As, New Disk a Get nepřepíšou soubor otevřený
+  v jiném okně.
+- **Put a Get se při shodě jmen zeptají,** zda soubor přeskočit,
+  přejmenovat, nebo přepsat. Když se při přepisu nový soubor na disk
+  nevejde, starý na něm zůstane.
+- **Během defragmentace** nejde okno zavřít ani uložit a ukončení
+  programu umí počkat, až doběhne.
+- **Linux:** samostatná okna fungují i v relaci Wayland (přes XWayland).
+- **macOS:** GUI jde nově sestavit. Automatické testy prochází, ručně
+  zatím vyzkoušené není. Místo Ctrl se tam ve zkratkách používá Cmd.
+
+**CLI, formáty a knihovny**
+
+- **Bezpečné ukládání DSK** (CLI i GUI): než se přepíše originál,
+  vznikne vedle něj úplná kopie `<jméno>.rescue-<datum>-<čas>.<přípona>`
+  a po úspěchu se smaže. Při selhání nástroj vypíše, kde kopie zůstala.
+  Svazek proto potřebuje místo i na kopii.
+- **Soubory BASICu 03h (BSD) a 04h (BRD) na FSMZ:** `mzdsk-fsmz` i GUI
+  respektují jejich skutečné rozložení na disku. Dříve `era` a `repair`
+  mohly uvolnit bloky cizích souborů a `defrag` tyto soubory poškodil.
+- **Sharp P-CP/M80:** existující diskety 8x512 a 10x512 se rozpoznají
+  a jdou číst i zapisovat (`--format pcpm80` a `pcpm80-10`). Nové se
+  nevytváří.
+- **Useknuté a nestandardní DSK:** `mzdsk-dsk check` pozná chybějící
+  konec obrazu a `repair` ho doplní. Obrazy se sektory různých velikostí
+  se čtou a zapisují správně a `repair` je už nezkrátí.
+- **Plný svazek:** export souboru i vytvoření disku skončí chybou. Dříve
+  ohlásily úspěch a nechaly useknutý soubor.
+- **Get do existujícího delšího souboru** nahradí celý jeho obsah
+  a nepřepíše obraz, ze kterého se čte.
+- **Přejmenování na CP/M a MRS** odmítne zástupné a řídicí znaky.
+- **JSON** vypisuje jména v UTF-8 správně (`--charset utf8-*`).
+
+**Sestavení**
+
+- Balíky GUI i CLI obsahují HTML dokumentaci vždy, sestavení proto
+  potřebuje Python 3 s modulem `markdown`.
+- CI sestavuje a testuje i GUI, a to na Linuxu, macOS i Windows.
+
+**Release:**
+
+- **mzdisk GUI v0.9.0**
+- **mzdisk CLI v0.9.0**
+
+**Změněné verze v tomto release:**
+
+| Komponenta             | Verze            |
+|------------------------|------------------|
+| `mzdsk-cpm`            | 1.19.1 -> 1.21.1 |
+| `mzdsk-create`         | 1.2.5 -> 1.2.7   |
+| `mzdsk-dsk`            | 1.6.0 -> 1.7.1   |
+| `mzdsk-fsmz`           | 1.14.3 -> 1.15.3 |
+| `mzdsk-info`           | 1.4.6 -> 1.6.1   |
+| `mzdsk-mrs`            | 2.12.1 -> 2.12.3 |
+| `mzdsk-qd`             | nový, 1.3.2      |
+| `mzdsk-raw`            | 2.2.10 -> 2.3.2  |
+| `dsk` (lib)            | 2.1.0 -> 2.3.0   |
+| `dsk_tools` (lib)      | 3.4.0 -> 3.7.0   |
+| `generic_driver` (lib) | 2.1.5 -> 2.2.1   |
+| `mzdsk_cpm` (lib)      | 2.6.0 -> 2.9.0   |
+| `mzdsk_detect` (lib)   | 1.0.0 -> 1.3.0   |
+| `mzdsk_global` (lib)   | 1.3.0 -> 2.1.0   |
+| `mzdsk_ipldisk` (lib)  | 1.5.1 -> 1.7.3   |
+| `mzdsk_mrs` (lib)      | 2.6.0 -> 2.7.0   |
+| `mzdsk_qd` (lib)       | nová, 1.13.2     |
+| `mzdsk_tools` (lib)    | 1.2.0 -> 1.2.1   |
+| `mzf` (lib)            | 2.0.2 -> 2.1.2   |
+| `output_format` (lib)  | 1.1.1 -> 1.1.2   |
+| `qd` (lib)             | nová, 0.4.2      |
+
+Ostatní knihovny beze změny.
+
 ## 2026-11-14
 
 ### Délka dat sektoru v DSK obrazech, make install

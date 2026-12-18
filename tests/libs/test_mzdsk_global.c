@@ -12,6 +12,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <unistd.h>
+#include <dirent.h>
 #include "test_framework.h"
 
 #include "libs/mzdsk_global/mzdsk_global.h"
@@ -468,6 +469,472 @@ static int test_nameval_length_precedes_bad_char ( void )
 }
 
 
+
+
+
+/* ===================================================================
+ *  Testy bezpečného uložení (obnovovací kopie, bug 009)
+ * =================================================================== */
+
+
+/**
+ * @brief Pracovní prostředí testu uložení: dočasný adresář, soubor obrazu a otevřený disk.
+ *
+ * Soubor `path` je zapsaný z čerstvě naformátovaného FSMZ obrazu; disk je
+ * otevřený do paměti v režimu RW a v paměti se liší od souboru o jeden bajt
+ * (aby uložení mělo co změnit).
+ */
+typedef struct st_save_fx {
+    char dir[TEST_TMP_PATH_MAX];    /**< dočasný adresář testu */
+    char path[512];                 /**< cesta souboru obrazu */
+    st_MZDSK_DISC disc;             /**< otevřený disk (paměťový režim) */
+} st_save_fx;
+
+
+/** @brief Smaže všechny soubory v adresáři a adresář. */
+static void save_fx_rmdir ( const char *dir )
+{
+    DIR *d = opendir ( dir );
+    if ( d != NULL ) {
+        struct dirent *e;
+        while ( ( e = readdir ( d ) ) != NULL ) {
+            if ( strcmp ( e->d_name, "." ) == 0 || strcmp ( e->d_name, ".." ) == 0 ) continue;
+            char p[1024];
+            snprintf ( p, sizeof ( p ), "%s/%s", dir, e->d_name );
+            remove ( p );
+        }
+        closedir ( d );
+    }
+    rmdir ( dir );
+}
+
+
+/** @brief Spočítá soubory `*.rescue-*` v adresáři. */
+static int save_fx_count_rescue ( const char *dir )
+{
+    int n = 0;
+    DIR *d = opendir ( dir );
+    if ( d == NULL ) return -1;
+    struct dirent *e;
+    while ( ( e = readdir ( d ) ) != NULL ) {
+        if ( strstr ( e->d_name, ".rescue-" ) != NULL ) n++;
+    }
+    closedir ( d );
+    return n;
+}
+
+
+/** @brief Načte celý soubor; vrací malloc buffer (volající uvolní) a délku, NULL při chybě. */
+static uint8_t* save_fx_read ( const char *path, size_t *len )
+{
+    FILE *f = fopen ( path, "rb" );
+    if ( f == NULL ) return NULL;
+    fseek ( f, 0, SEEK_END );
+    long sz = ftell ( f );
+    fseek ( f, 0, SEEK_SET );
+    uint8_t *buf = (uint8_t *) malloc ( sz > 0 ? (size_t) sz : 1 );
+    if ( buf != NULL && sz > 0 && fread ( buf, 1, (size_t) sz, f ) != (size_t) sz ) {
+        free ( buf );
+        buf = NULL;
+    }
+    fclose ( f );
+    *len = ( sz > 0 ) ? (size_t) sz : 0;
+    return buf;
+}
+
+
+/** @brief Zjistí, zda soubor existuje. */
+static int save_fx_exists ( const char *path )
+{
+    FILE *f = fopen ( path, "rb" );
+    if ( f == NULL ) return 0;
+    fclose ( f );
+    return 1;
+}
+
+
+/** @brief Zda soubor `path` má přesně obsah obrazu v paměti disku. */
+static int save_fx_file_equals_image ( const st_MZDSK_DISC *disc, const char *path )
+{
+    size_t len = 0;
+    uint8_t *buf = save_fx_read ( path, &len );
+    if ( buf == NULL ) return 0;
+    int eq = ( len == disc->handler->spec.memspec.size
+               && memcmp ( buf, disc->handler->spec.memspec.ptr, len ) == 0 );
+    free ( buf );
+    return eq;
+}
+
+
+/**
+ * @brief Připraví fixture: adresář, DSK soubor a disk otevřený do paměti s jednou změnou.
+ * @param fx Fixture (výstup).
+ * @param name Jméno testu do jména adresáře.
+ * @return 0 = OK, 1 = selhání (adresář uklizený).
+ */
+static int save_fx_setup ( st_save_fx *fx, const char *name )
+{
+    memset ( fx, 0, sizeof ( *fx ) );
+    if ( test_make_tmpdir ( fx->dir, sizeof ( fx->dir ), name ) == NULL ) return 1;
+    snprintf ( fx->path, sizeof ( fx->path ), "%s/img.dsk", fx->dir );
+
+    st_HANDLER h;
+    memset ( &h, 0, sizeof ( h ) );
+    h.driver = &g_memory_driver_realloc;
+    h.spec.memspec.ptr = (uint8_t *) calloc ( 1, 1 );
+    h.spec.memspec.size = 1;
+    h.type = HANDLER_TYPE_MEMORY;
+    h.status = HANDLER_STATUS_READY;
+    if ( mzdsk_tools_format_basic ( &h, 40, 1 ) != EXIT_SUCCESS ) {
+        free ( h.spec.memspec.ptr );
+        rmdir ( fx->dir );
+        return 1;
+    }
+
+    FILE *f = fopen ( fx->path, "wb" );
+    if ( f == NULL || fwrite ( h.spec.memspec.ptr, 1, h.spec.memspec.size, f ) != h.spec.memspec.size ) {
+        if ( f != NULL ) fclose ( f );
+        free ( h.spec.memspec.ptr );
+        save_fx_rmdir ( fx->dir );
+        return 1;
+    }
+    fclose ( f );
+    free ( h.spec.memspec.ptr );
+
+    if ( mzdsk_disc_open_memory ( &fx->disc, fx->path, FILE_DRIVER_OPMODE_RW ) != MZDSK_RES_OK ) {
+        save_fx_rmdir ( fx->dir );
+        return 1;
+    }
+    /* změna v paměti: poslední bajt obrazu (datová oblast) */
+    fx->disc.handler->spec.memspec.ptr[fx->disc.handler->spec.memspec.size - 1] ^= 0x5A;
+    return 0;
+}
+
+
+/** @brief Uklidí fixture: vypne vložení chyby, zavře disk, smaže adresář. */
+static void save_fx_teardown ( st_save_fx *fx )
+{
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_NONE, 0 );
+    mzdsk_disc_close ( &fx->disc );
+    save_fx_rmdir ( fx->dir );
+}
+
+
+/** @brief Úspěšné uložení existujícího souboru: obsah = obraz, žádná kopie. */
+static int test_save_success_no_rescue ( void )
+{
+    st_save_fx fx;
+    if ( save_fx_setup ( &fx, "svok" ) ) TEST_FAIL ( "setup" );
+
+    en_MZDSK_RES res = mzdsk_disc_save ( &fx.disc );
+    int eq = save_fx_file_equals_image ( &fx.disc, fx.path );
+    const char *rp = mzdsk_disc_rescue_path ( &fx.disc );
+    const char *det = mzdsk_disc_save_error_detail ( &fx.disc );
+    int cnt = save_fx_count_rescue ( fx.dir );
+    save_fx_teardown ( &fx );
+
+    TEST_ASSERT_EQ_INT ( res, MZDSK_RES_OK );
+    TEST_ASSERT ( eq, "file content equals image" );
+    TEST_ASSERT_NULL ( rp );
+    TEST_ASSERT_NULL ( det );
+    TEST_ASSERT_EQ_INT ( cnt, 0 );
+    return 0;
+}
+
+
+/** @brief Cíl neexistuje: uložení soubor vytvoří. */
+static int test_save_creates_missing ( void )
+{
+    st_save_fx fx;
+    if ( save_fx_setup ( &fx, "svmiss" ) ) TEST_FAIL ( "setup" );
+    remove ( fx.path );
+
+    en_MZDSK_RES res = mzdsk_disc_save ( &fx.disc );
+    int eq = save_fx_file_equals_image ( &fx.disc, fx.path );
+    int cnt = save_fx_count_rescue ( fx.dir );
+    save_fx_teardown ( &fx );
+
+    TEST_ASSERT_EQ_INT ( res, MZDSK_RES_OK );
+    TEST_ASSERT ( eq, "created file equals image" );
+    TEST_ASSERT_EQ_INT ( cnt, 0 );
+    return 0;
+}
+
+
+/** @brief Soubor delší než obraz se zkrátí na délku obrazu. */
+static int test_save_truncates_longer ( void )
+{
+    st_save_fx fx;
+    if ( save_fx_setup ( &fx, "svtrunc" ) ) TEST_FAIL ( "setup" );
+
+    FILE *f = fopen ( fx.path, "ab" );
+    if ( f == NULL ) { save_fx_teardown ( &fx ); TEST_FAIL ( "append" ); }
+    uint8_t junk[4096];
+    memset ( junk, 0xEE, sizeof ( junk ) );
+    fwrite ( junk, 1, sizeof ( junk ), f );
+    fclose ( f );
+
+    en_MZDSK_RES res = mzdsk_disc_save ( &fx.disc );
+    size_t len = 0;
+    uint8_t *buf = save_fx_read ( fx.path, &len );
+    size_t img = fx.disc.handler->spec.memspec.size;
+    int eq = save_fx_file_equals_image ( &fx.disc, fx.path );
+    free ( buf );
+    save_fx_teardown ( &fx );
+
+    TEST_ASSERT_EQ_INT ( res, MZDSK_RES_OK );
+    TEST_ASSERT_EQ_UINT ( len, img );
+    TEST_ASSERT ( eq, "file equals image after truncate" );
+    return 0;
+}
+
+
+/** @brief Selhání zápisu originálu: kopie zůstane, je shodná s obrazem, detail chyby. */
+static int test_save_orig_write_fault_keeps_rescue ( void )
+{
+    st_save_fx fx;
+    if ( save_fx_setup ( &fx, "svfault" ) ) TEST_FAIL ( "setup" );
+
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_ORIG_WRITE, -1 );
+    en_MZDSK_RES res = mzdsk_disc_save ( &fx.disc );
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_NONE, 0 );
+
+    const char *rp = mzdsk_disc_rescue_path ( &fx.disc );
+    int has_rp = ( rp != NULL );
+    int rescue_ok = has_rp && save_fx_file_equals_image ( &fx.disc, rp );
+    const char *det = mzdsk_disc_save_error_detail ( &fx.disc );
+    int det_ok = ( det != NULL && strstr ( det, "writing the image file" ) != NULL );
+    int cnt = save_fx_count_rescue ( fx.dir );
+    bool current = mzdsk_disc_rescue_is_current ( &fx.disc );
+    save_fx_teardown ( &fx );
+
+    TEST_ASSERT_EQ_INT ( res, MZDSK_RES_DSK_ERROR );
+    TEST_ASSERT ( has_rp, "rescue path reported" );
+    TEST_ASSERT ( rescue_ok, "rescue copy equals image byte for byte" );
+    TEST_ASSERT ( current, "rescue copy is current after ORIG_WRITE failure" );
+    TEST_ASSERT ( det_ok, "error detail names the failed phase" );
+    TEST_ASSERT_EQ_INT ( cnt, 1 );
+    return 0;
+}
+
+
+/** @brief Opakované selhání nemnoží kopie; úspěch kopii smaže. */
+static int test_save_retry_reuses_rescue ( void )
+{
+    st_save_fx fx;
+    if ( save_fx_setup ( &fx, "svretry" ) ) TEST_FAIL ( "setup" );
+
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_ORIG_WRITE, -1 );
+    en_MZDSK_RES r1 = mzdsk_disc_save ( &fx.disc );
+    int cnt1 = save_fx_count_rescue ( fx.dir );
+    /* cesta kopie po prvním selhání (kopie řetězce, platí jen do dalšího uložení) */
+    char path1[1024];
+    const char *rp1 = mzdsk_disc_rescue_path ( &fx.disc );
+    snprintf ( path1, sizeof ( path1 ), "%s", rp1 != NULL ? rp1 : "" );
+    en_MZDSK_RES r2 = mzdsk_disc_save ( &fx.disc );
+    int cnt2 = save_fx_count_rescue ( fx.dir );
+    const char *rp2 = mzdsk_disc_rescue_path ( &fx.disc );
+    int same_path = ( rp2 != NULL && path1[0] != '\0' && strcmp ( path1, rp2 ) == 0 );
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_NONE, 0 );
+
+    en_MZDSK_RES r3 = mzdsk_disc_save ( &fx.disc );
+    int cnt3 = save_fx_count_rescue ( fx.dir );
+    const char *rp = mzdsk_disc_rescue_path ( &fx.disc );
+    int null_rp = ( rp == NULL );
+    int eq = save_fx_file_equals_image ( &fx.disc, fx.path );
+    save_fx_teardown ( &fx );
+
+    TEST_ASSERT_EQ_INT ( r1, MZDSK_RES_DSK_ERROR );
+    TEST_ASSERT_EQ_INT ( r2, MZDSK_RES_DSK_ERROR );
+    TEST_ASSERT_EQ_INT ( cnt1, 1 );
+    TEST_ASSERT_EQ_INT ( cnt2, 1 );
+    TEST_ASSERT ( same_path, "second failure reuses the same rescue copy path" );
+    TEST_ASSERT_EQ_INT ( r3, MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( cnt3, 0 );
+    TEST_ASSERT ( null_rp, "rescue path cleared after success" );
+    TEST_ASSERT ( eq, "file equals image after successful retry" );
+    return 0;
+}
+
+
+/** @brief Save As do jiného souboru po selhání: kopie A zůstane, B se uloží bez ní. */
+static int test_save_as_other_target_forgets_rescue ( void )
+{
+    st_save_fx fx;
+    if ( save_fx_setup ( &fx, "svas" ) ) TEST_FAIL ( "setup" );
+
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_ORIG_WRITE, -1 );
+    en_MZDSK_RES r1 = mzdsk_disc_save ( &fx.disc );
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_NONE, 0 );
+    int cnt1 = save_fx_count_rescue ( fx.dir );
+
+    char pathb[512];
+    snprintf ( pathb, sizeof ( pathb ), "%s/other.dsk", fx.dir );
+    fx.disc.filename = pathb;
+
+    en_MZDSK_RES r2 = mzdsk_disc_save ( &fx.disc );
+    int cnt2 = save_fx_count_rescue ( fx.dir );
+    const char *rp = mzdsk_disc_rescue_path ( &fx.disc );
+    int null_rp = ( rp == NULL );
+    int eq_b = save_fx_file_equals_image ( &fx.disc, pathb );
+    fx.disc.filename = fx.path;
+    save_fx_teardown ( &fx );
+
+    TEST_ASSERT_EQ_INT ( r1, MZDSK_RES_DSK_ERROR );
+    TEST_ASSERT_EQ_INT ( cnt1, 1 );
+    TEST_ASSERT_EQ_INT ( r2, MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( cnt2, 1 );
+    TEST_ASSERT ( null_rp, "no rescue path after saving elsewhere" );
+    TEST_ASSERT ( eq_b, "new target equals image" );
+    return 0;
+}
+
+
+/** @brief Zavření disku po selhání nechá soubor kopie na disku. */
+static int test_close_keeps_rescue_file ( void )
+{
+    st_save_fx fx;
+    if ( save_fx_setup ( &fx, "svclose" ) ) TEST_FAIL ( "setup" );
+
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_ORIG_WRITE, -1 );
+    en_MZDSK_RES res = mzdsk_disc_save ( &fx.disc );
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_NONE, 0 );
+
+    const char *rp = mzdsk_disc_rescue_path ( &fx.disc );
+    char rescue_copy[1024];
+    rescue_copy[0] = '\0';
+    if ( rp != NULL ) snprintf ( rescue_copy, sizeof ( rescue_copy ), "%s", rp );
+
+    mzdsk_disc_close ( &fx.disc );
+    int exists = ( rescue_copy[0] != '\0' ) && save_fx_exists ( rescue_copy );
+    int zeroed = ( fx.disc.rescue.path == NULL && fx.disc.rescue_target == NULL );
+    save_fx_teardown ( &fx );
+
+    TEST_ASSERT_EQ_INT ( res, MZDSK_RES_DSK_ERROR );
+    TEST_ASSERT ( exists, "rescue file survives disc close" );
+    TEST_ASSERT ( zeroed, "rescue members released" );
+    return 0;
+}
+
+
+/** @brief Selhání kopie: originál zůstane beze změny, kopie se nevede. */
+static int test_save_rescue_fault_keeps_original ( void )
+{
+    st_save_fx fx;
+    if ( save_fx_setup ( &fx, "svresc" ) ) TEST_FAIL ( "setup" );
+
+    size_t len_before = 0;
+    uint8_t *before = save_fx_read ( fx.path, &len_before );
+    if ( before == NULL ) { save_fx_teardown ( &fx ); TEST_FAIL ( "read original" ); }
+
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_RESCUE_WRITE, -1 );
+    en_MZDSK_RES res = mzdsk_disc_save ( &fx.disc );
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_NONE, 0 );
+
+    size_t len_after = 0;
+    uint8_t *after = save_fx_read ( fx.path, &len_after );
+    int same = ( after != NULL && len_after == len_before && memcmp ( before, after, len_before ) == 0 );
+    const char *rp = mzdsk_disc_rescue_path ( &fx.disc );
+    int null_rp = ( rp == NULL );
+    const char *det = mzdsk_disc_save_error_detail ( &fx.disc );
+    int det_ok = ( det != NULL && strstr ( det, "rescue copy" ) != NULL );
+    int cnt = save_fx_count_rescue ( fx.dir );
+    bool current = mzdsk_disc_rescue_is_current ( &fx.disc );
+    free ( before );
+    free ( after );
+    save_fx_teardown ( &fx );
+
+    TEST_ASSERT_EQ_INT ( res, MZDSK_RES_DSK_ERROR );
+    TEST_ASSERT ( same, "original file unchanged" );
+    TEST_ASSERT ( null_rp, "no rescue path reported" );
+    TEST_ASSERT ( det_ok, "error detail names the rescue phase" );
+    TEST_ASSERT_EQ_INT ( cnt, 0 );
+    TEST_ASSERT ( !current, "no current rescue copy without a copy" );
+    TEST_ASSERT ( !mzdsk_disc_rescue_is_current ( NULL ), "NULL disc has no current rescue copy" );
+    return 0;
+}
+
+
+/**
+ * @brief Selhání kopie po dřívějším selhání originálu: vede se starší kopie, ne aktuální.
+ *
+ * Scénář: uložení selže ve fázi ORIG_WRITE (kopie A je úplná a aktuální),
+ * obraz se pak změní a další uložení selže ve fázi RESCUE_WRITE. Knihovna
+ * dál vede kopii A (cesta beze změny), ta ale neobsahuje poslední změnu;
+ * mzdsk_disc_rescue_is_current() proto vrací false.
+ *
+ * @return 0 = test prošel, 1 = selhal.
+ */
+static int test_save_rescue_fault_keeps_older_copy ( void )
+{
+    st_save_fx fx;
+    if ( save_fx_setup ( &fx, "svstale" ) ) TEST_FAIL ( "setup" );
+
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_ORIG_WRITE, -1 );
+    en_MZDSK_RES r1 = mzdsk_disc_save ( &fx.disc );
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_NONE, 0 );
+    bool current1 = mzdsk_disc_rescue_is_current ( &fx.disc );
+    char path1[1024];
+    const char *rp1 = mzdsk_disc_rescue_path ( &fx.disc );
+    snprintf ( path1, sizeof ( path1 ), "%s", rp1 != NULL ? rp1 : "" );
+
+    /* další úprava obrazu po neúspěšném uložení */
+    fx.disc.handler->spec.memspec.ptr[fx.disc.handler->spec.memspec.size - 2] ^= 0xA5;
+
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_RESCUE_WRITE, -1 );
+    en_MZDSK_RES r2 = mzdsk_disc_save ( &fx.disc );
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_NONE, 0 );
+    const char *rp2 = mzdsk_disc_rescue_path ( &fx.disc );
+    int same_path = ( rp2 != NULL && path1[0] != '\0' && strcmp ( path1, rp2 ) == 0 );
+    int stale = ( rp2 != NULL && !save_fx_file_equals_image ( &fx.disc, rp2 ) );
+    bool current2 = mzdsk_disc_rescue_is_current ( &fx.disc );
+    int cnt = save_fx_count_rescue ( fx.dir );
+    save_fx_teardown ( &fx );
+
+    TEST_ASSERT_EQ_INT ( r1, MZDSK_RES_DSK_ERROR );
+    TEST_ASSERT ( current1, "copy is current after ORIG_WRITE failure" );
+    TEST_ASSERT_EQ_INT ( r2, MZDSK_RES_DSK_ERROR );
+    TEST_ASSERT ( same_path, "RESCUE_WRITE failure keeps the older copy path" );
+    TEST_ASSERT ( stale, "older copy lacks the latest change" );
+    TEST_ASSERT ( !current2, "older copy is not reported as current" );
+    TEST_ASSERT_EQ_INT ( cnt, 1 );
+    return 0;
+}
+
+
+/**
+ * @brief Časný návrat WRITE_PROTECTED vymaže detail předchozího selhání.
+ *
+ * Po selhání ve fázi ORIG_WRITE má disk detail chyby; přepnutí handleru do
+ * režimu jen pro čtení a další uložení (MZDSK_RES_WRITE_PROTECTED) musí
+ * detail vymazat, aby nepopisoval jiné volání.
+ *
+ * @return 0 = test prošel, 1 = selhal.
+ */
+static int test_save_write_protected_clears_detail ( void )
+{
+    st_save_fx fx;
+    if ( save_fx_setup ( &fx, "svro" ) ) TEST_FAIL ( "setup" );
+
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_ORIG_WRITE, -1 );
+    en_MZDSK_RES r1 = mzdsk_disc_save ( &fx.disc );
+    generic_driver_test_save_fault ( GENERIC_DRIVER_SAVE_PHASE_NONE, 0 );
+    int det1 = ( mzdsk_disc_save_error_detail ( &fx.disc ) != NULL );
+
+    fx.disc.handler->status |= HANDLER_STATUS_READ_ONLY;
+    en_MZDSK_RES r2 = mzdsk_disc_save ( &fx.disc );
+    const char *det2 = mzdsk_disc_save_error_detail ( &fx.disc );
+    fx.disc.handler->status &= ~HANDLER_STATUS_READ_ONLY;
+    save_fx_teardown ( &fx );
+
+    TEST_ASSERT_EQ_INT ( r1, MZDSK_RES_DSK_ERROR );
+    TEST_ASSERT ( det1, "detail present after failed save" );
+    TEST_ASSERT_EQ_INT ( r2, MZDSK_RES_WRITE_PROTECTED );
+    TEST_ASSERT_NULL ( det2 );
+    return 0;
+}
+
+
 /* === Spuštění === */
 
 int main ( void )
@@ -483,6 +950,16 @@ int main ( void )
     RUN_TEST ( test_disc_close_partial_init );
     RUN_TEST ( test_disc_save_reopen );
     RUN_TEST ( test_sector_info_cb );
+    RUN_TEST ( test_save_success_no_rescue );
+    RUN_TEST ( test_save_creates_missing );
+    RUN_TEST ( test_save_truncates_longer );
+    RUN_TEST ( test_save_orig_write_fault_keeps_rescue );
+    RUN_TEST ( test_save_retry_reuses_rescue );
+    RUN_TEST ( test_save_as_other_target_forgets_rescue );
+    RUN_TEST ( test_close_keeps_rescue_file );
+    RUN_TEST ( test_save_rescue_fault_keeps_original );
+    RUN_TEST ( test_save_rescue_fault_keeps_older_copy );
+    RUN_TEST ( test_save_write_protected_clears_detail );
 
     /* Striktní validátor 8.3 jména */
     RUN_TEST ( test_nameval_cpm_ok );

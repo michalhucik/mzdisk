@@ -991,6 +991,55 @@ test_cpm_chuser_invalid_user() {
 }
 
 
+## --format pcpm80: preset Sharp P-CP/M80 v dpb (text i JSON), neznámý formát hlásí pcpm80 (bug 2026-04-22-002)
+test_cpm_format_pcpm80_dpb() {
+    local dsk="$TEST_TMPDIR/cpm_pcpm80_dpb.dsk"
+    "$MZDSK_CREATE" "$dsk" --format-cpm 80 2>/dev/null || return 1
+
+    local out
+    out=$("$MZDSK_CPM" --format pcpm80 "$dsk" dpb 2>&1)
+    assert_contains "$out" "P-CP/M80 preset" "dpb source is the P-CP/M80 preset" || return 1
+    assert_contains "$out" "DSM  = 155" "DSM 155" || return 1
+    assert_contains "$out" "Track order = side 0 cyl 0-39, then side 1 cyl 39-0" "track order line" || return 1
+    assert_contains "$out" "does not match detected" "warning on SD geometry" || return 1
+
+    out=$("$MZDSK_CPM" --format pcpm80 --output json "$dsk" dpb 2>/dev/null)
+    assert_json_eq "$out" "track_order" "side1-reversed" || return 1
+    out=$("$MZDSK_CPM" --output json "$dsk" dpb 2>/dev/null)
+    assert_json_eq "$out" "track_order" "linear" || return 1
+    assert_json_eq "$out" "data" "normal" || return 1
+
+    out=$("$MZDSK_CPM" --format xx "$dsk" dpb 2>&1)
+    assert_neq "$?" "0" "unknown format must fail" || return 1
+    assert_contains "$out" "use sd, hd, pcpm80 or pcpm80-10" "error lists pcpm80 and pcpm80-10" || return 1
+}
+
+
+## --format pcpm80-10: preset Sharp P-CP/M80 10x512 (sds400) v dpb, text i JSON (bug 2026-12-14-005)
+test_cpm_format_pcpm80_10_dpb() {
+    local dsk="$TEST_TMPDIR/cpm_pcpm80_10_dpb.dsk"
+    "$MZDSK_CREATE" "$dsk" --format-cpm 80 2>/dev/null || return 1
+
+    local out
+    out=$("$MZDSK_CPM" --format pcpm80-10 "$dsk" dpb 2>&1)
+    assert_contains "$out" "P-CP/M80 10x512 preset" "dpb source is the P-CP/M80 10x512 preset" || return 1
+    assert_contains "$out" "SPT  = 80" "SPT 80" || return 1
+    assert_contains "$out" "DSM  = 191" "DSM 191" || return 1
+    assert_contains "$out" "Track order = cylinder per track: side 1 sectors 1-10, then side 0 sectors 11-20" \
+        "track order line" || return 1
+    assert_contains "$out" "Data        = inverted (XOR 0xFF)" "inverted data line" || return 1
+
+    out=$("$MZDSK_CPM" --format PCPM80-10 --output json "$dsk" dpb 2>/dev/null)
+    assert_json_eq "$out" "track_order" "cylinder-side1-first" || return 1
+    assert_json_eq "$out" "data" "inverted" || return 1
+
+    # vlastní SPT nedělitelné 8 válcové pořadí neumí: chyba, ne tiše špatné sektory
+    out=$("$MZDSK_CPM" --format pcpm80-10 --spt 36 "$dsk" dpb 2>&1)
+    assert_neq "$?" "0" "SPT 36 with pcpm80-10 must fail" || return 1
+    assert_contains "$out" "multiple of 8" "error explains SPT" || return 1
+}
+
+
 ## chuser: kolize s existujícím souborem v cílové user oblasti
 test_cpm_chuser_collision() {
     local dsk="$TEST_TMPDIR/cpm_chuser_col.dsk"
@@ -1092,5 +1141,7 @@ run_test test_cpm_chuser_not_found
 run_test test_cpm_chuser_invalid_user
 run_test test_cpm_chuser_collision
 run_test test_cpm_chuser_multi_extent
+run_test test_cpm_format_pcpm80_dpb
+run_test test_cpm_format_pcpm80_10_dpb
 
 test_summary

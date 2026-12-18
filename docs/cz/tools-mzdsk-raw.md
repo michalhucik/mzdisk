@@ -1,6 +1,6 @@
 # mzdsk-raw - Surový přístup k sektorům DSK obrazu
 
-Verze nástroje: 2.2.10. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
+Verze nástroje: 2.3.2. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
 
 > **Upozornění:** Vždy pracujte s kopií DSK obrazu, ne s originálem.
 > Autor projektu neposkytuje žádné záruky a neodpovídá za ztráty ani
@@ -15,12 +15,20 @@ sektorů (ID/Phys), inverzí dat, byte/file offsety.
 Dále umožňuje měnit geometrii jednotlivých stop, přidávat stopy na konec
 obrazu a zmenšovat obraz odstraněním stop.
 
-Nástroj pracuje přímo s DSK vrstvou bez znalosti souborového systému.
+Nástroj pracuje přímo s DSK vrstvou; souborový systém jen rozpozná, aby
+`get`, `put` a `dump` věděly, které stopy jsou uložené invertované.
 
 **Atomicita zápisu:** Zápisové operace (`put`, `change-track`, `append-tracks`,
 `shrink`) pracují atomicky - celý DSK obraz se načte do paměti, operace se
-provedou v RAM a výsledek se zapíše zpět jediným voláním až po úspěšném
+provedou v RAM a výsledek se zapíše zpět až po úspěšném
 dokončení. Pokud operace selže uprostřed, původní soubor zůstává nezměněn.
+Uložení probíhá ve dvou krocích: nejdřív vznikne vedle obrazu úplná
+obnovovací kopie `<jméno>.rescue-YYYYMMDD-HHMMSS.<přípona>`, teprve potom se
+přepíše originál (na konci se zkrátí na délku obrazu) a po úspěchu se kopie
+smaže. Obraz se tak zapisuje dvakrát a na svazku musí být volné místo na jeho
+druhou kopii. Když uložení selže, nástroj skončí chybou a vypíše cestu ke
+kopii s upraveným obrazem, která na disku zůstane; selže-li už vytvoření
+kopie, originál zůstane beze změny.
 I tak doporučujeme pro kritická data udržovat zálohy - dokončené změny jsou
 nevratné.
 
@@ -52,11 +60,20 @@ mzdsk-raw [volby] <obraz.dsk> <příkaz> [argumenty...] [volby příkazu]
 | Volba | Popis |
 |-------|-------|
 | `--inv` | Vynutit inverzi dat (XOR 0xFF) |
-| `--noinv` | Zakázat inverzi dat |
+| `--noinv` | Zakázat inverzi dat (surová data z diskety) |
 | `--overwrite` | Povolit `get` přepsat existující výstupní soubor (výchozí: odmítnout s chybou; při `--file-offset > 0` se ignoruje - embed režim) |
 | `--version` | Zobrazit verzi programu |
 | `--lib-versions` | Zobrazit verze použitých knihoven |
 | `-h`, `--help` | Zobrazit nápovědu |
+
+**Inverze dat.** Disky FSMZ ukládají data s bitovou inverzí (XOR 0xFF) na stopách
+16 sektorů x 256 B, disky MRS a Sharp P-CP/M80 10x512B na celém disku. Bez `--inv` a `--noinv`
+`get`, `put` a `dump` invertují stopy, které rozpoznaný souborový systém ukládá invertované
+(stopa 16x256 B vždy, u MRS a P-CP/M80 10x512B všechny stopy), takže pracují s daty tak, jak
+je vidí počítač; bez rozpoznaného systému rozhoduje jen geometrie stopy. `--inv` invertuje
+vždy, `--noinv` nikdy (surová data z diskety). Hlavička `dump` uvádí `inverted`, `normal`,
+`forced INVERTED` nebo `forced NOT inverted` podle skutečného média. Do verze 2.2.11
+automatický režim neinvertoval nikdy a na stopách 16x256 B byly `--inv` a `--noinv` prohozené.
 
 ---
 
@@ -174,7 +191,11 @@ Přepis lze povolit globální volbou `--overwrite` (konzistentní
 kontrakt s nástroji `mzdsk-fsmz`, `mzdsk-cpm`, `mzdsk-mrs`). Výjimka:
 při `--file-offset N` s `N > 0` jde o embed režim (vložení dat do
 již existujícího binárního souboru), kde je pre-existence očekávaná
-a `--overwrite` se nevyžaduje.
+a `--overwrite` se nevyžaduje. Obraz, ze kterého se čte, `get` nepřepíše nikdy.
+
+`--byte-offset` se počítá od začátku prvního sektoru nebo bloku a smí
+přesáhnout do dalších zvolených sektorů. Offset za koncem všech zvolených
+sektorů je chyba; platí i pro `put`.
 
 ### Příklady
 
@@ -337,6 +358,9 @@ mzdsk-raw <obraz.dsk> append-tracks <počet> <sektory> <velikost_sektoru> <fille
 | `<velikost_sektoru>` | Velikost sektoru v bajtech (128, 256, 512 nebo 1024) |
 | `<filler>` | Filler bajt pro nové sektory |
 | `[order\|map]` | Volitelné pořadí sektorů |
+
+Useknutý obraz (kratší, než udává jeho hlavička) příkaz odmítne a nezmění, nejdřív ho oprav příkazem
+`mzdsk-dsk <obraz.dsk> repair`. Totéž platí pro `change-track`, když se změní velikost stopy.
 
 ### Příklady
 

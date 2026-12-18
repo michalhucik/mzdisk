@@ -22,7 +22,7 @@
  * - shrink N
  *
  * @par Globální volby:
- * - --inv / --noinv  vynucení inverze dat
+ * - --inv / --noinv  vynucení inverze dat (bez nich inverze podle FS)
  * - --version        verze nástroje
  * - --lib-versions   verze všech použitých knihoven
  *
@@ -74,11 +74,13 @@ typedef off_t mzdsk_off_t;
 #include "libs/mzdsk_hexdump/mzdsk_hexdump.h"
 #include "libs/sharpmz_ascii/sharpmz_ascii.h"
 #include "libs/mzdsk_tools/mzdsk_tools.h"
+#include "libs/mzdsk_detect/mzdsk_detect.h"
 #include "tools/common/mzdisk_cli_version.h"
+#include "tools/common/mzdisk_cli_save.h"
 
 
 /** @brief Verze nástroje mzdsk-raw. */
-#define MZDSK_RAW_VERSION "2.2.10"
+#define MZDSK_RAW_VERSION "2.3.2"
 
 
 /* =========================================================================
@@ -91,6 +93,9 @@ typedef off_t mzdsk_off_t;
  * --file-offset > 0 (embed mode) je výjimka - zápis do existujícího
  * souboru je žádoucí use case a flag se nekontroluje. */
 static int g_allow_overwrite = 0;
+
+/** @brief Cesta k otevřenému obrazu, kterou export nesmí přepsat (NULL před otevřením; řetězec z argv, nevlastní se). */
+static const char *g_image_path = NULL;
 
 
 /**
@@ -147,13 +152,25 @@ typedef struct st_DATA_OPTIONS {
     uint16_t sectors_per_block;     /**< Sektory na blok (výchozí: 1). */
 
     /* Data */
-    int32_t byte_offset;            /**< Offset v prvním sektoru/bloku (výchozí: 0). */
+    int32_t byte_offset;            /**< Offset dat od začátku prvního sektoru/bloku, smí přesáhnout do dalších sektorů (výchozí: 0). */
     int32_t byte_count;             /**< Celkový počet bajtů, 0 = vše (výchozí: 0). */
     int64_t file_offset;            /**< Offset v souboru (výchozí: 0). */
 
     /* Dump-specifické */
     en_MZDSK_HEXDUMP_CHARSET dump_charset; /**< Znaková sada v ASCII sloupci hexdumpu. */
 } st_DATA_OPTIONS;
+
+
+/**
+ * @brief Rostoucí buffer exportovaných dat příkazu get.
+ *
+ * Invariant: size <= capacity; data == NULL jen při capacity == 0. Vlastník ho uvolní přes free ( data ).
+ */
+typedef struct st_RAW_EXPORT_BUF {
+    uint8_t *data;   /**< Data, nebo NULL. */
+    size_t size;     /**< Počet platných bajtů. */
+    size_t capacity; /**< Velikost alokace. */
+} st_RAW_EXPORT_BUF;
 
 
 /* =========================================================================
@@ -179,9 +196,9 @@ static bool advance_sectors ( st_HANDLER *h, en_RAW_SECTOR_ORDER order,
 static bool get_track_params ( st_HANDLER *h, uint16_t track,
                                uint16_t *sectors, uint16_t *sector_size );
 
-static en_MZDSK_RES cmd_get ( st_MZDSK_DISC *disc, int argc, char **argv, int force_inv );
-static en_MZDSK_RES cmd_put ( st_MZDSK_DISC *disc, int argc, char **argv, int force_inv );
-static en_MZDSK_RES cmd_dump ( st_MZDSK_DISC *disc, int argc, char **argv, int force_inv );
+static en_MZDSK_RES cmd_get ( st_MZDSK_DISC *disc, int argc, char **argv, int force_inv, const st_MZDSK_DETECT_RESULT *det );
+static en_MZDSK_RES cmd_put ( st_MZDSK_DISC *disc, int argc, char **argv, int force_inv, const st_MZDSK_DETECT_RESULT *det );
+static en_MZDSK_RES cmd_dump ( st_MZDSK_DISC *disc, int argc, char **argv, int force_inv, const st_MZDSK_DETECT_RESULT *det );
 static en_MZDSK_RES cmd_change_track ( st_MZDSK_DISC *disc, int argc, char **argv );
 static en_MZDSK_RES cmd_append_tracks ( st_MZDSK_DISC *disc, int argc, char **argv );
 static en_MZDSK_RES cmd_shrink ( st_MZDSK_DISC *disc, int argc, char **argv );
@@ -196,7 +213,9 @@ static en_MZDSK_RES cmd_shrink ( st_MZDSK_DISC *disc, int argc, char **argv );
  * @brief Vstupní bod programu mzdsk-raw.
  *
  * Zpracuje příkazovou řádku, otevře DSK obraz a deleguje provedení
- * na příslušnou funkci subpříkazu.
+ * na příslušnou funkci subpříkazu. Pro get, put a dump předtím
+ * detekuje souborový systém (mzdsk_detect_filesystem(), jen čte),
+ * podle kterého automatický režim invertuje stopy.
  *
  * @param argc Počet argumentů příkazové řádky.
  * @param argv Pole argumentů příkazové řádky.
@@ -336,6 +355,7 @@ int main ( int argc, char **argv ) {
      * Čtecí subpříkazy (get, dump) používají file driver - nízké paměťové nároky. */
     st_MZDSK_DISC disc;
     en_MZDSK_RES res;
+    g_image_path = dsk_filename;
 
     if ( is_write_op ) {
         res = mzdsk_disc_open_memory ( &disc, dsk_filename, open_mode );
@@ -360,15 +380,24 @@ int main ( int argc, char **argv ) {
         return EXIT_FAILURE;
     }
 
+    /* Inverze média podle FS pro get/put/dump: MRS a P-CP/M80 10x512 mají
+       invertovaný celý disk, ostatní jen stopy 16x256 B (bug 2026-12-14-006).
+       Bez rozpoznaného FS rozhoduje jen geometrie stopy. */
+    st_MZDSK_DETECT_RESULT det;
+    const st_MZDSK_DETECT_RESULT *detp = NULL;
+    if ( strcmp ( subcmd, "get" ) == 0 || strcmp ( subcmd, "put" ) == 0 || strcmp ( subcmd, "dump" ) == 0 ) {
+        if ( mzdsk_detect_filesystem ( &disc, &det ) == MZDSK_RES_OK ) detp = &det;
+    }
+
     /* Dispatch subpříkazu */
     en_MZDSK_RES cmd_res = MZDSK_RES_UNKNOWN_ERROR;
 
     if ( strcmp ( subcmd, "get" ) == 0 ) {
-        cmd_res = cmd_get ( &disc, sub_argc, sub_argv, force_inv );
+        cmd_res = cmd_get ( &disc, sub_argc, sub_argv, force_inv, detp );
     } else if ( strcmp ( subcmd, "put" ) == 0 ) {
-        cmd_res = cmd_put ( &disc, sub_argc, sub_argv, force_inv );
+        cmd_res = cmd_put ( &disc, sub_argc, sub_argv, force_inv, detp );
     } else if ( strcmp ( subcmd, "dump" ) == 0 ) {
-        cmd_res = cmd_dump ( &disc, sub_argc, sub_argv, force_inv );
+        cmd_res = cmd_dump ( &disc, sub_argc, sub_argv, force_inv, detp );
     } else if ( strcmp ( subcmd, "change-track" ) == 0 ) {
         cmd_res = cmd_change_track ( &disc, sub_argc, sub_argv );
     } else if ( strcmp ( subcmd, "append-tracks" ) == 0 ) {
@@ -381,7 +410,7 @@ int main ( int argc, char **argv ) {
     if ( is_write_op && cmd_res == MZDSK_RES_OK ) {
         en_MZDSK_RES save_err = mzdsk_disc_save ( &disc );
         if ( save_err != MZDSK_RES_OK ) {
-            fprintf ( stderr, "Error: Could not save DSK file: %s\n", mzdsk_get_error ( save_err ) );
+            mzdisk_cli_report_save_error ( &disc, save_err );
             mzdsk_disc_close ( &disc );
             return EXIT_FAILURE;
         }
@@ -443,7 +472,10 @@ static void print_usage ( FILE *out, const char *progname ) {
     fprintf ( out, "  --cnv                Alias for --dump-charset eu\n\n" );
     fprintf ( out, "Global options:\n" );
     fprintf ( out, "  --inv              Force data inversion on (XOR 0xFF)\n" );
-    fprintf ( out, "  --noinv            Force data inversion off\n" );
+    fprintf ( out, "  --noinv            Force data inversion off (raw medium data)\n" );
+    fprintf ( out, "                     Default: invert tracks stored inverted by the\n" );
+    fprintf ( out, "                     filesystem (16x256 B tracks, whole MRS and\n" );
+    fprintf ( out, "                     P-CP/M80 10x512 disks)\n" );
     fprintf ( out, "  --overwrite        Allow 'get' to overwrite an existing output file\n" );
     fprintf ( out, "                     (default: refuse to overwrite; ignored when\n" );
     fprintf ( out, "                     --file-offset > 0 is used for embed mode)\n" );
@@ -474,6 +506,9 @@ static void print_lib_versions ( void ) {
     printf ( "  dsk:            %s\n", dsk_version () );
     printf ( "  mzdsk_global:   %s\n", mzdsk_global_version () );
     printf ( "  mzdsk_ipldisk:  %s\n", mzdsk_ipldisk_version () );
+    printf ( "  mzdsk_cpm:      %s\n", mzdsk_cpm_version () );
+    printf ( "  mzdsk_mrs:      %s\n", mzdsk_mrs_version () );
+    printf ( "  mzdsk_detect:   %s\n", mzdsk_detect_version () );
     printf ( "  mzdsk_hexdump:  %s\n", mzdsk_hexdump_version () );
     printf ( "  mzdsk_tools:    %s\n", mzdsk_tools_version () );
     printf ( "  sharpmz_ascii:  %s\n", sharpmz_ascii_version () );
@@ -636,45 +671,41 @@ static int validate_filler ( const char *str, uint8_t *out_filler ) {
 /**
  * @brief Zjistí text popisující stav inverze pro daný sektor.
  *
- * Na základě sector_info callbacku a přepínače force_inv rozhodne,
- * zda data invertovat a vrátí popisný text pro výpis.
+ * mzdsk-raw čte a zapisuje sektory surově (dsk_read_sector(),
+ * dsk_write_sector()), proto se invertuje přesně tehdy, když se data
+ * mají brát jako invertovaná: v automatickém režimu podle inverze stopy
+ * na médiu (mzdsk_detect_track_inverted(): stopa 16x256 B, celý disk MRS
+ * a P-CP/M80 10x512), s --inv vždy, s --noinv nikdy (surová data).
+ * Text popisuje skutečné médium: "inverted" / "normal", u vynucení proti
+ * médiu "forced INVERTED" / "forced NOT inverted".
+ *
+ * Do verze 2.2.11 se brala knihovní sector_info (jen geometrie) jako
+ * by data už byla invertovaná, takže automatický režim nikdy neinvertoval
+ * a vynucení na stopách 16x256 B bylo prohozené (bug 2026-12-14-006).
  *
  * @param disc Ukazatel na diskovou strukturu. Nesmí být NULL.
+ * @param det Výsledek detekce FS; NULL = rozhoduje jen geometrie stopy.
  * @param track Absolutní číslo stopy.
- * @param sector ID sektoru.
+ * @param sector ID sektoru (nepoužívá se: inverze je vlastnost stopy).
  * @param force_inv Přepínač inverze (0 = auto, 1 = vynucená, -1 = vynucená ne).
  * @param[out] do_inv Výstup: nenulová hodnota pokud se má provést inverze.
  * @return Ukazatel na statický řetězec s popisem stavu inverze.
  */
-static const char* get_inv_info ( st_MZDSK_DISC *disc, uint16_t track, uint16_t sector, int force_inv, int *do_inv ) {
+static const char* get_inv_info ( st_MZDSK_DISC *disc, const st_MZDSK_DETECT_RESULT *det,
+                                  uint16_t track, uint16_t sector, int force_inv, int *do_inv ) {
 
-    uint8_t sector_info = disc->sector_info_cb ( track, sector, disc->sector_info_cb_data );
-    int native_inv = ( ( sector_info & 0x80 ) == MZDSK_MEDIUM_INVERTED ) ? 1 : 0;
+    (void) sector;
+    const int native_inv = mzdsk_detect_track_inverted ( disc, det, track ) ? 1 : 0;
 
     if ( force_inv == -1 ) {
-        if ( native_inv ) {
-            *do_inv = 1;
-            return "forced NOT inverted";
-        } else {
-            *do_inv = 0;
-            return "normal";
-        }
-    } else if ( force_inv == 1 ) {
-        if ( !native_inv ) {
-            *do_inv = 1;
-            return "forced INVERTED";
-        } else {
-            *do_inv = 0;
-            return "inverted";
-        }
-    } else {
         *do_inv = 0;
-        if ( native_inv ) {
-            return "inverted";
-        } else {
-            return "normal";
-        }
+        return native_inv ? "forced NOT inverted" : "normal";
+    } else if ( force_inv == 1 ) {
+        *do_inv = 1;
+        return native_inv ? "inverted" : "forced INVERTED";
     }
+    *do_inv = native_inv;
+    return native_inv ? "inverted" : "normal";
 }
 
 
@@ -1071,6 +1102,23 @@ static bool get_track_params ( st_HANDLER *h, uint16_t track,
 
 
 /**
+ * @brief Velikost jednoho sektoru; sektory jedné stopy ji smějí mít různou.
+ *
+ * @param h         Handler pro čtení.
+ * @param track     Číslo stopy.
+ * @param sector    ID sektoru.
+ * @param trk_ssize Velikost z hlavičky stopy, platí pro sektor, který na stopě není.
+ * @return Velikost sektoru v bajtech, nejvýš DSK_MAX_SECTOR_SIZE.
+ */
+static uint16_t get_sector_size ( st_HANDLER *h, uint16_t track, uint16_t sector, uint16_t trk_ssize ) {
+    uint32_t offset = 0;
+    uint16_t ssize = 0;
+    if ( dsk_read_short_sector_info ( h, NULL, NULL, (uint8_t) track, (uint8_t) sector, &offset, &ssize ) != EXIT_SUCCESS ) return trk_ssize;
+    return ssize;
+}
+
+
+/**
  * @brief Resolvuje startovní track/sector z rozparsovaných voleb.
  *
  * V T/S režimu vrátí přímo start_track/start_sector.
@@ -1136,6 +1184,28 @@ static bool resolve_start_position ( const st_DATA_OPTIONS *opts, st_HANDLER *h,
 }
 
 
+/**
+ * @brief Připojí data na konec bufferu exportu.
+ *
+ * @param buf  Buffer (ne NULL).
+ * @param data Připojovaná data.
+ * @param n    Počet bajtů.
+ * @return true při úspěchu; false při nedostatku paměti (dosavadní obsah zůstane platný).
+ */
+static bool raw_export_append ( st_RAW_EXPORT_BUF *buf, const uint8_t *data, size_t n ) {
+    if ( buf->size + n > buf->capacity ) {
+        const size_t capacity = ( buf->capacity + n ) * 2;
+        uint8_t *grown = (uint8_t *) realloc ( buf->data, capacity );
+        if ( grown == NULL ) return false;
+        buf->data = grown;
+        buf->capacity = capacity;
+    }
+    memcpy ( buf->data + buf->size, data, n );
+    buf->size += n;
+    return true;
+}
+
+
 /* =========================================================================
  * Subpříkaz: get - export sektorů/bloků do souboru
  * ========================================================================= */
@@ -1144,20 +1214,22 @@ static bool resolve_start_position ( const st_DATA_OPTIONS *opts, st_HANDLER *h,
 /**
  * @brief Exportuje sektory/bloky z disku do souboru.
  *
- * Čte data přes dsk_read_sector() (surové bajty bez auto-inverze).
- * Podporuje oba režimy adresování (T/S a Block), řazení sektorů
- * (ID/Phys), inverzi (--inv/--noinv), byte offset/count a file offset.
+ * Čte data přes dsk_read_sector() (surové bajty z média) a invertuje je
+ * podle get_inv_info(): automaticky stopy invertované podle FS, s --inv
+ * vždy, s --noinv nikdy. Podporuje oba režimy adresování (T/S a Block),
+ * řazení sektorů (ID/Phys), byte offset/count a file offset.
  *
  * @param disc Ukazatel na otevřený disk (RO nebo RW). Nesmí být NULL.
  * @param argc Počet argumentů subpříkazu.
  * @param argv Argumenty subpříkazu: <file> [options].
  * @param force_inv Přepínač inverze (0 = auto, 1 = vynucená, -1 = vynucená ne).
+ * @param det Výsledek detekce FS pro automatickou inverzi; NULL = jen geometrie stopy.
  * @return MZDSK_RES_OK při úspěchu, jinak chybový kód.
  *
  * @pre disc musí být úspěšně otevřený.
  * @post Při úspěchu existuje výstupní soubor s exportovanými daty.
  */
-static en_MZDSK_RES cmd_get ( st_MZDSK_DISC *disc, int argc, char **argv, int force_inv ) {
+static en_MZDSK_RES cmd_get ( st_MZDSK_DISC *disc, int argc, char **argv, int force_inv, const st_MZDSK_DETECT_RESULT *det ) {
 
     st_DATA_OPTIONS opts;
     init_data_options ( &opts );
@@ -1213,13 +1285,108 @@ static en_MZDSK_RES cmd_get ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
         return MZDSK_RES_FILE_EXISTS;
     }
 
-    /* otevřít výstupní soubor */
-    FILE *f = fopen ( filepath, "r+b" );
+    if ( !mzdisk_cli_check_not_source ( g_image_path, filepath ) ) return MZDSK_RES_FILE_EXISTS;
+
+    /* Nejdřív se přečtou všechny sektory do paměti, soubor se otevře až potom: chyba čtení tak existující
+     * soubor nezmění (bug 2026-12-17-022). */
+    st_RAW_EXPORT_BUF out = { NULL, 0, 0 };
+
+    /* smyčka přes sektory */
+    int32_t bytes_written = 0;
+    int32_t byte_limit = opts.byte_count; /* 0 = neomezeno */
+    uint8_t sector_buf[DSK_MAX_SECTOR_SIZE];
+    int32_t skip = opts.byte_offset; /* kolik bajtů od začátku se ještě přeskočí */
+
+    for ( int32_t i = 0; i < total_sectors; i++ ) {
+
+        uint16_t trk_sectors, trk_ssize;
+        get_track_params ( disc->handler, cur_track, &trk_sectors, &trk_ssize );
+
+        if ( trk_sectors == 0 ) {
+            fprintf ( stderr, "Error: Track %d has no sectors\n", cur_track );
+            free ( out.data );
+            return MZDSK_RES_UNKNOWN_ERROR;
+        }
+        trk_ssize = get_sector_size ( disc->handler, cur_track, cur_sector, trk_ssize );
+
+        /* přečíst sektor (surová data bez auto-inverze) */
+        int res = dsk_read_sector ( disc->handler, (uint8_t) cur_track,
+                                     (uint8_t) cur_sector, sector_buf );
+        if ( res != EXIT_SUCCESS ) {
+            fprintf ( stderr, "Error: Read error at track %d, sector %d\n", cur_track, cur_sector );
+            free ( out.data );
+            return MZDSK_RES_UNKNOWN_ERROR;
+        }
+
+        /* inverze přes get_inv_info */
+        int do_inv = 0;
+        const char *inv_txt = get_inv_info ( disc, det, cur_track, cur_sector, force_inv, &do_inv );
+
+        if ( do_inv ) {
+            for ( uint16_t b = 0; b < trk_ssize; b++ ) {
+                sector_buf[b] = (uint8_t) ~sector_buf[b];
+            }
+        }
+
+        /* určit rozsah bajtů k zapsání z tohoto sektoru */
+        uint16_t start_byte = 0;
+        uint16_t end_byte = trk_ssize;
+
+        /* byte_offset počítá bajty od začátku prvního sektoru a pokračuje i přes další sektory */
+        if ( skip > 0 ) {
+            start_byte = ( skip < (int32_t) trk_ssize ) ? (uint16_t) skip : trk_ssize;
+            skip -= start_byte;
+        }
+
+        /* byte_count: omezit celkový počet */
+        if ( byte_limit > 0 ) {
+            int32_t remaining = byte_limit - bytes_written;
+            if ( remaining <= 0 ) break;
+            if ( (int32_t) ( end_byte - start_byte ) > remaining ) {
+                end_byte = start_byte + (uint16_t) remaining;
+            }
+        }
+
+        if ( end_byte > start_byte ) {
+            if ( !raw_export_append ( &out, sector_buf + start_byte, (size_t) ( end_byte - start_byte ) ) ) {
+                fprintf ( stderr, "Error: Out of memory\n" );
+                free ( out.data );
+                return MZDSK_RES_UNKNOWN_ERROR;
+            }
+            bytes_written += (int32_t) ( end_byte - start_byte );
+        }
+
+        printf ( "Track %d, Sector %d (%d B) - %s\n", cur_track, cur_sector, trk_ssize, inv_txt );
+        fflush ( stdout );
+
+        /* posun na další sektor */
+        if ( i + 1 < total_sectors ) {
+            if ( !advance_sectors ( disc->handler, opts.order,
+                                     &cur_track, &cur_sector, 1, max_track ) ) {
+                fprintf ( stderr, "Error: Reached end of disk at track %d, sector %d\n",
+                           cur_track, cur_sector );
+                free ( out.data );
+                return MZDSK_RES_UNKNOWN_ERROR;
+            }
+        }
+    }
+
+    /* byte offset za koncem zvolených sektorů: nic k zápisu, existující soubor se nesmí vyprázdnit */
+    if ( out.size == 0 ) {
+        fprintf ( stderr, "Error: Nothing to export, the byte offset is beyond the end of the selected sectors\n" );
+        free ( out.data );
+        return MZDSK_RES_UNKNOWN_ERROR;
+    }
+
+    /* otevřít výstupní soubor; s offsetem 0 se nahrazuje celý, jinak by po kratším exportu zůstal konec
+     * původního obsahu (bug 2026-12-17-022) */
+    FILE *f = ( opts.file_offset > 0 ) ? fopen ( filepath, "r+b" ) : NULL;
     if ( !f ) {
         f = fopen ( filepath, "wb" );
     }
     if ( !f ) {
         fprintf ( stderr, "Error: Cannot open file for writing: %s\n", filepath );
+        free ( out.data );
         return MZDSK_RES_UNKNOWN_ERROR;
     }
 
@@ -1244,6 +1411,7 @@ static en_MZDSK_RES cmd_get ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
                     fprintf ( stderr, "Error: Cannot pad file to offset %llu (write failed)\n",
                               (unsigned long long) opts.file_offset );
                     fclose ( f );
+                    free ( out.data );
                     if ( !file_preexisted ) unlink ( filepath );
                     return MZDSK_RES_UNKNOWN_ERROR;
                 }
@@ -1256,91 +1424,14 @@ static en_MZDSK_RES cmd_get ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
         mzdsk_fseek64 ( f, 0, SEEK_SET );
     }
 
-    /* smyčka přes sektory */
-    int32_t bytes_written = 0;
-    int32_t byte_limit = opts.byte_count; /* 0 = neomezeno */
-    uint8_t sector_buf[DSK_MAX_SECTOR_SIZE];
-
-    for ( int32_t i = 0; i < total_sectors; i++ ) {
-
-        uint16_t trk_sectors, trk_ssize;
-        get_track_params ( disc->handler, cur_track, &trk_sectors, &trk_ssize );
-
-        if ( trk_sectors == 0 ) {
-            fprintf ( stderr, "Error: Track %d has no sectors\n", cur_track );
-            fclose ( f );
-            if ( !file_preexisted ) unlink ( filepath ); /* audit M-20 */
-            return MZDSK_RES_UNKNOWN_ERROR;
-        }
-
-        /* přečíst sektor (surová data bez auto-inverze) */
-        int res = dsk_read_sector ( disc->handler, (uint8_t) cur_track,
-                                     (uint8_t) cur_sector, sector_buf );
-        if ( res != EXIT_SUCCESS ) {
-            fprintf ( stderr, "Error: Read error at track %d, sector %d\n", cur_track, cur_sector );
-            fclose ( f );
-            if ( !file_preexisted ) unlink ( filepath ); /* audit M-20 */
-            return MZDSK_RES_UNKNOWN_ERROR;
-        }
-
-        /* inverze přes get_inv_info */
-        int do_inv = 0;
-        const char *inv_txt = get_inv_info ( disc, cur_track, cur_sector, force_inv, &do_inv );
-
-        if ( do_inv ) {
-            for ( uint16_t b = 0; b < trk_ssize; b++ ) {
-                sector_buf[b] = (uint8_t) ~sector_buf[b];
-            }
-        }
-
-        /* určit rozsah bajtů k zapsání z tohoto sektoru */
-        uint16_t start_byte = 0;
-        uint16_t end_byte = trk_ssize;
-
-        /* byte_offset: přeskočit u prvního sektoru */
-        if ( i == 0 && opts.byte_offset > 0 ) {
-            start_byte = (uint16_t) opts.byte_offset;
-            if ( start_byte >= trk_ssize ) start_byte = trk_ssize;
-        }
-
-        /* byte_count: omezit celkový počet */
-        if ( byte_limit > 0 ) {
-            int32_t remaining = byte_limit - bytes_written;
-            if ( remaining <= 0 ) break;
-            if ( (int32_t) ( end_byte - start_byte ) > remaining ) {
-                end_byte = start_byte + (uint16_t) remaining;
-            }
-        }
-
-        /* zapsat do souboru */
-        if ( end_byte > start_byte ) {
-            size_t to_write = end_byte - start_byte;
-            size_t written = fwrite ( sector_buf + start_byte, 1, to_write, f );
-            if ( written != to_write ) {
-                fprintf ( stderr, "Error: Write error to file\n" );
-                fclose ( f );
-                if ( !file_preexisted ) unlink ( filepath ); /* audit M-20 */
-                return MZDSK_RES_UNKNOWN_ERROR;
-            }
-            bytes_written += (int32_t) to_write;
-        }
-
-        printf ( "Track %d, Sector %d (%d B) - %s\n", cur_track, cur_sector, trk_ssize, inv_txt );
-        fflush ( stdout );
-
-        /* posun na další sektor */
-        if ( i + 1 < total_sectors ) {
-            if ( !advance_sectors ( disc->handler, opts.order,
-                                     &cur_track, &cur_sector, 1, max_track ) ) {
-                fprintf ( stderr, "Error: Reached end of disk at track %d, sector %d\n",
-                           cur_track, cur_sector );
-                fclose ( f );
-                return MZDSK_RES_UNKNOWN_ERROR;
-            }
-        }
+    const size_t written = fwrite ( out.data, 1, out.size, f );
+    const int is_written = ( written == out.size );
+    free ( out.data );
+    if ( fclose ( f ) != 0 || !is_written ) {
+        fprintf ( stderr, "Error: Write error to file\n" );
+        if ( !file_preexisted ) unlink ( filepath ); /* audit M-20 */
+        return MZDSK_RES_UNKNOWN_ERROR;
     }
-
-    fclose ( f );
 
     printf ( "\nExported %d bytes to %s\n", bytes_written, filepath );
     return MZDSK_RES_OK;
@@ -1356,8 +1447,10 @@ static en_MZDSK_RES cmd_get ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
  * @brief Importuje data ze souboru na disk.
  *
  * Čte data ze souboru a zapisuje je do sektorů přes dsk_write_sector().
- * Podporuje oba režimy adresování (T/S a Block), řazení sektorů
- * (ID/Phys), inverzi (--inv/--noinv), byte offset/count a file offset.
+ * Inverzi určuje get_inv_info() (automaticky stopy invertované podle FS,
+ * s --inv vždy, s --noinv nikdy): sektor se čte a přepisuje v logickém
+ * tvaru a před zápisem se invertuje zpět. Podporuje oba režimy adresování
+ * (T/S a Block), řazení sektorů (ID/Phys), byte offset/count a file offset.
  *
  * Pro částečné zápisy (byte_offset > 0 nebo byte_count < sector_size)
  * nejprve přečte existující sektor, případně provede inverzi
@@ -1368,12 +1461,13 @@ static en_MZDSK_RES cmd_get ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
  * @param argc Počet argumentů subpříkazu.
  * @param argv Argumenty subpříkazu: <file> [options].
  * @param force_inv Přepínač inverze (0 = auto, 1 = vynucená, -1 = vynucená ne).
+ * @param det Výsledek detekce FS pro automatickou inverzi; NULL = jen geometrie stopy.
  * @return MZDSK_RES_OK při úspěchu, jinak chybový kód.
  *
  * @pre disc musí být úspěšně otevřený pro zápis.
  * @post Při úspěchu jsou data ze souboru zapsána do příslušných sektorů.
  */
-static en_MZDSK_RES cmd_put ( st_MZDSK_DISC *disc, int argc, char **argv, int force_inv ) {
+static en_MZDSK_RES cmd_put ( st_MZDSK_DISC *disc, int argc, char **argv, int force_inv, const st_MZDSK_DETECT_RESULT *det ) {
 
     st_DATA_OPTIONS opts;
     init_data_options ( &opts );
@@ -1440,6 +1534,7 @@ static en_MZDSK_RES cmd_put ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
     int32_t bytes_truncated = 0;           /**< Počet bajtů, které se dopadly nulami kvůli EOF. */
     int32_t byte_limit = opts.byte_count; /* 0 = neomezeno */
     uint8_t sector_buf[DSK_MAX_SECTOR_SIZE];
+    int32_t skip = opts.byte_offset; /* kolik bajtů od začátku se ještě přeskočí */
 
     for ( int32_t i = 0; i < total_sectors; i++ ) {
 
@@ -1451,6 +1546,7 @@ static en_MZDSK_RES cmd_put ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
             fclose ( f );
             return MZDSK_RES_UNKNOWN_ERROR;
         }
+        trk_ssize = get_sector_size ( disc->handler, cur_track, cur_sector, trk_ssize );
 
         /* přečíst existující sektor (pro partial write) */
         int res = dsk_read_sector ( disc->handler, (uint8_t) cur_track,
@@ -1462,7 +1558,7 @@ static en_MZDSK_RES cmd_put ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
 
         /* inverze přes get_inv_info */
         int do_inv = 0;
-        const char *inv_txt = get_inv_info ( disc, cur_track, cur_sector, force_inv, &do_inv );
+        const char *inv_txt = get_inv_info ( disc, det, cur_track, cur_sector, force_inv, &do_inv );
 
         /* pokud invertujeme, převedeme existující data do logického prostoru */
         if ( do_inv ) {
@@ -1475,10 +1571,10 @@ static en_MZDSK_RES cmd_put ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
         uint16_t start_byte = 0;
         uint16_t end_byte = trk_ssize;
 
-        /* byte_offset: u prvního sektoru zapsat od offsetu */
-        if ( i == 0 && opts.byte_offset > 0 ) {
-            start_byte = (uint16_t) opts.byte_offset;
-            if ( start_byte >= trk_ssize ) start_byte = trk_ssize;
+        /* byte_offset počítá bajty od začátku prvního sektoru a pokračuje i přes další sektory */
+        if ( skip > 0 ) {
+            start_byte = ( skip < (int32_t) trk_ssize ) ? (uint16_t) skip : trk_ssize;
+            skip -= start_byte;
         }
 
         /* byte_count: omezit celkový počet */
@@ -1513,17 +1609,19 @@ static en_MZDSK_RES cmd_put ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
             }
         }
 
-        /* zapsat sektor na disk */
-        res = dsk_write_sector ( disc->handler, (uint8_t) cur_track,
-                                  (uint8_t) cur_sector, sector_buf );
-        if ( res != EXIT_SUCCESS ) {
-            fprintf ( stderr, "Error: Write error at track %d, sector %d\n", cur_track, cur_sector );
-            fclose ( f );
-            return MZDSK_RES_UNKNOWN_ERROR;
-        }
+        /* zapsat sektor na disk (celý přeskočený sektor se nemění) */
+        if ( end_byte > start_byte ) {
+            res = dsk_write_sector ( disc->handler, (uint8_t) cur_track,
+                                      (uint8_t) cur_sector, sector_buf );
+            if ( res != EXIT_SUCCESS ) {
+                fprintf ( stderr, "Error: Write error at track %d, sector %d\n", cur_track, cur_sector );
+                fclose ( f );
+                return MZDSK_RES_UNKNOWN_ERROR;
+            }
 
-        printf ( "Track %d, Sector %d (%d B) - %s\n", cur_track, cur_sector, trk_ssize, inv_txt );
-        fflush ( stdout );
+            printf ( "Track %d, Sector %d (%d B) - %s\n", cur_track, cur_sector, trk_ssize, inv_txt );
+            fflush ( stdout );
+        }
 
         /* posun na další sektor */
         if ( i + 1 < total_sectors ) {
@@ -1538,6 +1636,12 @@ static en_MZDSK_RES cmd_put ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
     }
 
     fclose ( f );
+
+    /* byte offset za koncem zvolených sektorů: na disk se nic nezapsalo */
+    if ( bytes_written == 0 && bytes_truncated == 0 ) {
+        fprintf ( stderr, "Error: Nothing to import, the byte offset is beyond the end of the selected sectors\n" );
+        return MZDSK_RES_UNKNOWN_ERROR;
+    }
 
     printf ( "\nImported %d bytes from %s\n", bytes_written, filepath );
     if ( bytes_truncated > 0 ) {
@@ -1559,7 +1663,9 @@ static en_MZDSK_RES cmd_put ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
  *
  * Čte data přes dsk_read_sector() a vypisuje formátovaný hexdump
  * přes mzdsk_hexdump(). Před každým sektorem vypíše hlavičku
- * s číslem stopy a sektoru. Podporuje inverzi (--inv/--noinv),
+ * s číslem stopy a sektoru. Inverzi a její štítek v hlavičce určuje
+ * get_inv_info() (automaticky podle FS, --inv vždy, --noinv nikdy).
+ * Podporuje
  * volbu znakové sady ASCII sloupce (--dump-charset, --cnv),
  * byte offset/count a oba režimy adresování.
  *
@@ -1567,11 +1673,12 @@ static en_MZDSK_RES cmd_put ( st_MZDSK_DISC *disc, int argc, char **argv, int fo
  * @param argc Počet argumentů subpříkazu.
  * @param argv Argumenty subpříkazu: [options] (žádný poziční argument).
  * @param force_inv Přepínač inverze (0 = auto, 1 = vynucená, -1 = vynucená ne).
+ * @param det Výsledek detekce FS pro automatickou inverzi; NULL = jen geometrie stopy.
  * @return MZDSK_RES_OK při úspěchu, jinak chybový kód.
  *
  * @pre disc musí být úspěšně otevřený.
  */
-static en_MZDSK_RES cmd_dump ( st_MZDSK_DISC *disc, int argc, char **argv, int force_inv ) {
+static en_MZDSK_RES cmd_dump ( st_MZDSK_DISC *disc, int argc, char **argv, int force_inv, const st_MZDSK_DETECT_RESULT *det ) {
 
     st_DATA_OPTIONS opts;
     init_data_options ( &opts );
@@ -1618,6 +1725,7 @@ static en_MZDSK_RES cmd_dump ( st_MZDSK_DISC *disc, int argc, char **argv, int f
     int32_t bytes_dumped = 0;
     int32_t byte_limit = opts.byte_count;
     uint8_t sector_buf[DSK_MAX_SECTOR_SIZE];
+    int32_t skip = opts.byte_offset; /* kolik bajtů od začátku se ještě přeskočí */
 
     for ( int32_t i = 0; i < total_sectors; i++ ) {
 
@@ -1628,6 +1736,7 @@ static en_MZDSK_RES cmd_dump ( st_MZDSK_DISC *disc, int argc, char **argv, int f
             fprintf ( stderr, "Error: Track %d has no sectors\n", cur_track );
             return MZDSK_RES_UNKNOWN_ERROR;
         }
+        trk_ssize = get_sector_size ( disc->handler, cur_track, cur_sector, trk_ssize );
 
         /* přečíst sektor (surová data) */
         int res = dsk_read_sector ( disc->handler, (uint8_t) cur_track,
@@ -1639,16 +1748,17 @@ static en_MZDSK_RES cmd_dump ( st_MZDSK_DISC *disc, int argc, char **argv, int f
 
         /* inverze přes get_inv_info - nastavíme cfg.inv místo XOR bufferu */
         int do_inv = 0;
-        const char *inv_txt = get_inv_info ( disc, cur_track, cur_sector, force_inv, &do_inv );
+        const char *inv_txt = get_inv_info ( disc, det, cur_track, cur_sector, force_inv, &do_inv );
         hd_cfg.inv = do_inv;
 
         /* určit rozsah bajtů k zobrazení z tohoto sektoru */
         uint16_t start_byte = 0;
         uint16_t end_byte = trk_ssize;
 
-        if ( i == 0 && opts.byte_offset > 0 ) {
-            start_byte = (uint16_t) opts.byte_offset;
-            if ( start_byte >= trk_ssize ) start_byte = trk_ssize;
+        /* byte_offset počítá bajty od začátku prvního sektoru a pokračuje i přes další sektory */
+        if ( skip > 0 ) {
+            start_byte = ( skip < (int32_t) trk_ssize ) ? (uint16_t) skip : trk_ssize;
+            skip -= start_byte;
         }
 
         if ( byte_limit > 0 ) {

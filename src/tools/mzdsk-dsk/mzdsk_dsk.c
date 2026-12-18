@@ -37,6 +37,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 #include <getopt.h>
@@ -47,10 +48,11 @@
 #include "libs/dsk/dsk.h"
 #include "libs/dsk/dsk_tools.h"
 #include "tools/common/mzdisk_cli_version.h"
+#include "tools/common/mzdisk_cli_save.h"
 
 
 /** @brief Verze nástroje mzdsk-dsk. */
-#define MZDSK_DSK_VERSION "1.6.0"
+#define MZDSK_DSK_VERSION "1.7.1"
 
 
 /* =========================================================================
@@ -133,7 +135,7 @@ static int open_dsk_direct ( st_HANDLER *handler, st_DRIVER *driver, char *filen
  *
  * Načte celý obsah DSK souboru do paměti přes paměťový driver.
  * Veškeré změny se provádějí v RAM a zapíší se zpět až explicitním
- * voláním generic_driver_save_memory(). Pokud operace selže uprostřed,
+ * voláním generic_driver_save_memory_safe(). Pokud operace selže uprostřed,
  * původní soubor zůstane nezměněn.
  * Stejně jako open_dsk_direct() obchází autofix z mzdsk_disc_open_memory().
  *
@@ -277,7 +279,7 @@ int main ( int argc, char **argv ) {
     /* Otevření DSK přímo (bez mzdsk_global autofix).
      * Zápisové subpříkazy (repair, edit-header, edit-track) používají
      * paměťový driver - změny proběhnou v RAM a zapíší se zpět jedním
-     * voláním generic_driver_save_memory() až po úspěšném dokončení.
+     * voláním generic_driver_save_memory_safe() až po úspěšném dokončení.
      * Pokud operace selže uprostřed, původní soubor zůstává nezměněn.
      * Čtecí subpříkazy (info, tracks, check) používají file driver. */
     st_HANDLER handler;
@@ -332,11 +334,16 @@ int main ( int argc, char **argv ) {
 
     /* Uložení změn do souboru při úspěšné zápisové operaci */
     if ( is_write_op && result == EXIT_SUCCESS ) {
-        if ( EXIT_SUCCESS != generic_driver_save_memory ( &handler, dsk_filename ) ) {
-            fprintf ( stderr, "Error: Could not save DSK file '%s'\n", dsk_filename );
+        st_GENERIC_DRIVER_RESCUE rescue;
+        memset ( &rescue, 0, sizeof ( rescue ) );
+        if ( EXIT_SUCCESS != generic_driver_save_memory_safe ( &handler, dsk_filename, NULL,
+                                                               GENERIC_DRIVER_SAVE_CREATE_MISSING, &rescue ) ) {
+            mzdisk_cli_report_rescue_save_error ( &rescue );
+            generic_driver_rescue_forget ( &rescue );
             close_dsk_direct ( &handler );
             return EXIT_FAILURE;
         }
+        generic_driver_rescue_forget ( &rescue );
     }
 
     close_dsk_direct ( &handler );
@@ -586,8 +593,15 @@ static void print_diag_report ( const st_DSK_DIAG_RESULT *diag ) {
         if ( diag->image_flags & DSK_DIAG_IMAGE_TRACK_ERRORS )   printf ( " TRACK_ERRORS" );
         if ( diag->image_flags & DSK_DIAG_IMAGE_TRACKCOUNT_EXCEEDED ) printf ( " TRACKCOUNT_EXCEEDED" );
         if ( diag->image_flags & DSK_DIAG_IMAGE_ZERO_DATALEN )   printf ( " ZERO_DATALEN" );
+        if ( diag->image_flags & DSK_DIAG_IMAGE_TRUNCATED )      printf ( " TRUNCATED" );
+        if ( diag->image_flags & DSK_DIAG_IMAGE_TRACKS_FOLLOW )  printf ( " TRACKS_FOLLOW" );
     }
     printf ( "\n" );
+
+    if ( diag->image_flags & DSK_DIAG_IMAGE_TRACKS_FOLLOW ) {
+        printf ( "\nMore track headers were found behind the last usable track (offset 0x%08x).\n"
+                 "A repair would drop these tracks.\n", (unsigned) diag->expected_image_size );
+    }
 
     /* Audit H-11: detailní report pro TRACKCOUNT_EXCEEDED */
     if ( diag->image_flags & DSK_DIAG_IMAGE_TRACKCOUNT_EXCEEDED ) {
@@ -627,6 +641,7 @@ static void print_diag_report ( const st_DSK_DIAG_RESULT *diag ) {
             if ( dt->flags & DSK_DIAG_TRACK_BAD_TSIZE )       printf ( " BAD_TSIZE(hdr=0x%02x,calc=0x%02x)", dt->header_tsize, dt->computed_tsize );
             if ( dt->flags & DSK_DIAG_TRACK_DATA_UNREADABLE ) printf ( " DATA_UNREADABLE" );
             if ( dt->flags & DSK_DIAG_TRACK_ZERO_DATALEN )    printf ( " ZERO_DATALEN" );
+            if ( dt->flags & DSK_DIAG_TRACK_SECTOR_SIZES )    printf ( " SECTOR_SIZES" );
 
             printf ( "\n" );
         }
@@ -681,6 +696,22 @@ static int cmd_check ( st_HANDLER *h ) {
 
 
 /**
+ * @brief Zda diagnostika našla chybu, se kterou se obraz nesmí opravovat ani zčásti.
+ *
+ * Oprava opravitelných chyb může obraz zkrátit a tím fatální chybu jen skrýt. Výjimkou je
+ * TRACKCOUNT_EXCEEDED, která je fatální jen pro automatickou opravu.
+ *
+ * @param diag Výsledek diagnostiky (ne NULL).
+ * @return true = neopravovat.
+ */
+static bool repair_blocked ( const st_DSK_DIAG_RESULT *diag ) {
+    st_DSK_DIAG_RESULT rest = *diag;
+    rest.image_flags &= ~DSK_DIAG_IMAGE_TRACKCOUNT_EXCEEDED;
+    return dsk_tools_diag_has_fatal_errors ( &rest ) != 0;
+}
+
+
+/**
  * @brief Subpříkaz repair - diagnostika + oprava.
  *
  * Iterativně provádí dvojici diagnose/repair dokud buď nezmizí všechny
@@ -688,7 +719,8 @@ static int cmd_check ( st_HANDLER *h ) {
  * REPAIR_MAX_PASSES iterací. Kaskádování je nutné, protože některé
  * opravy odhalí další chyby, které předchozí diagnóza neviděla - typicky
  * oprava BAD_TRACKCOUNT přepočítá expected_image_size a teprve pak
- * proběhne truncate TRAILING_DATA (BUG B6).
+ * proběhne truncate TRAILING_DATA (BUG B6). S neopravitelnou chybou
+ * (repair_blocked()) se neopravuje nic.
  *
  * @param h Handler.
  * @return EXIT_SUCCESS pokud je obraz opraven/OK, EXIT_FAILURE při neopravitelných chybách.
@@ -708,11 +740,11 @@ static int cmd_repair ( st_HANDLER *h ) {
 
     print_diag_report ( diag );
 
-    if ( !dsk_tools_diag_has_repairable_errors ( diag ) ) {
-        int fatal = dsk_tools_diag_has_fatal_errors ( diag );
+    const bool blocked = repair_blocked ( diag );
+    if ( blocked || !dsk_tools_diag_has_repairable_errors ( diag ) ) {
         dsk_tools_destroy_diag_result ( diag );
-        if ( fatal ) {
-            fprintf ( stderr, "Warning: Fatal errors cannot be repaired automatically.\n" );
+        if ( blocked ) {
+            fprintf ( stderr, "Warning: Fatal errors cannot be repaired automatically. The file was not changed.\n" );
             return EXIT_FAILURE;
         }
         return EXIT_SUCCESS;
@@ -742,6 +774,9 @@ static int cmd_repair ( st_HANDLER *h ) {
             break;
         }
 
+        /* oprava odhalila neopravitelnou chybu, ohlásí se níže */
+        if ( repair_blocked ( diag ) ) break;
+
         if ( !dsk_tools_diag_has_repairable_errors ( diag ) ) {
             printf ( "Repair completed successfully (%d pass%s).\n",
                      passes, passes == 1 ? "" : "es" );
@@ -761,7 +796,7 @@ static int cmd_repair ( st_HANDLER *h ) {
 
     if ( diag != NULL ) {
         if ( dsk_tools_diag_has_fatal_errors ( diag ) ) {
-            fprintf ( stderr, "Warning: Fatal errors cannot be repaired automatically.\n" );
+            fprintf ( stderr, "Warning: Fatal errors cannot be repaired automatically. The file was not changed.\n" );
             result = EXIT_FAILURE;
         }
         dsk_tools_destroy_diag_result ( diag );

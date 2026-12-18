@@ -17,6 +17,11 @@
  *   mzdsk-info --lib-versions
  * @endcode
  *
+ * Obraz Quick Disku (QDF, MZQ) nástroj pozná (mzdsk_qd_probe()) a vypíše krátký
+ * souhrn (formát, velikost, počet souborů, stav, odkaz na `mzdsk-qd`); jako DSK
+ * ho neotevírá. Soubor s příponou `.mzq` nebo `.qdf`, který Quick Disk není,
+ * skončí chybou.
+ *
  * @par Příkazy:
  * - bez podpříkazu: základní info (geometrie, formát, FSMZ disc info)
  * - --map: vizuální mapa obsazenosti disku s auto-detekcí souborového
@@ -70,6 +75,7 @@
 #include "libs/output_format/output_format.h"
 #include "libs/mzdsk_detect/mzdsk_detect.h"
 #include "libs/mzdsk_hexdump/mzdsk_hexdump.h"
+#include "libs/mzdsk_qd/mzdsk_qd.h"
 #include "libs/sharpmz_ascii/sharpmz_ascii.h"
 #include "libs/mzf/mzf_tools.h"
 #include "tools/common/mzdisk_cli_version.h"
@@ -86,7 +92,7 @@ static en_MZF_NAME_ENCODING g_name_encoding = MZF_NAME_ASCII_EU;
 
 
 /** @brief Verze nástroje mzdsk-info. */
-#define MZDSK_INFO_VERSION "1.4.6"
+#define MZDSK_INFO_VERSION "1.6.1"
 
 /** @brief Výchozí číslo bloku s MRS FAT tabulkou. */
 #define MRS_DEFAULT_FAT_BLOCK 36
@@ -125,6 +131,8 @@ static void print_lib_versions ( void ) {
     printf ( "  mzdsk_cpm      %s\n", mzdsk_cpm_version () );
     printf ( "  mzdsk_mrs      %s\n", mzdsk_mrs_version () );
     printf ( "  mzdsk_detect   %s\n", mzdsk_detect_version () );
+    printf ( "  qd             %s\n", qd_version () );
+    printf ( "  mzdsk_qd       %s\n", MZDSK_QD_VERSION );
     printf ( "  mzdsk_hexdump  %s\n", mzdsk_hexdump_version () );
     printf ( "  output_format  %s\n", output_format_version () );
     printf ( "  generic_driver %s\n", generic_driver_version () );
@@ -308,9 +316,10 @@ static en_MZDSK_RES cmd_show_info ( st_MZDSK_DISC *disc, en_OUTFMT output_format
             if ( dinfo.used > dinfo.blocks + 1 ) {
                 printf ( "\tFree: 0 blocks ( 0 kB ) - disk is too small for FSMZ metadata (%d blocks needed)\n", dinfo.used );
             } else {
+                /* jako DIR v BASICu: blok s číslem blocks se nepoužívá (fsmz_dinfo_free_blocks()) */
                 printf ( "\tFree: %d blocks ( %d kB )\n",
-                         ( dinfo.blocks + 1 - dinfo.used ),
-                         (int) ( fsmz_size_from_blocks ( dinfo.blocks + 1 - dinfo.used ) / 1024 ) );
+                         fsmz_dinfo_free_blocks ( &dinfo ),
+                         (int) ( fsmz_size_from_blocks ( fsmz_dinfo_free_blocks ( &dinfo ) ) / 1024 ) );
             }
             printf ( "\n" );
         }
@@ -338,7 +347,7 @@ static en_MZDSK_RES cmd_show_info ( st_MZDSK_DISC *disc, en_OUTFMT output_format
             if ( err == MZDSK_RES_OK ) {
                 outfmt_kv_int ( &ctx, "total_blocks", dinfo.blocks + 1 );
                 outfmt_kv_int ( &ctx, "used_blocks", dinfo.used );
-                int free_blocks = ( dinfo.used > dinfo.blocks + 1 ) ? 0 : (int) ( dinfo.blocks + 1 - dinfo.used );
+                int free_blocks = (int) fsmz_dinfo_free_blocks ( &dinfo );
                 outfmt_kv_int ( &ctx, "free_blocks", free_blocks );
             }
         }
@@ -604,9 +613,11 @@ static en_MZDSK_RES cmd_show_map_boot_only ( st_MZDSK_DISC *disc, en_OUTFMT outp
  */
 static const char* cpm_format_name ( en_MZDSK_CPM_FORMAT format ) {
     switch ( format ) {
-        case MZDSK_CPM_FORMAT_SD: return "SD (9x512B, Lamac)";
-        case MZDSK_CPM_FORMAT_HD: return "HD (18x512B, Lucky-Soft)";
-        default:                  return "unknown";
+        case MZDSK_CPM_FORMAT_SD:     return "SD (9x512B, Lamac)";
+        case MZDSK_CPM_FORMAT_HD:     return "HD (18x512B, Lucky-Soft)";
+        case MZDSK_CPM_FORMAT_PCPM80: return "P-CP/M80 (8x512B, 40x2 tracks, Sharp)";
+        case MZDSK_CPM_FORMAT_PCPM80_10: return "P-CP/M80 (10x512B, inverted, 40x2 tracks, Sharp)";
+        default:                      return "unknown";
     }
 }
 
@@ -984,9 +995,13 @@ static en_MZDSK_RES cmd_show_boot ( st_MZDSK_DISC *disc, en_OUTFMT output_format
  * dat, aby se na stdout nedostala při chybě čtení (driver error apod.).
  *
  * Hodnoty force_inv:
- * - 0: automatická detekce
- * - 1: vynutit zapnutí
- * - -1: vynutit vypnutí
+ * - 0: automatická detekce podle souborového systému
+ *   (mzdsk_detect_track_inverted(): stopa 16x256 B, celý disk MRS
+ *   a P-CP/M80 10x512), bez výsledku detekce jen podle geometrie
+ * - 1: vynutit zapnutí (data se berou jako invertovaná)
+ * - -1: vynutit vypnutí (zobrazí se surová data z média)
+ *
+ * Sektor se čte surově přes dsk_read_sector_sized() a invertuje až při výpisu.
  *
  * Port z fstool_dsk_hexdump_sector().
  *
@@ -995,16 +1010,22 @@ static en_MZDSK_RES cmd_show_boot ( st_MZDSK_DISC *disc, en_OUTFMT output_format
  * @param sector ID sektoru (1-based).
  * @param print_info Nenulová = vypsat informační hlavičku před hexdumpem.
  * @param force_inv Vynucení inverze: 0=auto, 1=zapnout, -1=vypnout.
+ * @param det Výsledek detekce FS pro automatický režim; NULL = jen geometrie.
  * @param dump_charset Režim konverze znakové sady v ASCII sloupci hexdumpu.
  * @return MZDSK_RES_OK při úspěchu, jiný kód při chybě.
  *
  * @pre Volající musí zajistit, že abs_track a sector jsou v platném rozsahu.
  *      Validace se provádí v main() před voláním.
  */
-static en_MZDSK_RES hexdump_sector ( st_MZDSK_DISC *disc, uint8_t abs_track, uint8_t sector, int print_info, int force_inv, en_MZDSK_HEXDUMP_CHARSET dump_charset ) {
+static en_MZDSK_RES hexdump_sector ( st_MZDSK_DISC *disc, uint8_t abs_track, uint8_t sector, int print_info, int force_inv,
+                                     const st_MZDSK_DETECT_RESULT *det, en_MZDSK_HEXDUMP_CHARSET dump_charset ) {
 
-    uint8_t sector_info = disc->sector_info_cb ( abs_track, sector, disc->sector_info_cb_data );
-    uint16_t sector_size = dsk_decode_sector_size ( sector_info & 0x03 );
+    /* velikost sektoru podle jeho Sector Info, sektory stopy ji smějí mít různou */
+    uint32_t sector_offset = 0;
+    uint16_t sector_size = 0;
+    if ( dsk_read_short_sector_info ( disc->handler, NULL, NULL, abs_track, sector, &sector_offset, &sector_size ) != EXIT_SUCCESS ) {
+        return MZDSK_RES_DSK_ERROR;
+    }
 
     /* Textový popisek režimu znakové sady pro informační hlavičku */
     const char *cnv_txt = NULL;
@@ -1017,33 +1038,17 @@ static en_MZDSK_RES hexdump_sector ( st_MZDSK_DISC *disc, uint8_t abs_track, uin
         default:                            cnv_txt = "ASCII"; break;
     }
 
-    int native_inv = 0;
-    int inv = 0;
-    const char *inv_txt = NULL;
-
-    if ( ( sector_info & 0x80 ) == MZDSK_MEDIUM_INVERTED ) {
-        native_inv = 1;
-    }
+    /* data se čtou surově; native_inv: data stopy jsou na médiu invertovaná podle FS (bug 2026-12-14-006) */
+    const int native_inv = mzdsk_detect_track_inverted ( disc, det, abs_track ) ? 1 : 0;
+    const int inv = ( force_inv == 0 ) ? native_inv : ( force_inv > 0 );
+    const char *inv_txt;
 
     if ( force_inv == -1 ) {
-        if ( native_inv == 1 ) {
-            inv_txt = "forced NOT inverted";
-            inv = 1;
-        } else {
-            inv_txt = "normal";
-            inv = 0;
-        }
+        inv_txt = native_inv ? "forced NOT inverted" : "normal";
     } else if ( force_inv == 1 ) {
-        if ( native_inv == 0 ) {
-            inv_txt = "forced INVERTED";
-            inv = 1;
-        } else {
-            inv_txt = "inverted";
-            inv = 0;
-        }
+        inv_txt = native_inv ? "inverted" : "forced INVERTED";
     } else {
-        inv = 0;
-        inv_txt = ( native_inv == 1 ) ? "inverted" : "normal";
+        inv_txt = native_inv ? "inverted" : "normal";
     }
 
     uint8_t *dma = malloc ( sector_size );
@@ -1052,7 +1057,8 @@ static en_MZDSK_RES hexdump_sector ( st_MZDSK_DISC *disc, uint8_t abs_track, uin
         return MZDSK_RES_UNKNOWN_ERROR;
     }
 
-    en_MZDSK_RES err = mzdsk_disc_read_sector ( disc, abs_track, sector, dma );
+    const en_MZDSK_RES err = ( dsk_read_sector_sized ( disc->handler, abs_track, sector, dma, sector_size ) == EXIT_SUCCESS )
+                             ? MZDSK_RES_OK : MZDSK_RES_DSK_ERROR;
     if ( err == MZDSK_RES_OK ) {
         if ( print_info ) {
             printf ( "\nDump %d bytes from abs track: %d, sector: %d - %s, %s:\n\n", sector_size, abs_track, sector, cnv_txt, inv_txt );
@@ -1124,8 +1130,109 @@ static en_MZDSK_RES cmd_show_block ( st_MZDSK_DISC *disc, uint16_t block, int fo
 
     printf ( "\nDump %d bytes from FSMZ block %d (track: %d, sector: %d) - %s, %s:\n\n", FSMZ_SECTOR_SIZE, block, track, sector, cnv_txt, inv_txt );
 
-    return hexdump_sector ( disc, track, sector, 0, force_inv, dump_charset );
+    return hexdump_sector ( disc, track, sector, 0, force_inv, NULL, dump_charset );
 }
+
+
+/**
+ * @brief Pokusí se soubor rozpoznat jako obraz Quick Disku a vypsat souhrn.
+ *
+ * Soubor se přečte celý (nejvýš MZDSK_QD_LOAD_MAX B; větší nebo nečitelný se
+ * přenechá cestě DSK) a rozpozná mzdsk_qd_probe(). QDF a MZQ dají souhrn
+ * (formát, velikost, počet souborů, čistý obraz nebo počet druhů nálezů,
+ * odkaz na `mzdsk-qd`) v textu nebo ve formátu `-o`; jiné podpříkazy než
+ * výchozí info jsou pro Quick Disk chyba. Soubor, který se jen tváří jako
+ * Quick Disk (přípona `.mzq` / `.qdf` nebo hlavička QDF, ale obsah ne),
+ * dá chybu.
+ *
+ * @param path   Cesta k souboru.
+ * @param cmd    Požadovaný podpříkaz.
+ * @param output_format Výstupní formát.
+ * @return -1 = není Quick Disk (pokračuje cesta DSK); EXIT_SUCCESS nebo
+ *         EXIT_FAILURE = hotovo, nástroj má skončit s tímto kódem.
+ */
+static int try_quick_disk ( const char *path, en_MZDSK_INFO_CMD cmd, en_OUTFMT output_format ) {
+    FILE *f = fopen ( path, "rb" );
+    if ( f == NULL ) return -1;
+    if ( fseek ( f, 0, SEEK_END ) != 0 ) {
+        fclose ( f );
+        return -1;
+    }
+    long len = ftell ( f );
+    if ( len < 0 || (unsigned long) len > MZDSK_QD_LOAD_MAX || fseek ( f, 0, SEEK_SET ) != 0 ) {
+        fclose ( f );
+        return -1;
+    }
+    uint8_t *data = (uint8_t *) malloc ( len > 0 ? (size_t) len : 1 );
+    if ( data == NULL || fread ( data, 1, (size_t) len, f ) != (size_t) len ) {
+        free ( data );
+        fclose ( f );
+        return -1;
+    }
+    fclose ( f );
+
+    en_MZDSK_QD_PROBE probe = mzdsk_qd_probe ( data, (uint32_t) len, path );
+    if ( probe == MZDSK_QD_PROBE_NONE ) {
+        free ( data );
+        return -1;
+    }
+    if ( probe == MZDSK_QD_PROBE_UNKNOWN ) {
+        fprintf ( stderr, "Error: '%s' looks like a Quick Disk image (by its name or header), but its content is not one\n", path );
+        free ( data );
+        return EXIT_FAILURE;
+    }
+    if ( cmd != CMD_INFO ) {
+        fprintf ( stderr, "Error: '%s' is a Quick Disk image; only the summary is available here, use mzdsk-qd\n", path );
+        free ( data );
+        return EXIT_FAILURE;
+    }
+
+    st_MZDSK_QD_DOC doc;
+    memset ( &doc, 0, sizeof ( doc ) );
+    en_MZDSK_QD_RES res = mzdsk_qd_doc_from_buffer ( &doc, probe == MZDSK_QD_PROBE_QDF ? QD_FORMAT_QDF : QD_FORMAT_MZQ,
+                                                     data, (uint32_t) len );
+    free ( data );
+    if ( res != MZDSK_QD_OK ) {
+        fprintf ( stderr, "Error: Could not analyse the Quick Disk image '%s': %s\n", path, mzdsk_qd_res_string ( res ) );
+        mzdsk_qd_doc_free ( &doc );
+        return EXIT_FAILURE;
+    }
+
+    const char *fmt = ( probe == MZDSK_QD_PROBE_QDF ) ? "QDF" : "MZQ";
+    uint32_t files = doc.dir_ok ? doc.dir.n_entries : 0;
+    bool clean = mzdsk_qd_doc_is_clean ( &doc );
+    unsigned kinds = doc.dir_ok ? 0u : 1u;
+    for ( int k = 0; k < MZDSK_QD_F_COUNT; k++ ) {
+        if ( doc.findings.n[k] > 0 ) kinds++;
+    }
+
+    if ( output_format == OUTFMT_TEXT ) {
+        printf ( "\nQuick Disk image: %s\n\n", path );
+        printf ( "  Format:      %s\n", fmt );
+        printf ( "  File size:   %u bytes\n", (unsigned) doc.img.size );
+        printf ( "  Files:       %u\n", (unsigned) files );
+        if ( clean ) {
+            printf ( "  Status:      clean\n" );
+        } else {
+            printf ( "  Status:      %u finding kind(s)\n", kinds );
+        }
+        printf ( "\n  This is a Quick Disk image, not a DSK. Use mzdsk-qd to work with it.\n\n" );
+    } else {
+        st_OUTFMT_CTX ctx;
+        outfmt_init ( &ctx, output_format );
+        outfmt_doc_begin ( &ctx );
+        outfmt_kv_str ( &ctx, "type", "quick_disk" );
+        outfmt_kv_str ( &ctx, "format", fmt );
+        outfmt_kv_uint ( &ctx, "file_size", doc.img.size );
+        outfmt_kv_uint ( &ctx, "files", files );
+        outfmt_kv_str ( &ctx, "status", clean ? "clean" : "findings" );
+        outfmt_kv_uint ( &ctx, "finding_kinds", kinds );
+        outfmt_doc_end ( &ctx );
+    }
+    mzdsk_qd_doc_free ( &doc );
+    return EXIT_SUCCESS;
+}
+
 
 
 /**
@@ -1350,6 +1457,12 @@ int main ( int argc, char *argv[] ) {
         return EXIT_FAILURE;
     }
 
+    /* Obraz Quick Disku se nepovažuje za DSK: souhrn a konec */
+    {
+        int qd_ret = try_quick_disk ( dsk_filename, cmd, output_format );
+        if ( qd_ret >= 0 ) return qd_ret;
+    }
+
     /* Otevření DSK obrazu v režimu čtení */
     st_MZDSK_DISC disc;
     en_MZDSK_RES err = mzdsk_disc_open ( &disc, dsk_filename, FILE_DRIVER_OPMODE_RO );
@@ -1422,7 +1535,14 @@ int main ( int argc, char *argv[] ) {
                     break;
                 }
             }
-            result = hexdump_sector ( &disc, sector_track, sector_id, 1, force_inv, dump_charset );
+            {
+                /* inverze média podle FS (MRS a P-CP/M80 10x512 mají invertovaný celý disk):
+                   automatický režim podle ní invertuje, vynucený ji uvádí ve štítku */
+                st_MZDSK_DETECT_RESULT det;
+                const st_MZDSK_DETECT_RESULT *detp = NULL;
+                if ( mzdsk_detect_filesystem ( &disc, &det ) == MZDSK_RES_OK ) detp = &det;
+                result = hexdump_sector ( &disc, sector_track, sector_id, 1, force_inv, detp, dump_charset );
+            }
             break;
 
         case CMD_BLOCK:

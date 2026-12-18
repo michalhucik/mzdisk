@@ -1,6 +1,6 @@
 # mzdsk-info - Inspekce DSK diskového obrazu
 
-Verze nástroje: 1.4.6. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
+Verze nástroje: 1.6.1. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
 
 > **Upozornění:** Vždy pracujte s kopií DSK obrazu, ne s originálem.
 > Autor projektu neposkytuje žádné záruky a neodpovídá za ztráty ani
@@ -10,9 +10,16 @@ Verze nástroje: 1.4.6. Součást projektu [mzdisk](https://github.com/michalhuc
 Zobrazení informací o DSK diskovém obrazu Sharp MZ bez modifikace dat.
 Nástroj umí zobrazit základní informace o geometrii disku, mapu stop
 a sektorů s automatickou detekcí souborového systému (FSMZ, CP/M
-SD/HD/SD2S/HD2S, MRS), obsah boot sektoru, surová data jednotlivých
+SD/HD/SD2S/HD2S, Sharp P-CP/M80, MRS), obsah boot sektoru, surová data jednotlivých
 sektorů a obsah FSMZ alokačních bloků. Podporuje automatickou detekci
-inverze dat (FSMZ formát) a konverzi Sharp MZ znakové sady na ASCII.
+inverze dat (FSMZ, MRS a P-CP/M80 10x512B) a konverzi Sharp MZ znakové sady na ASCII.
+
+**Quick Disk:** soubor, který je obrazem Quick Disku (QDF nebo MZQ, rozpozná ho `mzdsk_qd_probe()`),
+nástroj neotevírá jako DSK. Bez příkazu vypíše krátký souhrn (formát, velikost souboru, počet souborů,
+stav `clean` nebo počet druhů nálezů a odkaz na `mzdsk-qd`) a skončí s kódem 0; souhrn respektuje
+`-o json|csv`. Ostatní příkazy (`--map`, `--boot`, `--sector`, `--block`) pro Quick Disk skončí chybou
+(použijte `mzdsk-qd`). Soubor s příponou `.mzq` nebo `.qdf`, který Quick Disk není, skončí chybou
+s kódem 1.
 
 ## Použití
 
@@ -36,7 +43,7 @@ počet stop, počet sektorů, velikost sektoru).
 | Příkaz | Popis |
 |--------|-------|
 | (žádný) | Zobrazit geometrii disku, formát a FSMZ informace |
-| `--map` | Zobrazit mapu využití disku s auto-detekcí souborového systému (FSMZ, CP/M SD/HD/SD2S/HD2S, MRS) |
+| `--map` | Zobrazit mapu využití disku s auto-detekcí souborového systému (FSMZ, CP/M SD/HD/SD2S/HD2S, Sharp P-CP/M80, MRS); u FSMZ je volný blok s číslem `blocks` (DINFO) za hranicí souborové oblasti, protože do něj disketový BASIC nezapisuje, a `Free` v informacích o disku je `blocks - used` jako `DIR` v BASICu |
 | `--boot` | Zobrazit informace o bootstrapu (IPLPRO) |
 | `--sector T S` | Zobrazit hex dump sektoru na stopě T, sektor s ID S (viz pozn.) |
 | `--block N` | Zobrazit hex dump FSMZ bloku N |
@@ -90,9 +97,14 @@ Volba `--nocnv` vynutí zobrazení surových dat bez konverze.
 Ve výchozím stavu se konverze aplikuje automaticky podle kontextu.
 
 **--inv / --noinv** - Disky ve formátu FSMZ (MZ-BASIC) ukládají data
-s bitovou inverzí (XOR 0xFF). Ve výchozím stavu se inverze detekuje
-automaticky na základě geometrie stopy (16 sektorů x 256 B = FSMZ formát).
-Volbou `--inv` lze inverzi vynutit, volbou `--noinv` zakázat.
+s bitovou inverzí (XOR 0xFF) na stopách 16 sektorů x 256 B, disky MRS
+a Sharp P-CP/M80 10x512B na celém disku. Ve výchozím stavu `--sector`
+invertuje podle rozpoznaného souborového systému (stopa 16x256 B vždy,
+u MRS a P-CP/M80 10x512B všechny stopy) a ukáže data tak, jak je vidí
+počítač; bez rozpoznaného systému rozhoduje jen geometrie stopy.
+Volbou `--inv` lze inverzi vynutit, volbou `--noinv` zakázat (surová data
+z diskety). Hlavička výpisu uvádí `inverted`, `normal`, `forced INVERTED`
+nebo `forced NOT inverted`.
 
 ## Příklady
 

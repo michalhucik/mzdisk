@@ -19,7 +19,6 @@
 #include <locale.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 /** Hlavní překladové makro - okamžitý překlad. */
 #define _(STRING) gettext(STRING)
@@ -99,22 +98,75 @@ static inline const char* _L ( const char* text ) {
 #define MZDISK_I18N_TEXTDOMAIN "mzdisk"
 
 /**
+ * @brief Na Windows přepne znakovou sadu CRT (kategorie LC_CTYPE) na UTF-8.
+ *
+ * GUI drží všechny cesty v UTF-8 (IGFD, INI, drag and drop) a řada míst je
+ * předává úzkým funkcím CRT (fopen() v generic_driver bez baseui, panely,
+ * Raw I/O). UCRT takovou cestu převádí do UTF-16 jako UTF-8 jen tehdy, když
+ * má locale CRT kódovou stránku UTF-8; jinak použije kódovou stránku ANSI
+ * (ACP). Po setlocale ( LC_ALL, "" ) bez proměnné LANG (běžné spuštění
+ * z Průzkumníka, jazyk "auto") má locale kódovou stránku ANSI (např. 1250),
+ * takže se cesta s diakritikou vyloží špatně: uložení vytvoří soubor se
+ * zkomoleným jménem (místo "žabka.dsk" "Ĺľabka.dsk") a ohlásí úspěch,
+ * otevření soubor nenajde (bug 2026-12-15-004). Výslovně zvolený jazyk
+ * (např. "cs_CZ.UTF-8") kódovou stránku 65001 už má.
+ *
+ * Volání ".UTF-8" mění jen kategorii LC_CTYPE: její jazyk vezme
+ * z výchozího nastavení uživatele Windows (podle dokumentace setlocale) a
+ * kódovou stránku nastaví na UTF-8. Ostatní kategorie zůstávají (LC_MESSAGES,
+ * a tedy výběr překladu gettextem, LC_NUMERIC pro printf); ověřeno s libintl
+ * z MSYS2 UCRT64 pro "auto" ("Czech_Czechia.utf8", překlad český) i pro
+ * zvolené jazyky (LC_CTYPE "Czech_Czechia.utf8", LC_MESSAGES např.
+ * "de_DE.UTF-8", překlad německý). Jazyk LC_CTYPE ovlivní jen třídy znaků
+ * (ctype); toupper() a podobné v GUI (CP/M jména) pracují s ASCII a bajty
+ * 80h a vyšší by v kódové stránce UTF-8 neměly měnit [neověřeno].
+ *
+ * @post Na Windows 10 1803 a novějších platí kódová stránka CRT 65001;
+ *       na starším systému setlocale() selže a locale zůstane, jak bylo
+ *       (cesty mimo ASCII pak nefungují jako dřív) [neověřeno]. Jinde nedělá
+ *       nic (POSIX cesty jsou bajty).
+ * @note Mění globální stav CRT procesu; volat z hlavního vlákna jako ostatní
+ *       setlocale() v tomto souboru.
+ */
+static inline void i18n_crt_utf8 ( void )
+{
+#ifdef _WIN32
+    (void) setlocale ( LC_CTYPE, ".UTF-8" );
+#endif
+}
+
+
+/**
  * @brief Inicializace gettext - volat jednou v main().
  *
- * Nastaví locale na uživatelské výchozí, vyhledá .mo soubory
- * v locale/ (dist) nebo src/locale/ (vývoj), nastaví UTF-8 kódování
- * (ImGui vyžaduje UTF-8; na Windows by gettext jinak vracel cp1250).
+ * Nastaví locale na uživatelské výchozí (znaková sada CRT na Windows
+ * UTF-8, i18n_crt_utf8()), sváže textovou doménu
+ * s adresářem @p localedir a nastaví UTF-8 kódování (ImGui vyžaduje
+ * UTF-8; bez toho by gettext převáděl překlady do znakové sady locale).
+ * Adresář vybírá
+ * volající (mzdisk_paths_locale_dir(): locale/ v pracovním adresáři,
+ * locale/ vedle programu, nebo src/locale/ ve zdrojovém stromu).
+ * i18n_set_language() doménu znovu neváže, takže @p localedir platí
+ * po celý běh.
+ *
+ * @param localedir Adresář s podadresáři <jazyk>/LC_MESSAGES/mzdisk.mo
+ *                  (UTF-8); NULL nebo "" = "locale" v pracovním adresáři.
+ *                  Řetězec nemusí přežít volání (libintl si cestu kopíruje
+ *                  [neověřeno] v hlavičce libintl.h).
+ *
+ * @note Na Windows jde cesta do bindtextdomain() jako úzký řetězec; zda
+ *       libintl najde katalog v cestě s ne-ASCII znaky (program v adresáři
+ *       s diakritikou), je [neověřeno]. libintl.h nabízí i wbindtextdomain().
+ * @pre Voláno jednou z hlavního vlákna, před prvním překladem.
  */
-static inline void i18n_init ( void )
+static inline void i18n_init ( const char *localedir )
 {
     setlocale ( LC_ALL, "" );
-    /* dist/ má .mo v locale/, zdrojový strom v src/locale/ */
-    const char *localedir = "locale";
-    struct stat st;
-    if ( stat ( localedir, &st ) != 0 )
-        localedir = "src/locale";
+    i18n_crt_utf8 ();
+    if ( localedir == NULL || localedir[0] == '\0' ) localedir = "locale";
     bindtextdomain ( MZDISK_I18N_TEXTDOMAIN, localedir );
-    /* ImGui vyžaduje UTF-8; na Windows by gettext jinak vracel cp1250 */
+    /* ImGui vyžaduje UTF-8; gettext jinak převádí překlady do znakové sady
+     * locale (na Windows bez i18n_crt_utf8() kódová stránka ANSI) */
     bind_textdomain_codeset ( MZDISK_I18N_TEXTDOMAIN, "UTF-8" );
     textdomain ( MZDISK_I18N_TEXTDOMAIN );
 }
@@ -129,7 +181,11 @@ static inline void i18n_init ( void )
  *
  * Na Windows setlocale() nepodporuje POSIX locale stringy (de_DE.UTF-8),
  * proto nastavujeme proměnnou LANGUAGE, kterou GNU gettext (libintl)
- * kontroluje přednostně před systémovým locale.
+ * kontroluje přednostně před systémovým locale. (libintl z MSYS2 nahrazuje
+ * setlocale() vlastní funkcí, která "cs_CZ.UTF-8" přijme; ověřeno 2026-12-16.)
+ *
+ * Na konci vždy volá i18n_crt_utf8(), takže na Windows je kódová stránka
+ * CRT UTF-8 pro každou volbu včetně "auto" (bug 2026-12-15-004).
  *
  * @param lang Řetězec jazyka: "auto", "en", "cs", "de", "es",
  *             "fr", "it", "ja", "nl", "pl", "sk", "uk".
@@ -143,6 +199,7 @@ static inline void i18n_set_language ( const char *lang )
 #else
         unsetenv ( "LANGUAGE" );
 #endif
+        i18n_crt_utf8 ();
     } else {
         /* nastavit LANGUAGE pro gettext (funguje na všech platformách).
          * Audit M-42: na MSVC `_putenv` si drží pointer na předaný
@@ -171,10 +228,12 @@ static inline void i18n_set_language ( const char *lang )
         for ( unsigned i = 0; i < sizeof ( map ) / sizeof ( map[0] ); i++ ) {
             if ( strcmp ( lang, map[i].code ) == 0 ) {
                 setlocale ( LC_ALL, map[i].locale );
+                i18n_crt_utf8 ();
                 return;
             }
         }
         setlocale ( LC_ALL, "" ); /* fallback na systémové */
+        i18n_crt_utf8 ();
     }
 }
 

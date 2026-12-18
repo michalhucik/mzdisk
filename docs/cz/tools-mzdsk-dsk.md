@@ -1,6 +1,6 @@
 # mzdsk-dsk - Diagnostika a editace DSK kontejneru
 
-Verze nástroje: 1.6.0. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
+Verze nástroje: 1.7.1. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
 
 > **Upozornění:** Vždy pracujte s kopií DSK obrazu, ne s originálem.
 > Autor projektu neposkytuje žádné záruky a neodpovídá za ztráty ani
@@ -18,8 +18,15 @@ FDC statusy) nebo ověřit konzistenci obrazu.
 
 **Atomicita zápisu:** Zápisové operace (`repair`, `edit-header`, `edit-track`)
 pracují atomicky - celý DSK obraz se načte do paměti, operace se provedou
-v RAM a výsledek se zapíše zpět jediným voláním až po úspěšném dokončení.
-Pokud operace selže uprostřed, původní soubor zůstává nezměněn. I tak
+v RAM a výsledek se zapíše zpět až po úspěšném
+dokončení. Pokud operace selže uprostřed, původní soubor zůstává nezměněn.
+Uložení probíhá ve dvou krocích: nejdřív vznikne vedle obrazu úplná
+obnovovací kopie `<jméno>.rescue-YYYYMMDD-HHMMSS.<přípona>`, teprve potom se
+přepíše originál (na konci se zkrátí na délku obrazu) a po úspěchu se kopie
+smaže. Obraz se tak zapisuje dvakrát a na svazku musí být volné místo na jeho
+druhou kopii. Když uložení selže, nástroj skončí chybou a vypíše cestu ke
+kopii s upraveným obrazem, která na disku zůstane; selže-li už vytvoření
+kopie, originál zůstane beze změny. I tak
 doporučujeme pro kritická data udržovat zálohy - dokončené změny jsou
 nevratné.
 
@@ -180,6 +187,9 @@ mzdsk-dsk <obraz.dsk> check
   než 3.4.0 (`mzdsk-create` a změny geometrie v `mzdsk-raw`). Nástroje
   mzdisk je čtou bez potíží, programy, které se polem délky řídí, ale
   mohou sektory vidět jako prázdné.
+- `TRUNCATED` - soubor končí uvnitř poslední nalezené stopy, chybí část
+  jejích dat. Chybí-li celé stopy, hlásí se `BAD_TRACKCOUNT` a první
+  chybějící stopa má `READ_ERROR`; do "Actual tracks" se nepočítá.
 
 **Fatální chyby** (automatická oprava není možná):
 - `BAD_FILEINFO` - neplatný file_info identifikátor
@@ -187,7 +197,17 @@ mzdsk-dsk <obraz.dsk> check
 - `BAD_SIDE_NUM` - špatné číslo strany v track headeru
 - `BAD_SECTORS` - neplatný počet sektorů
 - `BAD_SSIZE` - neplatná kódovaná velikost sektoru
-- `DATA_UNREADABLE` - sektorová data nelze přečíst
+- `DATA_UNREADABLE` - sektorová data nelze přečíst (u obrazu
+  s `TRUNCATED` opravitelné)
+- `SECTOR_SIZES` - součet velikostí sektorů nesouhlasí s místem, které
+  stopa v obrazu zabírá. Sektory takové stopy by se četly a zapisovaly
+  na špatném místě, `repair` ji nemění. Výplň za posledním sektorem
+  stopy chyba není, pokud souhlasí délky dat sektorů.
+- `TRACKS_FOLLOW` - za poslední použitelnou stopou leží v souboru další
+  hlavička stopy: některá stopa uprostřed je poškozená, nebo je počet stop
+  v hlavičce obrazu menší než skutečný. `repair` by tu obraz ukončil
+  a platné stopy zahodil, proto soubor nemění.
+- soubor, ve kterém není ani jedna stopa
 
 **Informativní vlajky** (nejsou klasifikovány jako chyba - `check` vrátí 0):
 - `ODD_DOUBLE` - 2-sided obraz má lichý počet stop (neobvyklá geometrie)
@@ -197,7 +217,11 @@ mzdsk-dsk <obraz.dsk> check
 Per-track úrovně vlajek (vypisují se v sekci "Track issues" u poškozených stop):
 `NO_TRACKINFO` (chybí Track-Info identifikátor), `READ_ERROR` (chyba čtení dat stopy),
 `BAD_TRACK_NUM`, `BAD_SIDE_NUM`, `BAD_SECTORS`, `BAD_SSIZE`, `BAD_TSIZE`,
-`DATA_UNREADABLE`, `ZERO_DATALEN`.
+`DATA_UNREADABLE`, `ZERO_DATALEN`, `SECTOR_SIZES`.
+
+Useknutý obraz, kterému chybí hlavička některé stopy, ostatní nástroje
+ani GUI neotevřou. Chybějí-li jen data poslední stopy, obraz se otevře
+a čtení chybějících sektorů skončí chybou.
 
 ### Příklady
 
@@ -248,12 +272,18 @@ Result: repairable errors found
 Provede diagnostiku a následně opraví všechny opravitelné chyby:
 
 - **BAD_TRACKCOUNT** - nesprávný počet stop v DSK hlavičce
-- **BAD_TSIZE** - nesprávná hodnota tsize pro některou stopu
+- **BAD_TSIZE** - nesprávná hodnota tsize pro některou stopu; velikost stopy
+  je součet velikostí jejích sektorů, které se smějí lišit
 - **TRAILING_DATA** - data za poslední stopou; soubor je zkrácen na
   `expected_image_size` (hlavička + součet skutečných tsize všech stop)
 - **ZERO_DATALEN** - nulová délka dat sektoru v Sector Info; doplní se
   velikost daná kódovanou velikostí sektoru (128/256/512/1024 B).
   Sektorová data, ID sektorů, FDC statusy ani nenulové délky se nemění.
+- **TRUNCATED** - chybějící data poslední stopy; doplní se filler bytem
+  z hlavičky stopy. Když u dvoustranného obrazu chybí druhá strana
+  poslední stopy, přidá se prázdná, aby data první strany zůstala.
+  Původní obsah chybějících dat obnovit nejde; kolik bajtů a čím se
+  doplnilo, oznámí varování.
 
 Fatální chyby (špatná čísla stop/stran v track headerech, neplatné
 sektory, příliš malý soubor) nelze opravit automaticky.
@@ -263,7 +293,8 @@ mzdsk-dsk <obraz.dsk> repair
 ```
 
 Vrací exit code 0 pokud je obraz opraven nebo v pořádku,
-1 pokud zůstávají neopravitelné chyby.
+1 pokud zůstávají neopravitelné chyby. S neopravitelnou chybou se
+soubor nemění, ani když má i chyby opravitelné.
 
 **Kaskádové opravy:** některé chyby se odhalí až po opravě jiné
 (typicky `TRAILING_DATA` vyplyne až po opravě `BAD_TRACKCOUNT`,

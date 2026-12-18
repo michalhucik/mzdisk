@@ -45,6 +45,8 @@
 #include <ctype.h>
 #include <errno.h>
 #include <getopt.h>
+#include <unistd.h>
+#include <sys/stat.h>
 
 #include "libs/dsk/dsk.h"
 #include "libs/dsk/dsk_tools.h"
@@ -56,10 +58,11 @@
 #include "libs/mzdsk_mrs/mzdsk_mrs.h"
 #include "libs/mzdsk_tools/mzdsk_tools.h"
 #include "tools/common/mzdisk_cli_version.h"
+#include "tools/common/mzdisk_cli_save.h"
 
 
 /** @brief Verze nástroje mzdsk-create. */
-#define MZDSK_CREATE_VERSION "1.2.5"
+#define MZDSK_CREATE_VERSION "1.2.7"
 
 
 /**
@@ -299,6 +302,30 @@ static int file_exists ( const char *filename ) {
 }
 
 
+/**
+ * @brief Ověří, že existující cíl lze přepsat, dřív než obraz vznikne.
+ *
+ * Bez ní by neúspěšné uložení nechalo vedle cíle zbytečnou obnovovací kopii nového disku.
+ *
+ * @param filename Cesta k cíli. Nesmí být NULL.
+ * @return EXIT_SUCCESS = cíl neexistuje nebo jde přepsat; EXIT_FAILURE = adresář nebo soubor
+ *         jen pro čtení (hláška je na stderr).
+ */
+static int check_target_writable ( const char *filename ) {
+    struct stat st;
+    if ( stat ( filename, &st ) != 0 ) return EXIT_SUCCESS;
+    if ( S_ISDIR ( st.st_mode ) ) {
+        fprintf ( stderr, "Error: '%s' is a directory.\n", filename );
+        return EXIT_FAILURE;
+    }
+    if ( access ( filename, W_OK ) != 0 ) {
+        fprintf ( stderr, "Error: cannot write to '%s': %s\n", filename, strerror ( errno ) );
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
+}
+
+
 /* ====================================================================
  *  Výpis nápovědy
  * ==================================================================== */
@@ -401,38 +428,59 @@ static void print_lib_versions ( void ) {
 
 
 /* ====================================================================
- *  Otevření výstupního handleru
+ *  Obraz v paměti a jeho uložení
  * ==================================================================== */
 
 
 /**
- * @brief Otevře výstupní soubor pro zápis přes generic_driver.
+ * @brief Otevře prázdný obraz v paměti, do kterého se nový disk vytvoří.
  *
- * Vytvoří a inicializuje handler a driver, poté otevře soubor
- * v režimu FILE_DRIVER_OPMODE_W (vytvoření/přepsání).
+ * Disk se nevytváří přímo v souboru, aby chyba při vytváření ani plný svazek nezničily soubor, který má nahradit
+ * (bug 2026-12-17-028).
  *
- * @param handler Ukazatel na handler. Nesmí být NULL.
- * @param driver Ukazatel na driver. Nesmí být NULL.
- * @param filename Cesta k výstupnímu souboru. Nesmí být NULL.
- * @return EXIT_SUCCESS při úspěchu, EXIT_FAILURE při chybě.
+ * @return Handler, který obraz sám zvětšuje; NULL při nedostatku paměti (hláška na stderr).
  *
- * @post Při úspěchu je handler otevřený a připravený pro zápis.
- * @post Při neúspěchu se na stderr vypíše chybová hláška.
- *
- * @note Volající je zodpovědný za zavolání generic_driver_close()
- *       po ukončení práce s handlerem.
+ * @post Handler vlastní volající a předá ho save_output_image() nebo mzdsk_disc_attach_memory().
  */
-static int open_output_handler ( st_HANDLER *handler, st_DRIVER *driver, char *filename ) {
+static st_HANDLER* open_output_image ( void ) {
 
-    generic_driver_file_init ( driver );
+    st_HANDLER *handler = generic_driver_open_memory ( NULL, &g_memory_driver_realloc, 1 );
+    if ( !handler ) {
+        fprintf ( stderr, "Error: memory allocation failed.\n" );
+        return NULL;
+    }
+    handler->spec.memspec.swelling_enabled = 1;
 
-    if ( !generic_driver_open_file ( handler, driver, filename, FILE_DRIVER_OPMODE_W ) ) {
-        fprintf ( stderr, "Error: cannot create file '%s': %s\n",
-                  filename, generic_driver_error_message ( handler, driver ) );
-        return EXIT_FAILURE;
+    return handler;
+}
+
+
+/**
+ * @brief Uloží hotový obraz do souboru a uvolní handler.
+ *
+ * Soubor se zapíše až s hotovým obrazem, přes obnovovací kopii (generic_driver_save_memory_safe()).
+ *
+ * @param handler Handler z open_output_image(). Nesmí být NULL.
+ * @param filename Cesta k výstupnímu souboru. Nesmí být NULL.
+ * @param ret Výsledek vytvoření obrazu; při EXIT_FAILURE se nic neuloží.
+ * @return EXIT_SUCCESS, jen když obraz vznikl a celý je v souboru; jinak EXIT_FAILURE.
+ *
+ * @post Handler je zavřený a uvolněný. Chyba uložení je na stderr včetně cesty k obnovovací kopii, pokud zůstala.
+ */
+static int save_output_image ( st_HANDLER *handler, const char *filename, int ret ) {
+
+    if ( ret == EXIT_SUCCESS ) {
+        st_GENERIC_DRIVER_RESCUE rescue;
+        memset ( &rescue, 0, sizeof ( rescue ) );
+        ret = generic_driver_save_memory_safe ( handler, filename, NULL, GENERIC_DRIVER_SAVE_CREATE_MISSING, &rescue );
+        if ( ret != EXIT_SUCCESS ) mzdisk_cli_report_rescue_save_error ( &rescue );
+        generic_driver_rescue_forget ( &rescue );
     }
 
-    return EXIT_SUCCESS;
+    generic_driver_close ( handler );
+    free ( handler );
+
+    return ret;
 }
 
 
@@ -495,10 +543,8 @@ static int cmd_preset ( char *filename, const char *preset_name, uint8_t sides )
         return EXIT_FAILURE;
     }
 
-    st_HANDLER handler;
-    st_DRIVER driver;
-
-    if ( EXIT_SUCCESS != open_output_handler ( &handler, &driver, filename ) ) {
+    st_HANDLER *handler = open_output_image ();
+    if ( !handler ) {
         return EXIT_FAILURE;
     }
 
@@ -506,9 +552,9 @@ static int cmd_preset ( char *filename, const char *preset_name, uint8_t sides )
              preset_name, mzdsk_tools_preset_name ( preset ),
              sides, ( sides > 1 ) ? "s" : "", filename );
 
-    int ret = mzdsk_tools_create_from_preset ( &handler, preset, sides );
+    int ret = mzdsk_tools_create_from_preset ( handler, preset, sides );
 
-    generic_driver_close ( &handler );
+    ret = save_output_image ( handler, filename, ret );
 
     if ( EXIT_SUCCESS != ret ) {
         fprintf ( stderr, "Error: failed to create DSK from preset '%s'.\n", preset_name );
@@ -541,10 +587,8 @@ static int cmd_preset ( char *filename, const char *preset_name, uint8_t sides )
  */
 static int cmd_format_basic ( char *filename, unsigned int tracks, uint8_t sides ) {
 
-    st_HANDLER handler;
-    st_DRIVER driver;
-
-    if ( EXIT_SUCCESS != open_output_handler ( &handler, &driver, filename ) ) {
+    st_HANDLER *handler = open_output_image ();
+    if ( !handler ) {
         return EXIT_FAILURE;
     }
 
@@ -552,9 +596,9 @@ static int cmd_format_basic ( char *filename, unsigned int tracks, uint8_t sides
              tracks, sides, tracks * sides, filename );
 
     /* tracks = počet stop na stranu, sides = počet stran */
-    int ret = mzdsk_tools_format_basic ( &handler, (uint8_t) tracks, sides );
+    int ret = mzdsk_tools_format_basic ( handler, (uint8_t) tracks, sides );
 
-    generic_driver_close ( &handler );
+    ret = save_output_image ( handler, filename, ret );
 
     if ( EXIT_SUCCESS != ret ) {
         fprintf ( stderr, "Error: failed to create formatted MZ-BASIC disk.\n" );
@@ -647,19 +691,17 @@ static int cmd_format_cpm ( char *filename, unsigned int tracks, uint8_t sides )
     /* Varování pokud disk bude mít nevyužité stopy */
     warn_cpm_unused_tracks ( MZDSK_CPM_FORMAT_SD, total_tracks, 9, 512 );
 
-    st_HANDLER handler;
-    st_DRIVER driver;
-
-    if ( EXIT_SUCCESS != open_output_handler ( &handler, &driver, filename ) ) {
+    st_HANDLER *handler = open_output_image ();
+    if ( !handler ) {
         return EXIT_FAILURE;
     }
 
     printf ( "Creating formatted CP/M SD disk (%u tracks/side, %d side%s, %u total) -> '%s'...\n",
              tracks, sides, ( sides > 1 ) ? "s" : "", total_tracks, filename );
 
-    int ret = mzdsk_tools_format_cpm_sd ( &handler, (uint8_t) total_tracks, sides );
+    int ret = mzdsk_tools_format_cpm_sd ( handler, (uint8_t) total_tracks, sides );
 
-    generic_driver_close ( &handler );
+    ret = save_output_image ( handler, filename, ret );
 
     if ( EXIT_SUCCESS != ret ) {
         fprintf ( stderr, "Error: failed to create formatted CP/M SD disk.\n" );
@@ -696,19 +738,17 @@ static int cmd_format_cpmhd ( char *filename, unsigned int tracks, uint8_t sides
     /* Varování pokud disk bude mít nevyužité stopy */
     warn_cpm_unused_tracks ( MZDSK_CPM_FORMAT_HD, total_tracks, 18, 512 );
 
-    st_HANDLER handler;
-    st_DRIVER driver;
-
-    if ( EXIT_SUCCESS != open_output_handler ( &handler, &driver, filename ) ) {
+    st_HANDLER *handler = open_output_image ();
+    if ( !handler ) {
         return EXIT_FAILURE;
     }
 
     printf ( "Creating formatted CP/M HD disk (%u tracks/side, %d side%s, %u total) -> '%s'...\n",
              tracks, sides, ( sides > 1 ) ? "s" : "", total_tracks, filename );
 
-    int ret = mzdsk_tools_format_cpm_hd ( &handler, (uint8_t) total_tracks, sides );
+    int ret = mzdsk_tools_format_cpm_hd ( handler, (uint8_t) total_tracks, sides );
 
-    generic_driver_close ( &handler );
+    ret = save_output_image ( handler, filename, ret );
 
     if ( EXIT_SUCCESS != ret ) {
         fprintf ( stderr, "Error: failed to create formatted CP/M HD disk.\n" );
@@ -762,10 +802,8 @@ static int cmd_format_cpmhd ( char *filename, unsigned int tracks, uint8_t sides
  */
 static int cmd_format_mrs ( char *filename, unsigned int tracks, uint8_t sides ) {
 
-    st_HANDLER handler;
-    st_DRIVER driver;
-
-    if ( EXIT_SUCCESS != open_output_handler ( &handler, &driver, filename ) ) {
+    st_HANDLER *handler = open_output_image ();
+    if ( !handler ) {
         return EXIT_FAILURE;
     }
 
@@ -787,7 +825,8 @@ static int cmd_format_mrs ( char *filename, unsigned int tracks, uint8_t sides )
 
     if ( !desc ) {
         fprintf ( stderr, "Error: memory allocation failed.\n" );
-        generic_driver_close ( &handler );
+        generic_driver_close ( handler );
+        free ( handler );
         return EXIT_FAILURE;
     }
 
@@ -805,23 +844,21 @@ static int cmd_format_mrs ( char *filename, unsigned int tracks, uint8_t sides )
         9, DSK_SECTOR_SIZE_512,
         DSK_SEC_ORDER_INTERLACED_LEC, NULL, 0xE5 );
 
-    int ret = dsk_tools_create_image ( &handler, desc );
+    int ret = dsk_tools_create_image ( handler, desc );
     free ( desc );
-    generic_driver_close ( &handler );
 
     if ( EXIT_SUCCESS != ret ) {
         fprintf ( stderr, "Error: failed to create MRS DSK image.\n" );
+        generic_driver_close ( handler );
+        free ( handler );
         return EXIT_FAILURE;
     }
 
-    /*
-     * Krok 2: Otevření vytvořeného DSK přes paměťový driver
-     * a inicializace MRS souborového systému.
-     */
+    /* Krok 2: inicializace MRS souborového systému v témže obrazu (handler teď vlastní disk) */
     st_MZDSK_DISC disc;
-    en_MZDSK_RES err = mzdsk_disc_open_memory ( &disc, filename, FILE_DRIVER_OPMODE_RW );
+    en_MZDSK_RES err = mzdsk_disc_attach_memory ( &disc, handler, filename, FILE_DRIVER_OPMODE_RW );
     if ( err != MZDSK_RES_OK ) {
-        fprintf ( stderr, "Error: cannot reopen DSK for MRS formatting: %s\n",
+        fprintf ( stderr, "Error: cannot open the new image for MRS formatting: %s\n",
                   mzdsk_get_error ( err ) );
         return EXIT_FAILURE;
     }
@@ -842,8 +879,7 @@ static int cmd_format_mrs ( char *filename, unsigned int tracks, uint8_t sides )
     /* Uložení a zavření */
     res = mzdsk_disc_save ( &disc );
     if ( res != MZDSK_RES_OK ) {
-        fprintf ( stderr, "Error: cannot save DSK file: %s\n",
-                  mzdsk_get_error ( res ) );
+        mzdisk_cli_report_save_error ( &disc, res );
         mzdsk_disc_close ( &disc );
         return EXIT_FAILURE;
     }
@@ -886,10 +922,8 @@ static int cmd_custom ( char *filename, unsigned int total_tracks, uint8_t secto
                         en_DSK_SECTOR_ORDER_TYPE secorder, uint8_t *sector_map,
                         uint8_t sides ) {
 
-    st_HANDLER handler;
-    st_DRIVER driver;
-
-    if ( EXIT_SUCCESS != open_output_handler ( &handler, &driver, filename ) ) {
+    st_HANDLER *handler = open_output_image ();
+    if ( !handler ) {
         return EXIT_FAILURE;
     }
 
@@ -901,7 +935,8 @@ static int cmd_custom ( char *filename, unsigned int total_tracks, uint8_t secto
 
     if ( !dskdesc ) {
         fprintf ( stderr, "Error: memory allocation failed.\n" );
-        generic_driver_close ( &handler );
+        generic_driver_close ( handler );
+        free ( handler );
         return EXIT_FAILURE;
     }
 
@@ -911,9 +946,9 @@ static int cmd_custom ( char *filename, unsigned int total_tracks, uint8_t secto
 
     dsk_tools_assign_description ( dskdesc, 0, 0, sectors, ssize, secorder, sector_map, filler );
 
-    int ret = dsk_tools_create_image ( &handler, dskdesc );
+    int ret = dsk_tools_create_image ( handler, dskdesc );
     free ( dskdesc );
-    generic_driver_close ( &handler );
+    ret = save_output_image ( handler, filename, ret );
 
     if ( EXIT_SUCCESS != ret ) {
         fprintf ( stderr, "Error: failed to create custom DSK image.\n" );
@@ -1101,6 +1136,8 @@ int main ( int argc, char *argv[] ) {
         fprintf ( stderr, "Error: file '%s' already exists. Use --overwrite to replace it.\n", dsk_file );
         return EXIT_FAILURE;
     }
+
+    if ( check_target_writable ( dsk_file ) != EXIT_SUCCESS ) return EXIT_FAILURE;
 
     /* Zpracování příkazů */
     switch ( command ) {

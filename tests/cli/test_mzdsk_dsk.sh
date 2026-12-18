@@ -482,4 +482,63 @@ test_dsk_sector_data_length() {
 
 run_test test_dsk_sector_data_length
 
+
+## Bug 2026-12-17-005: useknutý obraz se vždy odmítne, check to ohlásí
+## a repair doplní chybějící konec místo náhodného obsahu paměti.
+test_dsk_truncated() {
+    local full="$TEST_TMPDIR/dsk_cut_full.dsk" dsk="$TEST_TMPDIR/dsk_cut.dsk"
+    "$MZDSK_CREATE" "$full" --format-cpm 40 --sides 2 --overwrite >/dev/null 2>&1 || return 1
+    local size=$(stat -c %s "$full") out i cut
+
+    # chybí celá poslední stopa, resp. půlka jejích dat
+    for cut in 4864 2304; do
+        cp "$full" "$dsk"; truncate -s $((size - cut)) "$dsk"
+        out=$("$MZDSK_DSK" "$dsk" check 2>&1)
+        assert_neq "$?" "0" "check must fail, cut $cut" || return 1
+        assert_contains "$out" "repairable errors found" "cut $cut is repairable" || return 1
+        [ "$cut" = 4864 ] || assert_contains "$out" "TRUNCATED" "check reports TRUNCATED" || return 1
+        assert_eq "$(stat -c %s "$dsk")" "$((size - cut))" "check does not change the file" || return 1
+        out=$("$MZDSK_DSK" "$dsk" repair 2>&1)
+        assert_eq "$?" "0" "repair of cut $cut" || return 1
+        cmp -s "$dsk" "$full"
+        assert_eq "$?" "0" "empty end is restored byte for byte, cut $cut" || return 1
+    done
+
+    # hlavička stopy chybí: otevření se odmítne pokaždé
+    truncate -s $((size - 4864)) "$dsk"
+    for i in 1 2 3 4 5; do
+        "$MZDSK_INFO" "$dsk" >/dev/null 2>&1
+        assert_neq "$?" "0" "info must refuse a missing track header" || return 1
+    done
+
+    # není ani jedna stopa: repair nic nepředstírá
+    truncate -s 300 "$dsk"
+    "$MZDSK_DSK" "$dsk" repair >/dev/null 2>&1
+    assert_neq "$?" "0" "repair without a track must fail" || return 1
+    assert_eq "$(stat -c %s "$dsk")" "300" "file kept" || return 1
+}
+
+## repair nezkrátí obraz, ve kterém za poškozenou stopou leží další, ani obraz s malým počtem stop v hlavičce
+test_dsk_repair_keeps_tracks() {
+    local dsk="$TEST_TMPDIR/dsk_follow.dsk" sum out rc damage
+    for damage in track count; do
+        "$MZDSK_CREATE" "$dsk" --format-cpm 80 --overwrite >/dev/null 2>&1 || return 1
+        if [ "$damage" = track ]; then
+            # hlavička stopy 20: 16x256 B má jen abs. stopa 1 (4352 B), ostatní 9x512 B (4864 B)
+            printf 'XXXX' | dd of="$dsk" bs=1 seek=$((256 + 4352 + 19 * 4864)) conv=notrunc 2>/dev/null
+        else
+            printf '\x28' | dd of="$dsk" bs=1 seek=48 conv=notrunc 2>/dev/null
+        fi
+        sum=$(sha1sum < "$dsk")
+        out=$("$MZDSK_DSK" "$dsk" repair 2>&1); rc=$?
+        assert_eq "$rc" "1" "repair must fail ($damage)" || return 1
+        assert_contains "$out" "TRACKS_FOLLOW" "reason ($damage)" || return 1
+        [[ "$out" != *"successfully"* ]] || { echo "    repair claims success ($damage)"; return 1; }
+        assert_eq "$(sha1sum < "$dsk")" "$sum" "image unchanged ($damage)" || return 1
+    done
+}
+
+run_test test_dsk_truncated
+run_test test_dsk_repair_keeps_tracks
+
 test_summary

@@ -127,6 +127,140 @@ extern "C" {
     /** @brief Hodnota volume_number pro nebootovatelný (slave) disk. */
 #define FSMZ_DINFO_SLAVE   1
 
+    /**
+     * @brief ftype datového souboru BASICu se sekvenčním přístupem (BSD, `WOPEN#`).
+     *
+     * Soubor je řetěz bloků: v každém bloku FSMZ_CHAIN_DATA_SIZE bajtů dat
+     * a v posledních 2 B (LE) číslo dalšího bloku, 0 = konec. Pole fsize je
+     * délka dat bez odkazů, bloků je floor(fsize / 254) + 1. Změřeno
+     * v emulátoru v disketovém BASICu K&P V1.5A a Sharp MZ-2Z046 V1.0A
+     * (bug 2026-12-11-002, KB fsmz-mrs-format.md); na HW neověřeno.
+     */
+#define FSMZ_FTYPE_BSD   0x03
+
+    /**
+     * @brief ftype datového souboru BASICu s náhodným přístupem (BRD, `XOPEN#`).
+     *
+     * Pole block ukazuje na indexový blok: 128 položek po 2 B (LE), položka i
+     * je první blok úseku FSMZ_INDEX_SEGMENT_BLOCKS souvislých bloků se
+     * záznamy i * 128 + 1 až (i + 1) * 128 (záznam 32 B). Pole fsize je nejvyšší
+     * číslo záznamu; BASIC alokuje úseky 0 až (fsize - 1) / 128, ostatní
+     * položky indexu jsou nulové. Zdroj měření jako u FSMZ_FTYPE_BSD.
+     */
+#define FSMZ_FTYPE_BRD   0x04
+
+    /** @brief Počet datových bajtů v bloku řetězu souboru FSMZ_FTYPE_BSD (zbylé 2 B jsou odkaz). */
+#define FSMZ_CHAIN_DATA_SIZE   254
+
+    /** @brief Počet souvislých bloků jednoho úseku souboru FSMZ_FTYPE_BRD. */
+#define FSMZ_INDEX_SEGMENT_BLOCKS   16
+
+    /** @brief Počet záznamů v jednom úseku souboru FSMZ_FTYPE_BRD (16 x 256 B / 32 B). */
+#define FSMZ_INDEX_RECORDS_PER_SEGMENT   128
+
+    /** @brief Počet položek indexového bloku souboru FSMZ_FTYPE_BRD (256 B / 2 B). */
+#define FSMZ_INDEX_ENTRIES   ( FSMZ_SECTOR_SIZE / 2 )
+
+    /**
+     * @brief Nejvyšší počet bloků jednoho souboru, který vrátí fsmz_file_blocks().
+     *
+     * Index a plně obsazený index souboru FSMZ_FTYPE_BRD (1 + 128 x 16 bloků);
+     * řetěz (nejvýš 65535 / 254 + 1) i souvislý soubor (nejvýš 256) jsou menší.
+     */
+#define FSMZ_FILE_BLOCKS_MAX   ( 1 + FSMZ_INDEX_ENTRIES * FSMZ_INDEX_SEGMENT_BLOCKS )
+
+    /**
+     * @brief Nejvyšší počet bloků v seznamu jednoho souboru v rozpisu st_FSMZ_DIR_BLOCKS.
+     *
+     * Sjednocení tvaru (nejvýš FSMZ_FILE_BLOCKS_MAX) a souvislého úseku (nejvýš 256 bloků).
+     */
+#define FSMZ_DIR_BLOCKS_ITEM_MAX   ( FSMZ_FILE_BLOCKS_MAX + 256 )
+
+    /** @brief Nejvyšší počet bloků řetězu souboru FSMZ_FTYPE_BSD (65535 / 254 + 1). */
+#define FSMZ_CHAIN_BLOCKS_MAX   ( 0xFFFF / FSMZ_CHAIN_DATA_SIZE + 1 )
+
+    /** @brief Počet možných čísel bloků (uint16_t), velikost pole st_FSMZ_DIR_BLOCKS::claims. */
+#define FSMZ_BLOCK_NUMBERS   0x10000
+
+    /** @brief Délka záznamu souboru FSMZ_FTYPE_BRD v bajtech (KB fsmz-mrs-format.md). */
+#define FSMZ_RECORD_SIZE   32
+
+    /** @brief Výplň nezapsaného záznamu souboru FSMZ_FTYPE_BRD (mezera, KB fsmz-mrs-format.md). */
+#define FSMZ_RECORD_FILL   0x20
+
+    /** @brief Nejvyšší počet záznamů souboru FSMZ_FTYPE_BRD (128 položek indexu x 128 záznamů). */
+#define FSMZ_RECORDS_MAX   ( FSMZ_INDEX_ENTRIES * FSMZ_INDEX_RECORDS_PER_SEGMENT )
+
+    /**
+     * @brief Nejvyšší délka dat souboru v bajtech pro fsmz_read_file_data() a fsmz_write_file_ex().
+     *
+     * Soubor FSMZ_FTYPE_BRD s FSMZ_RECORDS_MAX záznamy (512 KiB); ostatní
+     * rozložení mají nejvýš 65535 B (pole fsize).
+     */
+#define FSMZ_FILE_DATA_MAX   ( (uint32_t) FSMZ_RECORDS_MAX * FSMZ_RECORD_SIZE )
+
+    /**
+     * @brief Rozložení bloků souboru na disku, jak ho určila fsmz_file_blocks().
+     */
+    typedef enum en_FSMZ_FILE_LAYOUT {
+        FSMZ_FILE_LAYOUT_CONTIGUOUS = 0, /**< Souvislý úsek fsmz_blocks_from_size(fsize) bloků od pole block. */
+        FSMZ_FILE_LAYOUT_CHAIN,          /**< Řetěz bloků s odkazy (FSMZ_FTYPE_BSD). */
+        FSMZ_FILE_LAYOUT_INDEXED,        /**< Indexový blok a úseky po 16 blocích (FSMZ_FTYPE_BRD). */
+    } en_FSMZ_FILE_LAYOUT;
+
+
+    /**
+     * @brief Jistota rozložení souboru v rozpisu st_FSMZ_DIR_BLOCKS.
+     */
+    typedef enum en_FSMZ_DIR_BLOCKS_STATE {
+        FSMZ_DIR_BLOCKS_SURE = 0,       /**< Souvislý typ, neplatný tvar, nebo řetěz/index bez konfliktu; list = to rozložení. */
+        FSMZ_DIR_BLOCKS_DEMOTED,        /**< Řetěz/index koliduje, souvislý úsek je čistý, v bitmapě celý obsazený a s žádným jiným takovým kandidátem soubor nekoliduje: soubor vložený souvisle se zastaralými odkazy; list = souvislý úsek. */
+        FSMZ_DIR_BLOCKS_UNCERTAIN,      /**< Řetěz/index koliduje a rozhodnout nejde; list = tvar, za ním bloky souvislého úseku mimo tvar. */
+        FSMZ_DIR_BLOCKS_UNREADABLE,     /**< Soubor 03h/04h, jehož blok nešel přečíst; list = souvislý úsek, skutečné bloky neznámé. */
+    } en_FSMZ_DIR_BLOCKS_STATE;
+
+
+    /**
+     * @brief Obsazení bloků jedním souborem v rozpisu st_FSMZ_DIR_BLOCKS.
+     *
+     * @invariant list má count <= FSMZ_DIR_BLOCKS_ITEM_MAX prvků, všechny < FSMZ_BLOCK_NUMBERS, bez opakování.
+     * @invariant shape_valid == 1 právě když fsmz_file_blocks() vrátila řetěz nebo index.
+     */
+    typedef struct st_FSMZ_DIR_BLOCKS_ITEM {
+        uint8_t position;                           /**< Pozice položky v adresáři (1 až fsmz_dir_items), pro fsmz_read_dirblock_with_diritem_position() */
+        uint8_t ftype;                              /**< ftype položky */
+        uint16_t fsize;                             /**< fsize položky */
+        uint16_t block;                             /**< block položky */
+        uint8_t shape_valid;                        /**< 1 = řetěz nebo index prošel kontrolou tvaru */
+        en_FSMZ_FILE_LAYOUT layout;                 /**< Rozložení z fsmz_file_blocks() (tvar, nebo souvislý úsek) */
+        en_FSMZ_DIR_BLOCKS_STATE state;             /**< Jistota rozložení a význam list */
+        uint16_t count;                             /**< Počet bloků v list */
+        uint16_t *list;                             /**< Bloky, které soubor může zabírat (podle state); vlastní je rozpis, uvolní fsmz_dir_blocks_free() */
+        uint16_t shape_count;                       /**< Počet bloků v shape (0, pokud shape_valid == 0) */
+        uint16_t *shape;                            /**< Ověřený řetěz nebo index a úseky bez ohledu na state (NULL, pokud shape_valid == 0); vlastní je rozpis */
+    } st_FSMZ_DIR_BLOCKS_ITEM;
+
+
+    /**
+     * @brief Rozpis obsazení bloků všemi soubory adresáře a bootstrapem.
+     *
+     * Vytvoří ho fsmz_dir_blocks_build(), uvolní fsmz_dir_blocks_free().
+     *
+     * @invariant claims[b] = počet seznamů list (a bootstrapu), které obsahují blok b.
+     * @invariant items[0 .. items_count - 1] jsou platné položky adresáře v pořadí adresáře;
+     *            jejich state nezávisí na tomto pořadí.
+     */
+    typedef struct st_FSMZ_DIR_BLOCKS {
+        uint16_t first_block;                       /**< Nejnižší platný blok dat použitý při kontrole tvaru */
+        uint16_t last_block;                        /**< Nejvyšší platný blok použitý při kontrole tvaru */
+        uint8_t items_count;                        /**< Počet platných položek v items */
+        uint8_t unreadable_count;                   /**< Počet položek se state FSMZ_DIR_BLOCKS_UNREADABLE */
+        st_FSMZ_DIR_BLOCKS_ITEM items [ FSMZ_IPLDISK_MAX_DIR_ITEMS ]; /**< Soubory adresáře (ftype != 0) */
+        uint16_t boot_block;                        /**< První blok bootstrapu ve FAREA */
+        uint16_t boot_count;                        /**< Počet bloků bootstrapu ve FAREA (0 = žádný) */
+        uint8_t *claims;                            /**< FSMZ_BLOCK_NUMBERS počítadel obsazení bloku (heap) */
+    } st_FSMZ_DIR_BLOCKS;
+
 
     /* =====================================================================
      * Datové struktury
@@ -276,7 +410,8 @@ extern "C" {
      * @brief Přečte nebo zapíše jeden FSMZ alokační blok.
      *
      * Interně převede číslo bloku na stopu/sektor a zavolá
-     * mzdsk_disc_read_sector resp. mzdsk_disc_write_sector.
+     * mzdsk_disc_read_sector_sized() resp. mzdsk_disc_write_sector_sized(); sektor jiné
+     * velikosti než FSMZ_SECTOR_SIZE je chyba.
      *
      * @param ioop Směr operace (FSMZ_IOOP_READ nebo FSMZ_IOOP_WRITE).
      * @param disc Ukazatel na diskovou strukturu. Nesmí být NULL.
@@ -484,6 +619,144 @@ extern "C" {
     extern uint16_t fsmz_blocks_from_size ( uint32_t size );
 
     /**
+     * @brief Vypíše bloky, které soubor skutečně zabírá, podle jeho rozložení.
+     *
+     * Soubor FSMZ_FTYPE_BSD se bere jako řetěz a FSMZ_FTYPE_BRD jako index
+     * s úseky jen tehdy, když na disku projde přísnou kontrolou tvaru, který
+     * zapisuje BASIC:
+     * - řetěz: právě floor(fsize / 254) + 1 bloků, každý v rozsahu
+     *   first_block až last_block, bez opakování, poslední odkaz 0;
+     * - index: indexový blok v rozsahu, položky 0 až (fsize - 1) / 128
+     *   nenulové s úsekem celým v rozsahu, bez překryvu s indexem ani mezi
+     *   sebou, ostatní položky nulové, fsize nejvýš 128 x 128.
+     *
+     * Jinak (jiný ftype, nebo kontrola neprošla, např. soubor 03h vložený
+     * souvisle nástrojem bez odkazů) vrátí souvislý úsek
+     * fsmz_blocks_from_size(fsize) bloků od block, stejně jako dřívější
+     * výpočet; souvislý úsek se proti rozsahu nekontroluje. Přísná kontrola
+     * brání tomu, aby se náhodná data souvislého souboru vyložila jako
+     * odkazy na bloky jiných souborů.
+     *
+     * Čte bloky do vlastního lokálního bufferu, disc->cache nemění, takže
+     * ji lze volat i během průchodu adresářem (fsmz_read_dir drží blok
+     * adresáře v disc->cache).
+     *
+     * @param disc Otevřený disk. Nesmí být NULL.
+     * @param ftype Typ souboru z adresářové položky.
+     * @param fsize Pole fsize z adresářové položky.
+     * @param block Pole block z adresářové položky.
+     * @param first_block Nejnižší platný blok dat (obvykle DINFO farea).
+     * @param last_block Nejvyšší platný blok (fsmz_last_usable_block(), u repair DINFO blocks z geometrie).
+     * @param[out] list Výstupní pole čísel bloků; pořadí: řetěz v pořadí odkazů,
+     *                  index a pak úseky podle položek, souvislý vzestupně.
+     * @param list_max Kapacita pole list (FSMZ_FILE_BLOCKS_MAX stačí vždy).
+     * @param[out] count Počet bloků v list. Nesmí být NULL.
+     * @param[out] layout Zjištěné rozložení; smí být NULL.
+     * @return MZDSK_RES_OK; MZDSK_RES_BUFFER_SMALL, když se seznam do list
+     *         nevejde (obsah list a count je pak nedefinovaný);
+     *         MZDSK_RES_INVALID_PARAM pro NULL disc, list nebo count;
+     *         chybu čtení sektoru (pak se nic nevrací).
+     */
+    extern en_MZDSK_RES fsmz_file_blocks ( st_MZDSK_DISC *disc, uint8_t ftype, uint16_t fsize, uint16_t block,
+                                           uint16_t first_block, uint16_t last_block,
+                                           uint16_t *list, uint16_t list_max, uint16_t *count,
+                                           en_FSMZ_FILE_LAYOUT *layout );
+
+    /**
+     * @brief Vytvoří rozpis obsazení bloků všemi soubory adresáře s vyřešením konfliktů.
+     *
+     * Každý soubor dostane rozložení z fsmz_file_blocks(); chyba čtení bloku
+     * při zkoumání tvaru dá state FSMZ_DIR_BLOCKS_UNREADABLE a souvislý úsek.
+     * Konflikty se rozhodují v jednom průchodu proti pevnému referenčnímu
+     * obsazení (výchozí rozložení ostatních souborů a bootstrap), takže výsledek
+     * nezávisí na pořadí položek v adresáři. Soubor s platným řetězem nebo
+     * indexem T a souvislým úsekem C:
+     * - T nesdílí blok s referencí ostatních: FSMZ_DIR_BLOCKS_SURE, list = T;
+     * - jinak je soubor kandidátem, když bloky C mimo T nikdo jiný nedrží
+     *   a bitmap_hint má celý C obsazený; kandidát, jehož T nesdílí blok
+     *   s T jiného kandidáta, je FSMZ_DIR_BLOCKS_DEMOTED, list = C (soubor
+     *   vložený souvisle, jehož data nesou zastaralé odkazy do řetězu jiného
+     *   souboru);
+     * - jinak FSMZ_DIR_BLOCKS_UNCERTAIN, list = T sjednocené s C.
+     * Bez bitmap_hint se nepřepíná nikdy (místo DEMOTED je UNCERTAIN).
+     * Nápověda předpokládá bitmapu, kterou neobsadil dřívější souvislý
+     * výpočet repair (starší verze značily souvislý úsek i u řetězů);
+     * na takovém disku jsou kandidáty oba soubory a žádný se nepřepne.
+     * Známé omezení (souběh dvou poškození): je-li kandidátem jen originál
+     * (jeho souvislý úsek nafoukl dřívější repair) a kopie ne (bit v jejím
+     * úseku chybí), přepne se originál a mazání kopie uvolní jeho řetěz.
+     *
+     * Bootstrap (IPLPRO blok s ftype 03h a podpisem "IPLPRO", block >= first_block)
+     * se do claims započítá jako souvislý úsek.
+     *
+     * Prochází adresář přes disc->cache: ukazatele na položky adresáře získané
+     * před voláním přestanou platit.
+     *
+     * @param disc Otevřený disk. Nesmí být NULL.
+     * @param fsmz_dir_items Maximální počet položek adresáře (nejvýš FSMZ_IPLDISK_MAX_DIR_ITEMS).
+     * @param first_block Nejnižší platný blok dat (obvykle DINFO farea).
+     * @param last_block Nejvyšší platný blok (fsmz_last_usable_block()).
+     * @param bitmap_hint DINFO s bitmapou z disku pro rozhodnutí DEMOTED; smí být NULL.
+     * @param[out] out Rozpis; při úspěchu ho volající uvolní fsmz_dir_blocks_free(),
+     *                 při chybě je už uvolněný.
+     * @return MZDSK_RES_OK; chyba čtení IPLPRO nebo adresáře; MZDSK_RES_UNKNOWN_ERROR
+     *         při nedostatku paměti; MZDSK_RES_INVALID_PARAM pro NULL disc nebo out
+     *         a pro fsmz_dir_items > FSMZ_IPLDISK_MAX_DIR_ITEMS.
+     */
+    extern en_MZDSK_RES fsmz_dir_blocks_build ( st_MZDSK_DISC *disc, uint8_t fsmz_dir_items,
+                                                uint16_t first_block, uint16_t last_block,
+                                                const st_FSMZ_DINFO_BLOCK *bitmap_hint,
+                                                st_FSMZ_DIR_BLOCKS *out );
+
+    /**
+     * @brief Uvolní paměť rozpisu z fsmz_dir_blocks_build().
+     *
+     * Bezpečné volat opakovaně i na vynulovanou strukturu.
+     *
+     * @param db Rozpis. Smí být NULL.
+     */
+    extern void fsmz_dir_blocks_free ( st_FSMZ_DIR_BLOCKS *db );
+
+    /**
+     * @brief Zjistí, zda je blok v bitmapě DINFO obsazený.
+     *
+     * @param dinfo DINFO v paměti. Nesmí být NULL.
+     * @param block Číslo bloku.
+     * @return 1 = bit bloku je nastavený, 0 = volný nebo mimo bitmapu (před farea, za jejím koncem).
+     */
+    extern int fsmz_dinfo_block_is_set ( const st_FSMZ_DINFO_BLOCK *dinfo, uint16_t block );
+
+
+    /**
+     * @brief Nejvyšší blok, který lze na disku číst a evidovat v bitmapě.
+     *
+     * Minimum z farea + 8 x FSMZ_FAREA_BITMAP_SIZE - 1 a počtu sektorů obrazu - 1
+     * (pokud disc->tracks_rules existuje). Pole DINFO blocks se záměrně nepoužívá:
+     * poškozená hodnota by jinak shodila kontrolu tvaru všech řetězů a indexů.
+     *
+     * @param disc Otevřený disk. Nesmí být NULL.
+     * @param dinfo DINFO v paměti (použije se farea). Nesmí být NULL.
+     * @return Číslo nejvyššího použitelného bloku (0 pro obraz bez stop).
+     */
+    extern uint16_t fsmz_last_usable_block ( st_MZDSK_DISC *disc, const st_FSMZ_DINFO_BLOCK *dinfo );
+
+
+    /**
+     * @brief Volné místo pro výpis, jak ho hlásí DIR disketového BASICu: blocks - used.
+     *
+     * Disketové BASICy K&P V1.5A a Sharp MZ-2Z046 V1.0A zapisují jen do bloků
+     * farea až blocks - 1; blok s číslem blocks nepoužijí, ani když je
+     * v bitmapě volný a used je nízko (měřeno v emulátoru 2026-12-12). DIR
+     * hlásí floor((blocks - used) / 4) KB (KB fsmz-mrs-format.md, DINFO).
+     * Hodnota vychází z čítače used, ne z bitmapy (o zápisu rozhoduje
+     * bitmapa, viz fsmz_check_free_blocks()).
+     *
+     * @param dinfo DINFO v paměti. Nesmí být NULL.
+     * @return blocks - used, nebo 0, když used >= blocks.
+     */
+    extern uint16_t fsmz_dinfo_free_blocks ( const st_FSMZ_DINFO_BLOCK *dinfo );
+
+    /**
      * @brief Smaže soubor z disku podle jména v Sharp MZ ASCII.
      *
      * Nastaví ftype na 0 v adresáři a uvolní alokované bloky
@@ -583,10 +856,11 @@ extern "C" {
      * @param fstrt Ukazatel na novou startovací adresu. NULL = nezměnit.
      * @param fexec Ukazatel na novou spouštěcí adresu. NULL = nezměnit.
      * @param ftype Ukazatel na nový typ bootstrapu. NULL = nezměnit.
-     *              Hodnota 0x00 není povolena (zneplatnila by hlavičku).
+     *              Povolená je jen hodnota 0x03, jinou ROM nezavede
+     *              a hlavička by byla neplatná.
      * @return MZDSK_RES_OK při úspěchu,
      *         MZDSK_RES_INVALID_PARAM pokud jsou všechny ukazatele NULL
-     *         nebo pokud ftype ukazuje na 0x00,
+     *         nebo pokud ftype ukazuje na jinou hodnotu než 0x03,
      *         MZDSK_RES_FILE_NOT_FOUND pokud IPLPRO hlavička není
      *         platná - disk není modifikován,
      *         jinak chybový kód čtení/zápisu IPLPRO bloku.
@@ -598,24 +872,150 @@ extern "C" {
                                                   const uint8_t *ftype );
 
     /**
-     * @brief Zapíše soubor na disk.
+     * @brief Zapíše soubor na disk v rozložení podle typu (obal fsmz_write_file_ex()).
      *
-     * Najde volné souvislé místo na disku, zapíše data,
-     * vytvoří položku v adresáři a aktualizuje DINFO bitmapu.
+     * Zkontroluje, že jméno neexistuje, a zapíše soubor do první volné
+     * položky adresáře:
+     * - FSMZ_FTYPE_BSD (03h) jako řetěz bloků s odkazy (FSMZ_FILE_LAYOUT_CHAIN),
+     *   fsize v adresáři = délka dat;
+     * - FSMZ_FTYPE_BRD (04h) jako index s úseky (FSMZ_FILE_LAYOUT_INDEXED):
+     *   src jsou záznamy po FSMZ_RECORD_SIZE B, fsize musí být jejich
+     *   násobkem a do adresáře se zapíše počet záznamů (fsize / 32);
+     * - ostatní typy jako souvislý úsek (FSMZ_FILE_LAYOUT_CONTIGUOUS).
+     * Příznak locked je 0. Podrobnosti alokace a pořadí zápisu viz
+     * fsmz_write_file_ex().
      *
-     * @param disc Ukazatel na diskovou strukturu. Nesmí být NULL.
-     * @param ftype Souborový typ (0x01-0x05).
+     * @param disc Ukazatel na diskovou strukturu (RW). Nesmí být NULL.
+     * @param ftype Souborový typ (nesmí být 0).
      * @param mz_fname Jméno souboru v Sharp MZ ASCII (zakončeno 0x0d).
-     * @param fsize Velikost souboru v bajtech.
+     * @param fsize Délka dat v bajtech.
      * @param fstrt Startovací adresa v paměti Z80.
      * @param fexec Spouštěcí adresa v paměti Z80.
-     * @param src Zdrojový buffer s daty souboru.
+     * @param src Zdrojový buffer s daty souboru (fsize bajtů).
      * @param fsmz_dir_items Maximální počet položek adresáře.
-     * @return MZDSK_RES_OK při úspěchu, MZDSK_RES_FILE_EXIST pokud
-     *         soubor již existuje, MZDSK_RES_DISC_FULL / MZDSK_RES_NO_SPACE
-     *         při nedostatku místa, jinak chybový kód.
+     * @return MZDSK_RES_OK; MZDSK_RES_FILE_EXISTS (jméno existuje);
+     *         MZDSK_RES_BAD_NAME; MZDSK_RES_DIR_FULL; MZDSK_RES_DISK_FULL
+     *         nebo MZDSK_RES_NO_SPACE při nedostatku (souvislého) místa;
+     *         MZDSK_RES_INVALID_PARAM pro ftype 0 a pro FSMZ_FTYPE_BRD
+     *         s fsize mimo násobek FSMZ_RECORD_SIZE; jinak chyba I/O.
      */
     extern en_MZDSK_RES fsmz_write_file ( st_MZDSK_DISC *disc, uint8_t ftype, uint8_t *mz_fname, uint16_t fsize, uint16_t fstrt, uint16_t fexec, void *src, uint8_t fsmz_dir_items );
+
+
+    /**
+     * @brief Zapíše soubor na disk v zadaném rozložení.
+     *
+     * Rozložení a pole fsize položky adresáře:
+     * - FSMZ_FILE_LAYOUT_CONTIGUOUS: souvislý úsek ceil(src_size / 256) bloků
+     *   (první vhodné místo podle fsmz_check_free_blocks()), fsize = src_size;
+     *   prázdný soubor (src_size 0) nezabírá žádný blok, pole block = farea;
+     * - FSMZ_FILE_LAYOUT_CHAIN: floor(src_size / 254) + 1 bloků, každý první
+     *   volný blok (jako BASIC, řetěz přeskakuje díry); v bloku 254 B dat
+     *   (zbytek posledního bloku nuly) a v bajtech 254-255 odkaz LE na další
+     *   blok, v posledním 0; fsize = src_size;
+     * - FSMZ_FILE_LAYOUT_INDEXED: src jsou záznamy po FSMZ_RECORD_SIZE B,
+     *   fsize = src_size / FSMZ_RECORD_SIZE; indexový blok = první volný blok,
+     *   každý úsek (0 až (fsize - 1) / 128) = první místo s 16 volnými
+     *   souvislými bloky; nevyplněné záznamy posledního úseku jsou
+     *   FSMZ_RECORD_FILL, nepoužité položky indexu 0.
+     * Tvar řetězu a indexu odpovídá měření v BASICu (KB fsmz-mrs-format.md),
+     * obsah výplně za daty se od BASICu liší (BASIC tam nechává zbytek bufferu).
+     *
+     * Pořadí: kontrola parametrů, při dir_position == 0 kontrola jména
+     * a volné položky adresáře, alokace (jen v paměti), zápis dat, zápis
+     * položky adresáře, nakonec DINFO (bitmapa a used o počet bloků). Chyba
+     * před zápisem položky adresáře nechá v bitmapě vše beze změny.
+     *
+     * @param disc Otevřený disk (RW). Nesmí být NULL.
+     * @param ftype Typ souboru do adresáře (nesmí být 0).
+     * @param layout Rozložení dat na disku.
+     * @param mz_fname Jméno v Sharp MZ ASCII (FSMZ_FNAME_LENGTH bajtů, terminátor 0x0d doplní funkce).
+     * @param fstrt Startovací adresa.
+     * @param fexec Spouštěcí adresa.
+     * @param locked Příznak uzamčení položky.
+     * @param src Data (smí být NULL při src_size 0).
+     * @param src_size Délka dat: CONTIGUOUS a CHAIN nejvýš 65535, INDEXED
+     *                 násobek FSMZ_RECORD_SIZE nejvýš FSMZ_FILE_DATA_MAX.
+     * @param dir_position 0 = první volná položka a kontrola, že jméno
+     *                     neexistuje; jinak pozice 1 až fsmz_dir_items, na
+     *                     kterou se položka zapíše bez kontroly jména (defrag).
+     * @param fsmz_dir_items Maximální počet položek adresáře.
+     * @return MZDSK_RES_OK; MZDSK_RES_INVALID_PARAM (velikost, rozložení, ftype 0,
+     *         pozice); MZDSK_RES_BAD_NAME; MZDSK_RES_FILE_EXISTS; MZDSK_RES_DIR_FULL;
+     *         MZDSK_RES_DISK_FULL (málo volných bloků); MZDSK_RES_NO_SPACE (chybí
+     *         souvislé místo pro souvislý soubor nebo úsek indexu); chyba I/O.
+     */
+    extern en_MZDSK_RES fsmz_write_file_ex ( st_MZDSK_DISC *disc, uint8_t ftype, en_FSMZ_FILE_LAYOUT layout,
+                                             const uint8_t *mz_fname, uint16_t fstrt, uint16_t fexec,
+                                             uint8_t locked, const uint8_t *src, uint32_t src_size,
+                                             uint8_t dir_position, uint8_t fsmz_dir_items );
+
+
+    /**
+     * @brief Rozložení, podle kterého se čtou a přesouvají data souboru z rozpisu.
+     *
+     * Řetěz nebo index, pokud prošel kontrolou tvaru a soubor nebyl přepnut
+     * na souvislý úsek (FSMZ_DIR_BLOCKS_DEMOTED); jinak souvislý úsek. Soubor
+     * ve stavu FSMZ_DIR_BLOCKS_UNCERTAIN se čte podle tvaru, protože tak ho
+     * čte i BASIC.
+     *
+     * @param it Položka rozpisu. Nesmí být NULL.
+     * @return Rozložení dat.
+     */
+    extern en_FSMZ_FILE_LAYOUT fsmz_dir_blocks_data_layout ( const st_FSMZ_DIR_BLOCKS_ITEM *it );
+
+
+    /**
+     * @brief Délka dat souboru v bajtech podle rozložení.
+     *
+     * @param layout Rozložení dat.
+     * @param fsize Pole fsize položky adresáře.
+     * @return INDEXED: fsize * FSMZ_RECORD_SIZE (záznamy 1 až fsize); jinak fsize.
+     */
+    extern uint32_t fsmz_file_data_size ( en_FSMZ_FILE_LAYOUT layout, uint16_t fsize );
+
+
+    /**
+     * @brief Přečte data souboru podle rozložení z rozpisu.
+     *
+     * Souvislý úsek: fsize bajtů od pole block. Řetěz: 254 B z každého bloku
+     * řetězu oříznuté na fsize. Index: záznamy 1 až fsize po FSMZ_RECORD_SIZE B
+     * z úseků podle indexu. Nečitelný soubor (FSMZ_DIR_BLOCKS_UNREADABLE)
+     * vrátí MZDSK_RES_DSK_ERROR, ne souvislý odhad.
+     *
+     * @param disc Otevřený disk. Nesmí být NULL.
+     * @param it Položka rozpisu z fsmz_dir_blocks_build() (platná až do fsmz_dir_blocks_free()).
+     * @param[out] dst Cílový buffer; smí být NULL, pokud je délka dat 0.
+     * @param dst_size Kapacita dst.
+     * @param[out] out_size Délka dat (nastaví se i při MZDSK_RES_BUFFER_SMALL). Nesmí být NULL.
+     * @param[out] layout Použité rozložení; smí být NULL.
+     * @return MZDSK_RES_OK, MZDSK_RES_BUFFER_SMALL, MZDSK_RES_INVALID_PARAM,
+     *         MZDSK_RES_DSK_ERROR pro nečitelný soubor, nebo chyba čtení.
+     * @note Vedlejší efekt: přepisuje disc->cache (čtení posledního neúplného bloku).
+     */
+    extern en_MZDSK_RES fsmz_read_file_data ( st_MZDSK_DISC *disc, const st_FSMZ_DIR_BLOCKS_ITEM *it,
+                                              uint8_t *dst, uint32_t dst_size, uint32_t *out_size,
+                                              en_FSMZ_FILE_LAYOUT *layout );
+
+
+    /**
+     * @brief Přečte data souboru na pozici adresáře (rozpis s bitmapou z disku a fsmz_read_file_data()).
+     *
+     * @param disc Otevřený disk. Nesmí být NULL.
+     * @param fsmz_dir_items Maximální počet položek adresáře.
+     * @param position Pozice položky v adresáři (1 až fsmz_dir_items; ID + 1).
+     * @param[out] dst Cílový buffer; smí být NULL, pokud je délka dat 0.
+     * @param dst_size Kapacita dst.
+     * @param[out] out_size Délka dat (nastaví se i při MZDSK_RES_BUFFER_SMALL). Nesmí být NULL.
+     * @param[out] layout Použité rozložení; smí být NULL.
+     * @return Jako fsmz_read_file_data(); MZDSK_RES_FILE_NOT_FOUND, pokud na pozici
+     *         není platná položka; chyba fsmz_dir_blocks_build().
+     * @note Vedlejší efekt: přepisuje disc->cache; ukazatele na položky adresáře
+     *       získané před voláním přestanou platit.
+     */
+    extern en_MZDSK_RES fsmz_read_file_by_position ( st_MZDSK_DISC *disc, uint8_t fsmz_dir_items, uint8_t position,
+                                                     uint8_t *dst, uint32_t dst_size, uint32_t *out_size,
+                                                     en_FSMZ_FILE_LAYOUT *layout );
 
     /**
      * @brief Aktualizuje bitmapu souborové oblasti v paměti.
@@ -629,6 +1029,23 @@ extern "C" {
      * @param count_blocks Počet bloků k označení.
      */
     extern void fsmz_update_farea_bitmap ( uint8_t *map, uint8_t setres, uint16_t farea_block, uint16_t count_blocks );
+
+    /**
+     * @brief Označí nebo uvolní v DINFO v paměti bloky ze seznamu a upraví čítač used.
+     *
+     * Pracuje nad strukturou v paměti, na disk nezapisuje. Bloky mimo
+     * bitmapu (před farea nebo za jejím koncem) přeskočí. Čítač used změní
+     * o počet bloků, jejichž bit se skutečně změnil (stejně jako BASIC:
+     * o počet bloků souboru); při uvolňování nejde pod 0.
+     *
+     * @param dinfo DINFO v paměti. Nesmí být NULL.
+     * @param setres FSMZ_DINFO_BITMAP_SET (obsadit) nebo FSMZ_DINFO_BITMAP_RESET (uvolnit).
+     * @param list Absolutní čísla bloků (např. z fsmz_file_blocks()).
+     * @param count Počet bloků v list.
+     * @return Počet bloků, jejichž bit se změnil.
+     */
+    extern uint16_t fsmz_update_dinfo_blocks_list ( st_FSMZ_DINFO_BLOCK *dinfo, uint8_t setres,
+                                                    const uint16_t *list, uint16_t count );
 
     /**
      * @brief Aktualizuje volume_number v DINFO bloku na disku.
@@ -659,15 +1076,19 @@ extern "C" {
     /**
      * @brief Vyhledá volné souvislé místo na disku.
      *
-     * Prohledá DINFO bitmapu a najde první souvislý úsek
-     * volných alokačních bloků požadované velikosti.
+     * Prohledá DINFO bitmapu (bloky farea až blocks - 1, nejvýš po konec
+     * bitmapy) a najde první souvislý úsek volných alokačních bloků
+     * požadované velikosti. Rozhoduje jen bitmapa, čítač `used` se nečte
+     * (podle KB je to jen údaj pro výpis volného místa). Při blocks <= farea
+     * je rozsah prázdný (DISK_FULL); num_blocks == 0 vrací MZDSK_RES_NO_SPACE.
+     * *start_block platí jen při MZDSK_RES_OK.
      *
      * @param disc Ukazatel na diskovou strukturu. Nesmí být NULL.
      * @param num_blocks Požadovaný počet souvislých volných bloků.
      * @param[out] start_block Výstup: číslo počátečního bloku nalezeného úseku.
-     * @return MZDSK_RES_OK při úspěchu, MZDSK_RES_DISC_FULL pokud
-     *         není dostatek volných bloků, MZDSK_RES_NO_SPACE pokud
-     *         není dostatek souvislého místa, jinak chybový kód.
+     * @return MZDSK_RES_OK při úspěchu, MZDSK_RES_DISK_FULL pokud
+     *         bitmapa nemá dost volných bloků celkem, MZDSK_RES_NO_SPACE
+     *         pokud není dostatek souvislého místa, jinak chybový kód.
      */
     extern en_MZDSK_RES fsmz_check_free_blocks ( st_MZDSK_DISC *disc, uint16_t num_blocks, uint16_t *start_block );
 
@@ -677,7 +1098,7 @@ extern "C" {
      * ===================================================================== */
 
     /** @brief Verze knihovny mzdsk_ipldisk. */
-#define MZDSK_IPLDISK_VERSION "1.5.1"
+#define MZDSK_IPLDISK_VERSION "1.7.3"
 
     /**
      * @brief Vrátí řetězec s verzí knihovny mzdsk_ipldisk.

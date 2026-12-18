@@ -565,6 +565,481 @@ static int test_cpm_hd_roundtrip ( void )
 }
 
 
+/**
+ * @brief Vytvoří prázdný disk s geometrií Sharp P-CP/M80 v paměti.
+ *
+ * 40 stop x 2 strany: abs. stopa 1 = 16x256 B (boot IPLPRO), ostatní
+ * 8x512 B. Adresář se neformátuje, sektory mají výplň 0xE5.
+ *
+ * @param disc Výstupní disk (uzavřít close_disc()).
+ * @return EXIT_SUCCESS / EXIT_FAILURE.
+ */
+static int create_pcpm80_disc ( st_MZDSK_DISC *disc )
+{
+    memset ( disc, 0, sizeof ( st_MZDSK_DISC ) );
+
+    st_HANDLER *h = (st_HANDLER *) calloc ( 1, sizeof ( st_HANDLER ) );
+    if ( !h ) return EXIT_FAILURE;
+    h->driver = &g_memory_driver_realloc;
+    h->spec.memspec.ptr = (uint8_t *) calloc ( 1, 1 );
+    h->spec.memspec.size = 1;
+    h->type = HANDLER_TYPE_MEMORY;
+    h->status = HANDLER_STATUS_READY;
+
+    size_t desc_size = dsk_tools_compute_description_size ( 3 );
+    st_DSK_DESCRIPTION *desc = (st_DSK_DESCRIPTION *) malloc ( desc_size );
+    if ( !desc ) { free ( h ); return EXIT_FAILURE; }
+    memset ( desc, 0, desc_size );
+    desc->count_rules = 3;
+    desc->tracks = 40;
+    desc->sides = 2;
+    dsk_tools_assign_description ( desc, 0, 0, 8, DSK_SECTOR_SIZE_512, DSK_SEC_ORDER_NORMAL, NULL, 0xE5 );
+    dsk_tools_assign_description ( desc, 1, 1, 16, DSK_SECTOR_SIZE_256, DSK_SEC_ORDER_NORMAL, NULL, 0xE5 );
+    dsk_tools_assign_description ( desc, 2, 2, 8, DSK_SECTOR_SIZE_512, DSK_SEC_ORDER_NORMAL, NULL, 0xE5 );
+    int res = dsk_tools_create_image ( h, desc );
+    free ( desc );
+    if ( res != EXIT_SUCCESS ) {
+        free ( h->spec.memspec.ptr );
+        free ( h );
+        return EXIT_FAILURE;
+    }
+
+    disc->handler = h;
+    disc->tracks_rules = dsk_tools_get_tracks_rules ( h );
+    disc->format = dsk_tools_identformat_from_tracks_rules ( disc->tracks_rules );
+    disc->sector_info_cb = mzdsk_sector_info_cb;
+    disc->sector_info_cb_data = disc;
+    disc->cache = (uint8_t *) malloc ( 1024 );
+    return disc->cache ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+
+/**
+ * @brief Vytvoří v paměti obraz s geometrií Sharp P-CP/M80 10x512 (jako sds400).
+ *
+ * 40 válců x 2 strany: abs. 1 = 16x256 B (boot, výplň 0xE5), ostatní stopy
+ * 10x512 B; strana 0 (sudé abs. stopy) ID 11-20, strana 1 (liché) ID 1-10,
+ * výplň 0x1A = invertované 0xE5 (prázdný adresář po inverzi). Každá stopa
+ * má vlastní pravidlo popisu kvůli ID podle strany.
+ *
+ * @param disc Výstup: otevřený disk (uvolní close_disc()).
+ * @return EXIT_SUCCESS nebo EXIT_FAILURE.
+ */
+static int create_pcpm80_10_disc ( st_MZDSK_DISC *disc )
+{
+    memset ( disc, 0, sizeof ( st_MZDSK_DISC ) );
+
+    st_HANDLER *h = (st_HANDLER *) calloc ( 1, sizeof ( st_HANDLER ) );
+    if ( !h ) return EXIT_FAILURE;
+    h->driver = &g_memory_driver_realloc;
+    h->spec.memspec.ptr = (uint8_t *) calloc ( 1, 1 );
+    h->spec.memspec.size = 1;
+    h->type = HANDLER_TYPE_MEMORY;
+    h->status = HANDLER_STATUS_READY;
+
+    uint8_t map_side0[10];
+    uint8_t map_side1[10];
+    for ( int i = 0; i < 10; i++ ) {
+        map_side0[i] = (uint8_t) ( 11 + i );
+        map_side1[i] = (uint8_t) ( 1 + i );
+    }
+
+    size_t desc_size = dsk_tools_compute_description_size ( 80 );
+    st_DSK_DESCRIPTION *desc = (st_DSK_DESCRIPTION *) malloc ( desc_size );
+    if ( !desc ) { free ( h ); return EXIT_FAILURE; }
+    memset ( desc, 0, desc_size );
+    desc->count_rules = 80;
+    desc->tracks = 40;
+    desc->sides = 2;
+    for ( int t = 0; t < 80; t++ ) {
+        if ( t == 1 ) {
+            dsk_tools_assign_description ( desc, 1, 1, 16, DSK_SECTOR_SIZE_256, DSK_SEC_ORDER_NORMAL, NULL, 0xE5 );
+        } else {
+            dsk_tools_assign_description ( desc, (uint8_t) t, (uint8_t) t, 10, DSK_SECTOR_SIZE_512,
+                                           DSK_SEC_ORDER_CUSTOM, ( t & 1 ) ? map_side1 : map_side0, 0x1A );
+        }
+    }
+    int res = dsk_tools_create_image ( h, desc );
+    free ( desc );
+    if ( res != EXIT_SUCCESS ) {
+        free ( h->spec.memspec.ptr );
+        free ( h );
+        return EXIT_FAILURE;
+    }
+
+    disc->handler = h;
+    disc->tracks_rules = dsk_tools_get_tracks_rules ( h );
+    disc->format = dsk_tools_identformat_from_tracks_rules ( disc->tracks_rules );
+    disc->sector_info_cb = mzdsk_sector_info_cb;
+    disc->sector_info_cb_data = disc;
+    disc->cache = (uint8_t *) malloc ( 1024 );
+    return disc->cache ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+
+/** @brief Preset P-CP/M80 odpovídá DPB uloženému v PCPM.SYS originálních disket (bug 2026-04-22-002). */
+static int test_cpm_pcpm80_dpb_preset ( void )
+{
+    st_MZDSK_CPM_DPB dpb;
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_PCPM80 );
+    /* na disku: 20 00 04 0F 01 9B 00 3F 00 80 00 10 00 01 00 */
+    TEST_ASSERT_EQ_INT ( dpb.spt, 32 );
+    TEST_ASSERT_EQ_INT ( dpb.bsh, 4 );
+    TEST_ASSERT_EQ_INT ( dpb.blm, 15 );
+    TEST_ASSERT_EQ_INT ( dpb.exm, 1 );
+    TEST_ASSERT_EQ_INT ( dpb.dsm, 155 );
+    TEST_ASSERT_EQ_INT ( dpb.drm, 63 );
+    TEST_ASSERT_EQ_INT ( dpb.al0, 0x80 );
+    TEST_ASSERT_EQ_INT ( dpb.al1, 0x00 );
+    TEST_ASSERT_EQ_INT ( dpb.cks, 16 );
+    TEST_ASSERT_EQ_INT ( dpb.off, 1 );
+    TEST_ASSERT_EQ_INT ( dpb.block_size, 2048 );
+    TEST_ASSERT_EQ_INT ( dpb.side_map, MZDSK_CPM_SIDE_MAP_SIDE1_REVERSED );
+    TEST_ASSERT_EQ_INT ( dpb.map_cylinders, 40 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_validate_dpb ( &dpb ), MZDSK_RES_OK );
+
+    /* SD a HD i custom DPB zůstávají lineární */
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_SD );
+    TEST_ASSERT_EQ_INT ( dpb.side_map, MZDSK_CPM_SIDE_MAP_LINEAR );
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_HD );
+    TEST_ASSERT_EQ_INT ( dpb.side_map, MZDSK_CPM_SIDE_MAP_LINEAR );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_init_dpb_custom ( &dpb, 32, 4, 1, 155, 63, 0x80, 0, 1 ), MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( dpb.side_map, MZDSK_CPM_SIDE_MAP_LINEAR );
+    return 0;
+}
+
+
+/** @brief Logická stopa CP/M -> absolutní stopa DSK: lineárně a P-CP/M80 (strana 1 pozpátku). */
+static int test_cpm_logical_track_to_abs ( void )
+{
+    st_MZDSK_CPM_DPB dpb;
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_PCPM80 );
+    /* strana 0: cyl n = abs 2n */
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_to_abs ( &dpb, 0 ), 0 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_to_abs ( &dpb, 1 ), 2 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_to_abs ( &dpb, 39 ), 78 );
+    /* strana 1 od posledního cylindru: logická 40 = cyl 39, 79 = cyl 0 (boot stopa) */
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_to_abs ( &dpb, 40 ), 79 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_to_abs ( &dpb, 41 ), 77 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_to_abs ( &dpb, 78 ), 3 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_to_abs ( &dpb, 79 ), 1 );
+
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_SD );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_to_abs ( &dpb, 0 ), 0 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_to_abs ( &dpb, 41 ), 41 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_to_abs ( &dpb, 159 ), 159 );
+    return 0;
+}
+
+
+/** @brief Bloky P-CP/M80 na fyzických pozicích nalezených v obrazech (adresář na abs. stopě 2). */
+static int test_cpm_pcpm80_block_to_physical ( void )
+{
+    st_MZDSK_CPM_DPB dpb;
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_PCPM80 );
+    uint8_t t, s;
+    uint16_t o;
+
+    mzdsk_cpm_block_to_physical ( &dpb, 0, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 2 ); TEST_ASSERT_EQ_INT ( s, 1 ); TEST_ASSERT_EQ_INT ( o, 0 );
+    mzdsk_cpm_block_to_physical ( &dpb, 1, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 2 ); TEST_ASSERT_EQ_INT ( s, 5 ); TEST_ASSERT_EQ_INT ( o, 0 );
+    mzdsk_cpm_block_to_physical ( &dpb, 2, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 4 ); TEST_ASSERT_EQ_INT ( s, 1 );
+    mzdsk_cpm_block_to_physical ( &dpb, 77, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 78 ); TEST_ASSERT_EQ_INT ( s, 5 );
+    mzdsk_cpm_block_to_physical ( &dpb, 78, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 79 ); TEST_ASSERT_EQ_INT ( s, 1 );
+    mzdsk_cpm_block_to_physical ( &dpb, 155, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 3 ); TEST_ASSERT_EQ_INT ( s, 5 );
+
+    /* záznam 128 B uprostřed sektoru */
+    mzdsk_cpm_record_to_physical ( &dpb, 78u * 16u + 6u, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 79 ); TEST_ASSERT_EQ_INT ( s, 2 ); TEST_ASSERT_EQ_INT ( o, 256 );
+
+    /* SD beze změny: blok 0 na abs. stopě OFF = 4 */
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_SD );
+    mzdsk_cpm_block_to_physical ( &dpb, 0, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 4 ); TEST_ASSERT_EQ_INT ( s, 1 );
+    mzdsk_cpm_block_to_physical ( &dpb, 9, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 8 ); TEST_ASSERT_EQ_INT ( s, 1 ); TEST_ASSERT_EQ_INT ( o, 0 );
+    return 0;
+}
+
+
+/**
+ * @brief Zápis a čtení na P-CP/M80 přes hranici stran: data na straně 1 leží od cyl 39 dolů,
+ *        boot stopa (abs. 1) zůstane netknutá i na plném disku.
+ */
+static int test_cpm_pcpm80_roundtrip_side1 ( void )
+{
+    st_MZDSK_DISC disc;
+    TEST_ASSERT_OK ( create_pcpm80_disc ( &disc ) );
+    TEST_ASSERT ( mzdsk_cpm_is_pcpm80_geometry ( &disc ), "P-CP/M80 geometry" );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_detect_format ( &disc ), MZDSK_CPM_FORMAT_PCPM80 );
+
+    st_MZDSK_CPM_DPB dpb;
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_PCPM80 );
+    TEST_ASSERT ( mzdsk_cpm_format_directory ( &disc, &dpb ) == MZDSK_RES_OK, "format" );
+
+    /* bloky 1..77 = zbytek strany 0 */
+    const uint32_t side0_len = 77u * 2048u;
+    uint8_t *a = (uint8_t *) malloc ( side0_len );
+    TEST_ASSERT_NOT_NULL ( a );
+    memset ( a, 0x11, side0_len );
+    TEST_ASSERT ( mzdsk_cpm_write_file ( &disc, &dpb, "SIDE0", "DAT", 0, a, side0_len ) == MZDSK_RES_OK,
+                  "write side 0" );
+    free ( a );
+
+    /* další soubor začíná blokem 78 = logická stopa 40 = cyl 39, strana 1 (abs. 79) */
+    uint8_t b[4096];
+    for ( int i = 0; i < (int) sizeof ( b ); i++ ) b[i] = (uint8_t) ( i * 7 + 3 );
+    TEST_ASSERT ( mzdsk_cpm_write_file ( &disc, &dpb, "SIDE1", "DAT", 0, b, sizeof ( b ) ) == MZDSK_RES_OK,
+                  "write side 1" );
+    uint8_t sec[512];
+    TEST_ASSERT_OK ( dsk_read_sector ( disc.handler, 79, 1, sec ) );
+    TEST_ASSERT_EQ_MEM ( sec, b, 512 );
+    TEST_ASSERT_OK ( dsk_read_sector ( disc.handler, 79, 5, sec ) );
+    TEST_ASSERT_EQ_MEM ( sec, b + 2048, 512 );
+
+    uint8_t out[4096 + 128];
+    uint32_t got = 0;
+    TEST_ASSERT ( mzdsk_cpm_read_file ( &disc, &dpb, "SIDE1", "DAT", 0, out, sizeof ( out ), &got )
+                  == MZDSK_RES_OK, "read side 1" );
+    TEST_ASSERT ( got >= sizeof ( b ), "whole file read" );
+    TEST_ASSERT_EQ_MEM ( out, b, sizeof ( b ) );
+
+    /* zbytek disku (bloky 80..155) zaplnit: boot stopa abs. 1 nesmí dostat data */
+    const uint32_t rest_len = 76u * 2048u;
+    uint8_t *c = (uint8_t *) malloc ( rest_len );
+    TEST_ASSERT_NOT_NULL ( c );
+    memset ( c, 0x22, rest_len );
+    en_MZDSK_RES wr = mzdsk_cpm_write_file ( &disc, &dpb, "REST", "DAT", 0, c, rest_len );
+    free ( c );
+    TEST_ASSERT_EQ_INT ( wr, MZDSK_RES_OK );
+    TEST_ASSERT_OK ( dsk_read_sector ( disc.handler, 3, 5, sec ) );
+    TEST_ASSERT_EQ_INT ( sec[0], 0x22 );   /* blok 155 = logická 78 = cyl 1, strana 1 */
+    for ( int id = 1; id <= 16; id++ ) {
+        TEST_ASSERT_OK ( dsk_read_sector ( disc.handler, 1, (uint8_t) id, sec ) );
+        for ( int i = 0; i < 256; i++ ) {
+            if ( sec[i] != 0xE5 ) TEST_FAIL ( "boot track written" );
+        }
+    }
+
+    close_disc ( &disc );
+    return 0;
+}
+
+
+/** @brief Preset P-CP/M80 10x512 odpovídá 1. DPB v PCPM.SYS obrazu sds400 (bug 2026-12-14-005). */
+static int test_cpm_pcpm80_10_dpb_preset ( void )
+{
+    st_MZDSK_CPM_DPB dpb;
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_PCPM80_10 );
+    /* na disku: 50 00 04 0F 01 BF 00 7F 00 C0 00 20 00 01 00 */
+    TEST_ASSERT_EQ_INT ( dpb.spt, 80 );
+    TEST_ASSERT_EQ_INT ( dpb.bsh, 4 );
+    TEST_ASSERT_EQ_INT ( dpb.blm, 15 );
+    TEST_ASSERT_EQ_INT ( dpb.exm, 1 );
+    TEST_ASSERT_EQ_INT ( dpb.dsm, 191 );
+    TEST_ASSERT_EQ_INT ( dpb.drm, 127 );
+    TEST_ASSERT_EQ_INT ( dpb.al0, 0xC0 );
+    TEST_ASSERT_EQ_INT ( dpb.al1, 0x00 );
+    TEST_ASSERT_EQ_INT ( dpb.cks, 32 );
+    TEST_ASSERT_EQ_INT ( dpb.off, 1 );
+    TEST_ASSERT_EQ_INT ( dpb.block_size, 2048 );
+    TEST_ASSERT_EQ_INT ( dpb.side_map, MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST );
+    TEST_ASSERT ( dpb.inverted, "inverted data" );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_validate_dpb ( &dpb ), MZDSK_RES_OK );
+
+    /* válcový režim vyžaduje celé sektory na obou stranách */
+    dpb.spt = 36;
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_validate_dpb ( &dpb ), MZDSK_RES_FORMAT_ERROR );
+
+    /* ostatní presety ani custom DPB inverzi nemají */
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_PCPM80 );
+    TEST_ASSERT ( !dpb.inverted, "P-CP/M80 8x512 not inverted" );
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_SD );
+    TEST_ASSERT ( !dpb.inverted, "SD not inverted" );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_init_dpb_custom ( &dpb, 80, 4, 1, 191, 127, 0xC0, 0, 1 ), MZDSK_RES_OK );
+    TEST_ASSERT ( !dpb.inverted, "custom not inverted" );
+    TEST_ASSERT_EQ_INT ( dpb.side_map, MZDSK_CPM_SIDE_MAP_LINEAR );
+    return 0;
+}
+
+
+/** @brief P-CP/M80 10x512: logická stopa = válec, strana 1 (ID 1-10) a pak strana 0 (ID 11-20). */
+static int test_cpm_pcpm80_10_mapping ( void )
+{
+    st_MZDSK_CPM_DPB dpb;
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_PCPM80_10 );
+    uint8_t t, s;
+    uint16_t o;
+
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_parts ( &dpb ), 2 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_to_abs ( &dpb, 1 ), 3 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_part_to_abs ( &dpb, 1, 0 ), 3 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_part_to_abs ( &dpb, 1, 1 ), 2 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_part_to_abs ( &dpb, 39, 1 ), 78 );
+
+    /* adresář (blok 0) na válci 1, strana 1, ID 1 - jako v obrazu sds400 */
+    mzdsk_cpm_block_to_physical ( &dpb, 0, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 3 ); TEST_ASSERT_EQ_INT ( s, 1 ); TEST_ASSERT_EQ_INT ( o, 0 );
+    /* blok 2 začíná ID 9 strany 1 a končí ID 12 strany 0 */
+    mzdsk_cpm_block_to_physical ( &dpb, 2, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 3 ); TEST_ASSERT_EQ_INT ( s, 9 );
+    mzdsk_cpm_record_to_physical ( &dpb, 2u * 16u + 8u, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 2 ); TEST_ASSERT_EQ_INT ( s, 11 ); TEST_ASSERT_EQ_INT ( o, 0 );
+    mzdsk_cpm_record_to_physical ( &dpb, 79u, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 2 ); TEST_ASSERT_EQ_INT ( s, 20 ); TEST_ASSERT_EQ_INT ( o, 384 );
+    /* další válec */
+    mzdsk_cpm_record_to_physical ( &dpb, 80u, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 5 ); TEST_ASSERT_EQ_INT ( s, 1 ); TEST_ASSERT_EQ_INT ( o, 0 );
+    /* poslední blok DSM 191: záznam 3056 = válec 39 (abs. 78), záznam 16 válce = ID 5 strany 1 */
+    mzdsk_cpm_block_to_physical ( &dpb, 191, &t, &s, &o );
+    TEST_ASSERT_EQ_INT ( t, 79 ); TEST_ASSERT_EQ_INT ( s, 5 );
+
+    /* ostatní formáty mají jednu část */
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_PCPM80 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_parts ( &dpb ), 1 );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_logical_track_part_to_abs ( &dpb, 40, 1 ), 79 );
+    return 0;
+}
+
+
+/**
+ * @brief P-CP/M80 10x512: zápis invertuje data na médiu, blok přes obě strany válce se čte zpět,
+ *        válec 0 (rezervovaný) ani boot stopa nedostanou data.
+ */
+static int test_cpm_pcpm80_10_roundtrip ( void )
+{
+    st_MZDSK_DISC disc;
+    TEST_ASSERT_OK ( create_pcpm80_10_disc ( &disc ) );
+    TEST_ASSERT ( mzdsk_cpm_is_pcpm80_10_geometry ( &disc ), "P-CP/M80 10x512 geometry" );
+    TEST_ASSERT ( !mzdsk_cpm_is_pcpm80_geometry ( &disc ), "not 8x512" );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_detect_format ( &disc ), MZDSK_CPM_FORMAT_PCPM80_10 );
+
+    st_MZDSK_CPM_DPB dpb;
+    mzdsk_cpm_init_dpb ( &dpb, MZDSK_CPM_FORMAT_PCPM80_10 );
+
+    /* prázdný disk (výplň 0x1A) je po inverzi prázdný adresář */
+    st_MZDSK_CPM_FILE_INFO files[4];
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_read_directory ( &disc, &dpb, files, 4 ), 0 );
+
+    TEST_ASSERT ( mzdsk_cpm_format_directory ( &disc, &dpb ) == MZDSK_RES_OK, "format" );
+    uint8_t sec[512];
+    TEST_ASSERT_OK ( dsk_read_sector ( disc.handler, 3, 1, sec ) );
+    TEST_ASSERT_EQ_INT ( sec[0], 0x1A );   /* E5h na médiu invertované */
+
+    /* soubor 3 bloky = bloky 2, 3, 4: blok 2 přechází ze strany 1 (ID 9, 10) na stranu 0 (ID 11, 12) */
+    uint8_t b[6144];
+    for ( int i = 0; i < (int) sizeof ( b ); i++ ) b[i] = (uint8_t) ( i * 13 + 5 );
+    TEST_ASSERT ( mzdsk_cpm_write_file ( &disc, &dpb, "CROSS", "DAT", 0, b, sizeof ( b ) ) == MZDSK_RES_OK,
+                  "write" );
+
+    TEST_ASSERT_OK ( dsk_read_sector ( disc.handler, 3, 9, sec ) );
+    for ( int i = 0; i < 512; i++ ) {
+        if ( sec[i] != (uint8_t) ~b[i] ) TEST_FAIL ( "side 1 ID 9 not inverted file data" );
+    }
+    TEST_ASSERT_OK ( dsk_read_sector ( disc.handler, 2, 11, sec ) );
+    for ( int i = 0; i < 512; i++ ) {
+        if ( sec[i] != (uint8_t) ~b[1024 + i] ) TEST_FAIL ( "side 0 ID 11 not inverted file data" );
+    }
+
+    uint8_t out[6144 + 128];
+    uint32_t got = 0;
+    TEST_ASSERT ( mzdsk_cpm_read_file ( &disc, &dpb, "CROSS", "DAT", 0, out, sizeof ( out ), &got )
+                  == MZDSK_RES_OK, "read" );
+    TEST_ASSERT ( got >= sizeof ( b ), "whole file read" );
+    TEST_ASSERT_EQ_MEM ( out, b, sizeof ( b ) );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_read_directory ( &disc, &dpb, files, 4 ), 1 );
+    TEST_ASSERT_EQ_INT ( files[0].size, (int) sizeof ( b ) );
+
+    /* válec 0 strana 0 a boot stopa beze změny */
+    for ( int id = 11; id <= 20; id++ ) {
+        TEST_ASSERT_OK ( dsk_read_sector ( disc.handler, 0, (uint8_t) id, sec ) );
+        for ( int i = 0; i < 512; i++ ) {
+            if ( sec[i] != 0x1A ) TEST_FAIL ( "cylinder 0 side 0 written" );
+        }
+    }
+    for ( int id = 1; id <= 16; id++ ) {
+        TEST_ASSERT_OK ( dsk_read_sector ( disc.handler, 1, (uint8_t) id, sec ) );
+        for ( int i = 0; i < 256; i++ ) {
+            if ( sec[i] != 0xE5 ) TEST_FAIL ( "boot track written" );
+        }
+    }
+
+    close_disc ( &disc );
+    return 0;
+}
+
+
+/**
+ * @brief Bit 7 S2 je příznak: číslo extentu ani velikost souboru ho nezapočítají
+ *        (BUILDING.COM v obrazu sds400 má S2 = 80h, bug 2026-12-14-005).
+ */
+static int test_cpm_s2_flag_ignored ( void )
+{
+    st_MZDSK_CPM_DIRENTRY e;
+    memset ( &e, 0, sizeof ( e ) );
+    e.extent = 2;
+    e.s2 = 0x80;
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_entry_extent ( &e ), 2 );
+    e.s2 = 0x81;
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_entry_extent ( &e ), 34 );
+
+    st_MZDSK_DISC disc;
+    st_MZDSK_CPM_DPB dpb;
+    TEST_ASSERT_OK ( create_formatted_cpm_sd ( &disc, &dpb ) );
+    /* 40000 B na SD (16 KB na položku) = extenty 0, 1, 2 */
+    uint8_t *data = (uint8_t *) malloc ( 40000 );
+    TEST_ASSERT_NOT_NULL ( data );
+    for ( int i = 0; i < 40000; i++ ) data[i] = (uint8_t) i;
+    TEST_ASSERT ( mzdsk_cpm_write_file ( &disc, &dpb, "BIG", "DAT", 0, data, 40000 ) == MZDSK_RES_OK, "write" );
+
+    /* v adresáři (blok 0, sektor 1 abs. stopy 4) nastavit bit 7 S2 u položky s extentem 2 */
+    uint8_t sec[512];
+    TEST_ASSERT_OK ( dsk_read_sector ( disc.handler, 4, 1, sec ) );
+    int patched = 0;
+    for ( int k = 0; k < 512; k += 32 ) {
+        if ( sec[k] == 0 && sec[k + 12] == 2 ) {
+            sec[k + 14] |= 0x80;
+            patched++;
+        }
+    }
+    TEST_ASSERT_EQ_INT ( patched, 1 );
+    TEST_ASSERT_OK ( dsk_write_sector ( disc.handler, 4, 1, sec ) );
+
+    st_MZDSK_CPM_FILE_INFO files[4];
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_read_directory ( &disc, &dpb, files, 4 ), 1 );
+    TEST_ASSERT_EQ_INT ( files[0].size, 313 * 128 );   /* velikost po 128B záznamech, bez bitu 7 S2 */
+    uint8_t *out = (uint8_t *) malloc ( 40960 );
+    TEST_ASSERT_NOT_NULL ( out );
+    uint32_t got = 0;
+    TEST_ASSERT ( mzdsk_cpm_read_file ( &disc, &dpb, "BIG", "DAT", 0, out, 40960, &got ) == MZDSK_RES_OK,
+                  "read" );
+    TEST_ASSERT_EQ_MEM ( out, data, 40000 );
+    free ( out );
+    free ( data );
+    close_disc ( &disc );
+    return 0;
+}
+
+
+/** @brief Geometrie P-CP/M80 se pozná jen u 40x2 stop 8x512 s boot stopou 16x256 na abs. 1. */
+static int test_cpm_pcpm80_geometry_only_exact ( void )
+{
+    st_MZDSK_DISC disc;
+    st_MZDSK_CPM_DPB dpb;
+    TEST_ASSERT_OK ( create_formatted_cpm_sd ( &disc, &dpb ) );
+    TEST_ASSERT ( !mzdsk_cpm_is_pcpm80_geometry ( &disc ), "SD geometry is not P-CP/M80" );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_detect_format ( &disc ), MZDSK_CPM_FORMAT_SD );
+    close_disc ( &disc );
+    TEST_ASSERT ( !mzdsk_cpm_is_pcpm80_geometry ( NULL ), "NULL" );
+    return 0;
+}
+
+
 /** @brief Soubor přesně na hranici bloku (2048B = 1 SD blok). */
 static int test_cpm_exact_block_boundary ( void )
 {
@@ -638,6 +1113,38 @@ static int test_cpm_rename_to_existing_fails ( void )
     /* Oba soubory stále existují */
     TEST_ASSERT_NEQ_INT ( mzdsk_cpm_file_exists ( &disc, &dpb, "AAA", "DAT", 0 ), 0 );
     TEST_ASSERT_NEQ_INT ( mzdsk_cpm_file_exists ( &disc, &dpb, "BBB", "DAT", 0 ), 0 );
+
+    close_disc ( &disc );
+    return 0;
+}
+
+
+/** @brief Rename na jméno se zástupným nebo řídicím znakem selže a disk nezmění (bug 2026-12-17-012). */
+static int test_cpm_rename_bad_char ( void )
+{
+    st_MZDSK_DISC disc;
+    st_MZDSK_CPM_DPB dpb;
+    TEST_ASSERT_OK ( create_formatted_cpm_sd ( &disc, &dpb ) );
+    uint8_t data[128];
+    memset ( data, 0, 128 );
+    TEST_ASSERT ( mzdsk_cpm_write_file ( &disc, &dpb, "AAA", "DAT", 0, data, 128 ) == MZDSK_RES_OK, "write AAA" );
+
+    static const char *const bad[][2] = { { "A*B", "TXT" }, { "AB", "T?T" }, { "A:B", "TXT" }, { "A.B", "TXT" },
+                                          { "A\x01" "B", "TXT" }, { "\xC4" "B", "TXT" } };
+    for ( size_t i = 0; i < sizeof ( bad ) / sizeof ( bad[0] ); i++ ) {
+        TEST_ASSERT_EQ_INT ( mzdsk_cpm_rename_file ( &disc, &dpb, "AAA", "DAT", 0, bad[i][0], bad[i][1] ), MZDSK_RES_BAD_NAME );
+    }
+    TEST_ASSERT_NEQ_INT ( mzdsk_cpm_file_exists ( &disc, &dpb, "AAA", "DAT", 0 ), 0 );
+
+    /* mezera uvnitř jména zůstává dovolená, soubor se špatným jménem jde přejmenovat na dobré */
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_rename_file ( &disc, &dpb, "AAA", "DAT", 0, "A B", "TXT" ), MZDSK_RES_OK );
+    TEST_ASSERT ( mzdsk_cpm_write_file ( &disc, &dpb, "C*D", "DAT", 0, data, 128 ) == MZDSK_RES_OK, "write C*D" );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_rename_file ( &disc, &dpb, "C*D", "DAT", 0, "C*D", "DAT" ), MZDSK_RES_OK );
+    /* kontroluje se jen měněné pole: příponu jde změnit i u špatného jména; prázdné jméno ne */
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_rename_file ( &disc, &dpb, "C*D", "DAT", 0, "C*D", "BAK" ), MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_rename_file ( &disc, &dpb, "C*D", "BAK", 0, "C*D", "DAT" ), MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_rename_file ( &disc, &dpb, "C*D", "DAT", 0, "", "DAT" ), MZDSK_RES_BAD_NAME );
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_rename_file ( &disc, &dpb, "C*D", "DAT", 0, "CD", "DAT" ), MZDSK_RES_OK );
 
     close_disc ( &disc );
     return 0;
@@ -1340,9 +1847,19 @@ int main ( void )
 
     /* agresivní testy */
     RUN_TEST ( test_cpm_hd_roundtrip );
+    RUN_TEST ( test_cpm_pcpm80_dpb_preset );
+    RUN_TEST ( test_cpm_logical_track_to_abs );
+    RUN_TEST ( test_cpm_pcpm80_block_to_physical );
+    RUN_TEST ( test_cpm_pcpm80_roundtrip_side1 );
+    RUN_TEST ( test_cpm_pcpm80_geometry_only_exact );
+    RUN_TEST ( test_cpm_pcpm80_10_dpb_preset );
+    RUN_TEST ( test_cpm_pcpm80_10_mapping );
+    RUN_TEST ( test_cpm_pcpm80_10_roundtrip );
+    RUN_TEST ( test_cpm_s2_flag_ignored );
     RUN_TEST ( test_cpm_exact_block_boundary );
     RUN_TEST ( test_cpm_one_byte_file );
     RUN_TEST ( test_cpm_rename_to_existing_fails );
+    RUN_TEST ( test_cpm_rename_bad_char );
     RUN_TEST ( test_cpm_readonly_put_fails );
     RUN_TEST ( test_cpm_defrag );
     RUN_TEST ( test_cpm_defrag_rejects_file_handler );

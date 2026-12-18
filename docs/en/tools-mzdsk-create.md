@@ -1,6 +1,6 @@
 # mzdsk-create - Create DSK Disk Image
 
-Tool version: 1.2.5. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
+Tool version: 1.2.7. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
 
 > **Disclaimer:** Always work on a copy of your DSK image, never on the
 > original. The author provides no warranty and accepts no liability for

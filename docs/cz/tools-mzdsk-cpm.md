@@ -1,6 +1,6 @@
 # mzdsk-cpm - Práce s CP/M souborovým systémem
 
-Verze nástroje: 1.19.1. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
+Verze nástroje: 1.21.1. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
 
 > **Upozornění:** Vždy pracujte s kopií DSK obrazu, ne s originálem.
 > Autor projektu neposkytuje žádné záruky a neodpovídá za ztráty ani
@@ -11,7 +11,10 @@ Nástroj pro správu souborů na disketách s CP/M souborovým systémem
 pro počítače Sharp MZ. Podporuje formáty používané s LEC CP/M:
 SD (single density, 9x512B sektory) a HD (high density, 18x512B sektory).
 Obě varianty mohou být 1-stranné i 2-stranné - geometrie se detekuje
-automaticky z DSK obrazu.
+automaticky z DSK obrazu. Dále umí číst a zapisovat existující diskety
+Sharp P-CP/M80 (40 stop na stranu, 8x512B sektory) a jejich variantu
+10x512B s invertovanými daty; nové diskety P-CP/M80 nástroje mzdisk
+nevytvářejí.
 
 CP/M používá 128B logické sektory a alokační bloky (2 KB pro SD,
 4 KB pro HD). Boot stopa (absolutní stopa 1) je ve formátu FSMZ
@@ -23,9 +26,15 @@ v hlavičce (např. nesprávná velikost boot stopy).
 
 **Atomicita zápisu:** Zápisové operace (`put`, `era`, `ren`, `attr`,
 `format`, `defrag`, `put-block`) pracují atomicky - celý DSK obraz se načte
-do paměti, operace se provedou v RAM a výsledek se zapíše zpět jediným
-voláním až po úspěšném dokončení. Pokud operace selže uprostřed, původní
-soubor zůstává nezměněn. I tak doporučujeme pro kritická data udržovat
+do paměti, operace se provedou v RAM a výsledek se zapíše zpět až po úspěšném
+dokončení. Pokud operace selže uprostřed, původní soubor zůstává nezměněn.
+Uložení probíhá ve dvou krocích: nejdřív vznikne vedle obrazu úplná
+obnovovací kopie `<jméno>.rescue-YYYYMMDD-HHMMSS.<přípona>`, teprve potom se
+přepíše originál (na konci se zkrátí na délku obrazu) a po úspěchu se kopie
+smaže. Obraz se tak zapisuje dvakrát a na svazku musí být volné místo na jeho
+druhou kopii. Když uložení selže, nástroj skončí chybou a vypíše cestu ke
+kopii s upraveným obrazem, která na disku zůstane; selže-li už vytvoření
+kopie, originál zůstane beze změny. I tak doporučujeme pro kritická data udržovat
 zálohy - dokončené změny jsou nevratné.
 
 ## Použití
@@ -63,7 +72,7 @@ mzdsk-cpm [volby] <obraz.dsk> <příkaz> [argumenty...]
 | `put --mzf <vstup.mzf> [název.ext]` | Importovat MZF s CPM-IC hlavičkou na CP/M disketu |
 | `put --mzf <vstup.mzf> --name NÁZEV.EXT` | Importovat MZF se striktní validací cílového jména |
 | `era <název.ext>` | Smazat soubor z CP/M diskety |
-| `ren <starý.ext> <nový.ext>` | Přejmenovat soubor na CP/M disketě |
+| `ren <starý.ext> <nový.ext>` | Přejmenovat soubor na CP/M disketě; znaky `< > , ; : = ? * [ ] \| /` v novém jméně odmítne |
 | `chuser <název.ext> <nový-user>` | Změnit user number (0-15) existujícího souboru |
 
 #### get --mzf
@@ -116,7 +125,7 @@ get --all <adresář> [--mzf] [--by-user] [--on-duplicate MODE]
 
 Režimy `--on-duplicate`:
 - `rename` - přejmenuje soubor přidáním čísla (výchozí)
-- `overwrite` - přepíše existující soubor
+- `overwrite` - přepíše existující soubor, ne však obraz, ze kterého se čte
 - `skip` - přeskočí soubor
 
 #### Validace kompatibility voleb u příkazu `get`
@@ -334,7 +343,7 @@ Volba `dump-block`:
 
 | Volba | Hodnoty | Výchozí | Popis |
 |-------|---------|---------|-------|
-| `--format` | sd\|hd | autodetekce | Formát CP/M disku |
+| `--format` | sd\|hd\|pcpm80\|pcpm80-10 | autodetekce | Formát CP/M disku |
 | `--user` | 0-15 | 0 | Číslo CP/M uživatele (dir: všichni pokud neuvedeno) |
 | `--ro` | - | - | Vynucený read-only režim |
 | `--force` | - | - | Obejít kontrolu, že disk je CP/M filesystém (viz níže) |
@@ -387,12 +396,41 @@ z geometrie DSK obrazu (počet sektorů na stopu a počet stran).
 |--------|---------|----------------|---------|-----|-------|
 | sd | 9x512B | 2048 B | 128 | 4 | SD (1-stranný i 2-stranný) |
 | hd | 18x512B | 4096 B | 128 | 4 | HD (1-stranný i 2-stranný) |
+| pcpm80 | 8x512B | 2048 B | 64 | 1 | Sharp P-CP/M80 (40x2 stop) |
+| pcpm80-10 | 10x512B | 2048 B | 128 | 1 | Sharp P-CP/M80 10x512B, invertovaná data (40x2 stop) |
+
+P-CP/M80 se pozná z geometrie: 2 strany po 40 stopách, absolutní stopa 1
+je boot stopa 16x256B, ostatní stopy 8x512B. DPB odpovídá souboru PCPM.SYS
+originálních disket (156 bloků, 64 položek adresáře). CP/M prochází nejdřív
+stranu 0 (cylindry 0-39), pak stranu 1 od cylindru 39 k cylindru 0; blok 0
+(adresář) leží na absolutní stopě 2 a poslední logická stopa je boot stopa
+(cylindr 0, strana 1), kterou CP/M nepoužívá. Příkaz `dpb` vypíše pořadí stop
+řádkem `Track order`, výstup JSON/CSV klíčem `track_order` (`linear` nebo
+`side1-reversed`). Vlastní DPB volbami `--spt` atd. vychází z presetu, pořadí
+stop si ponechá.
+
+Varianta P-CP/M80 10x512B (`pcpm80-10`) má stejnou boot stopu, ostatní stopy
+po 10 sektorech 512B: strana 0 s ID sektorů 11-20, strana 1 s ID 1-10. Data
+jsou na disketě invertovaná (XOR 0xFF); čtení a zápis přes `mzdsk-cpm` je
+invertují samy, příkazy `get-block` a `put-block` pracují s daty po inverzi
+jako CP/M. Logická stopa je celý cylindr: nejdřív strana 1 (ID 1-10), pak
+strana 0 (ID 11-20), takže blok může začínat na jedné straně a končit na druhé.
+Adresář leží na cylindru 1, strana 1, sektor 1. DPB odpovídá souboru PCPM.SYS
+originální diskety (192 bloků, 128 položek adresáře); posledních 12 sektorů
+cylindru 39 DPB nevyužívá. Disketa se pozná z geometrie (jako P-CP/M80, ale
+10x512B) a z platného adresáře po inverzi. Příkaz `dpb` vypíše pořadí stop
+řádkem `Track order = cylinder per track: side 1 sectors 1-10, then side 0
+sectors 11-20` a navíc řádek `Data        = inverted (XOR 0xFF)`; ve výstupu
+JSON/CSV je `track_order` `cylinder-side1-first` a klíč `data` (`inverted`,
+u ostatních formátů `normal`). Vlastní DPB s `pcpm80-10` musí mít SPT nenulové
+a dělitelné 8 (celé sektory na obou stranách válce), jinak nástroj skončí chybou.
 
 **--overwrite** - Příkazy `get` a `get-block` standardně odmítnou zapsat
 do výstupního souboru, který na hostiteli už existuje (chyba
 `Output file '...' already exists. Use --overwrite to replace it.`,
-návratový kód 1). Volba `--overwrite` přepis povolí. Netýká se
-`get --all`, kde kolize jmen řeší `--on-duplicate`.
+návratový kód 1). Volba `--overwrite` přepis povolí, ne však přepis
+obrazu, ze kterého se čte. Netýká se `get --all`, kde kolize jmen řeší
+`--on-duplicate`.
 
 **--yes**, **-y** - Příkazy `format` a `defrag` se před provedením zeptají
 na potvrzení (`Are you sure? [y/N]`), pokud je standardní vstup terminál.

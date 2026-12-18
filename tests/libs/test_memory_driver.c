@@ -169,6 +169,55 @@ static int test_multiple_extensions ( void )
 }
 
 
+/**
+ * @brief Čtení za koncem realloc obrazu je chyba a obraz se nezvětší (generic_driver 2.2.1).
+ *
+ * Do 2.2.0 se obraz kvůli čtení zvětšil a vrátila se neinicializovaná data.
+ */
+static int test_read_beyond_end_fails ( void )
+{
+    st_HANDLER h;
+    setup_handler ( &h, 16, 0xAB );
+    uint8_t buf[8];
+    memset ( buf, 0x55, sizeof ( buf ) );
+
+    TEST_ASSERT ( generic_driver_read ( &h, 12, buf, sizeof ( buf ) ) != EXIT_SUCCESS, "range over the end" );
+    TEST_ASSERT_EQ_INT ( g_memory_driver_realloc.err, GENERIC_DRIVER_ERROR_SIZE );
+    TEST_ASSERT ( generic_driver_read ( &h, 17, buf, 1 ) != EXIT_SUCCESS, "start behind the end" );
+    TEST_ASSERT_EQ_INT ( g_memory_driver_realloc.err, GENERIC_DRIVER_ERROR_SEEK );
+    void *p = buf;
+    TEST_ASSERT ( generic_driver_direct_read ( &h, 12, &p, buf, sizeof ( buf ) ) != EXIT_SUCCESS, "direct read" );
+    TEST_ASSERT ( p == NULL, "no pointer after a failed direct read" );
+    TEST_ASSERT_EQ_UINT ( h.spec.memspec.size, 16 );
+    TEST_ASSERT_BYTE ( buf, 0, 0x55 );
+    TEST_ASSERT_OK ( generic_driver_read ( &h, 8, buf, sizeof ( buf ) ) );
+    TEST_ASSERT_BYTE ( buf, 7, 0xAB );
+
+    teardown_handler ( &h );
+    return 0;
+}
+
+
+/** @brief Část přidaná zápisem s mezerou a truncate je vynulovaná (generic_driver 2.2.1). */
+static int test_grown_part_is_zeroed ( void )
+{
+    for ( int by_truncate = 0; by_truncate < 2; by_truncate++ ) {
+        st_HANDLER h;
+        setup_handler ( &h, 4096, 0xAA );
+        TEST_ASSERT_OK ( generic_driver_truncate ( &h, 16 ) ); /* za 16 B zůstává v haldě zpravidla 0xAA */
+        uint8_t mark = 0x77;
+        if ( by_truncate ) TEST_ASSERT_OK ( generic_driver_truncate ( &h, 4096 ) );
+        else TEST_ASSERT_OK ( generic_driver_write ( &h, 4095, &mark, 1 ) );
+        TEST_ASSERT_EQ_UINT ( h.spec.memspec.size, 4096 );
+        TEST_ASSERT_BYTE ( h.spec.memspec.ptr, 15, 0xAA );
+        for ( int i = 16; i < 4095; i++ ) TEST_ASSERT_BYTE ( h.spec.memspec.ptr, i, 0x00 );
+        TEST_ASSERT_BYTE ( h.spec.memspec.ptr, 4095, by_truncate ? 0x00 : 0x77 );
+        teardown_handler ( &h );
+    }
+    return 0;
+}
+
+
 /* ====================================================================
  *  Testy: truncate
  * ==================================================================== */
@@ -284,6 +333,8 @@ int main ( void )
     RUN_TEST ( test_ppwrite_beyond_buffer_fails );
     RUN_TEST ( test_prepare_extends_then_write );
     RUN_TEST ( test_multiple_extensions );
+    RUN_TEST ( test_read_beyond_end_fails );
+    RUN_TEST ( test_grown_part_is_zeroed );
 
     /* truncate */
     RUN_TEST ( test_truncate_grow );

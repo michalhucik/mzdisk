@@ -294,7 +294,7 @@ test_fsmz_boot_set_rejects_without_iplpro() {
     assert_neq "$rc" "0" "boot --fexec without IPLPRO must rc!=0" || return 1
     assert_contains "$err" "No valid IPLPRO" "specific error for --fexec" || return 1
 
-    err=$("$MZDSK_FSMZ" "$dsk" boot --ftype 01 2>&1)
+    err=$("$MZDSK_FSMZ" "$dsk" boot --ftype 03 2>&1)
     rc=$?
     assert_neq "$rc" "0" "boot --ftype without IPLPRO must rc!=0" || return 1
     assert_contains "$err" "No valid IPLPRO" "specific error for --ftype" || return 1
@@ -354,12 +354,9 @@ test_fsmz_boot_set_fexec_updates_field() {
 }
 
 
-## Pozitivní test: boot --ftype změní typ bootstrapu.
-## IPLPRO magic vyžaduje ftype=0x03, takže změna na jinou hodnotu invalidizuje
-## hlavičku (boot info by vrátilo "Not found valid IPLPRO!"). Ověřujeme
-## přímo bajt 0 FSMZ bloku 0 přes mzdsk-fsmz dump-block (bere FSMZ adresování,
-## ne raw DSK sektorové).
-test_fsmz_boot_set_ftype_updates_field() {
+## boot --ftype přijme jen 0x03: s jiným typem by ROM disk nezavedla a hlavička
+## by přestala platit (bug 2026-12-17-026). Odmítnutý příkaz disk nezmění.
+test_fsmz_boot_set_ftype_only_03() {
     local dsk="$TEST_TMPDIR/fsmz_e1_ftype.dsk"
     "$MZDSK_CREATE" "$dsk" --format-basic 80 2>/dev/null || return 1
 
@@ -367,14 +364,15 @@ test_fsmz_boot_set_ftype_updates_field() {
     create_boot_mzf "$boot_mzf" 256
     "$MZDSK_FSMZ" "$dsk" boot put "$boot_mzf" 2>/dev/null || return 1
 
-    "$MZDSK_FSMZ" "$dsk" boot --ftype 05 >/dev/null 2>&1
-    assert_eq "$?" "0" "boot --ftype on valid IPLPRO must succeed" || return 1
+    local before err
+    before=$(md5sum < "$dsk")
+    err=$("$MZDSK_FSMZ" "$dsk" boot --ftype 05 2>&1 >/dev/null)
+    assert_neq "$?" "0" "boot --ftype 05 must fail" || return 1
+    assert_contains "$err" "boots only type 0x03" "the error says why" || return 1
+    assert_eq "$(md5sum < "$dsk")" "$before" "disk unchanged" || return 1
 
-    # FSMZ blok 0 = Track 1, Sector 1 (po boot track). Bajt 0 = ftype.
-    local first_byte
-    first_byte=$("$MZDSK_FSMZ" "$dsk" dump-block 0 16 2>/dev/null \
-        | grep '^0x0000:' | awk '{print $2}')
-    assert_eq "$first_byte" "05" "ftype byte at FSMZ block 0 offset 0 set to 0x05" || return 1
+    "$MZDSK_FSMZ" "$dsk" boot --ftype 03 >/dev/null 2>&1
+    assert_eq "$?" "0" "boot --ftype 03 must succeed" || return 1
 }
 
 
@@ -398,7 +396,7 @@ test_fsmz_boot_set_name_updates_field() {
 
 ## Pozitivní test: kombinace fstrt+fexec+name v jedné call. Ftype ponecháváme
 ## 0x03, aby IPLPRO magic zůstal platný a bylo možné použít `boot` info k
-## ověření. Samostatný --ftype je ověřen v test_fsmz_boot_set_ftype_updates_field.
+## ověření. Samostatný --ftype je ověřen v test_fsmz_boot_set_ftype_only_03.
 test_fsmz_boot_set_combined_updates_all() {
     local dsk="$TEST_TMPDIR/fsmz_e1_comb.dsk"
     "$MZDSK_CREATE" "$dsk" --format-basic 80 2>/dev/null || return 1
@@ -585,22 +583,51 @@ test_fsmz_bootstrap_clear() {
 
 # --- Spuštění ---
 
+## Zapíše 256 B MZF z pevných dat: hlavička (typ 01h, start a exec 1200h, zbytek nuly)
+## a 128 B nul za ní. $2 = pole jména (17 B) jako formát printf, $3 = fsize dekadicky.
+write_fixed_mzf_256() {
+    local out="$1"
+    local fsize="$3"
+
+    dd if=/dev/zero of="$out" bs=256 count=1 2>/dev/null
+    printf '\x01' | dd of="$out" bs=1 seek=0 conv=notrunc 2>/dev/null
+    printf "$2" | dd of="$out" bs=1 seek=1 conv=notrunc 2>/dev/null
+    printf "\\x$(printf '%02x' $((fsize & 0xFF)))\\x$(printf '%02x' $(((fsize >> 8) & 0xFF)))" \
+        | dd of="$out" bs=1 seek=18 conv=notrunc 2>/dev/null
+    printf '\x00\x12\x00\x12' | dd of="$out" bs=1 seek=20 conv=notrunc 2>/dev/null
+}
+
+
 ## BUG 7: put s neplatným MZF musí selhat a disk nechat nezměněn
+## Pevná data, ne /dev/urandom: náhodných 256 B má fsize do 128 asi jednou z 500 běhů,
+## put je pak zapíše a test selže (bug 2026-12-18-004). Validace MZF odmítne jen fsize
+## delší než zbytek souboru; terminátor jména 0Dh doplní mzf_read_header() vždy sám.
 test_fsmz_put_rejects_invalid_mzf() {
     local dsk="$TEST_TMPDIR/fsmz_bad_mzf.dsk"
     "$MZDSK_CREATE" "$dsk" --format-basic 80 2>/dev/null || return 1
 
     local sha_before=$(sha1sum "$dsk" | awk '{print $1}')
-
-    # 256 B náhodného obsahu - validace detekuje size mismatch (fsize vs file)
     local bad="$TEST_TMPDIR/bad.mzf"
-    dd if=/dev/urandom of="$bad" bs=256 count=1 2>/dev/null
+    local err
 
-    "$MZDSK_FSMZ" "$dsk" put "$bad" >/dev/null 2>&1
-    assert_neq "$?" "0" "put of random 256B data must fail" || return 1
+    # fsize 512 B i 129 B (o bajt víc, než je za hlavičkou) se do 256 B souboru nevejde
+    local fsize
+    for fsize in 512 129; do
+        write_fixed_mzf_256 "$bad" 'BAD\x0d' "$fsize"
+        assert_eq "$(wc -c < "$bad" | tr -d ' ')" "256" "test MZF must have 256 B" || return 1
+        err=$("$MZDSK_FSMZ" "$dsk" put "$bad" 2>&1 >/dev/null)
+        assert_neq "$?" "0" "put of MZF with fsize $fsize in 256 B file must fail" || return 1
+        assert_contains "$err" "file size does not match fsize field" \
+            "put must report size mismatch (fsize $fsize)" || return 1
+    done
 
     local sha_after=$(sha1sum "$dsk" | awk '{print $1}')
     assert_eq "$sha_after" "$sha_before" "disk must be unchanged" || return 1
+
+    # Kontrola dat: tentýž soubor s fsize 128 je platný, odmítlo ho tedy jen fsize
+    write_fixed_mzf_256 "$bad" 'BAD\x0d' 128
+    "$MZDSK_FSMZ" "$dsk" put "$bad" >/dev/null 2>&1
+    assert_eq "$?" "0" "put of the same MZF with fsize 128 must succeed" || return 1
 }
 
 
@@ -862,6 +889,106 @@ test_fsmz_chtype_changes_type() {
 }
 
 
+# === Datové soubory BASICu 03h a 04h (bug 2026-12-11-002) ===
+
+## SHA-1 těla MZF (bez 128B hlavičky), pro porovnání obsahu.
+mzf_body_sha() {
+    tail -c +129 "$1" | sha1sum | awk '{print $1}'
+}
+
+## put + get souboru 03h: řetěz bloků, get vrátí stejná data bez odkazů.
+test_fsmz_put_get_bsd_roundtrip() {
+    local dsk="$TEST_TMPDIR/fsmz_bsd.dsk"
+    "$MZDSK_CREATE" "$dsk" --format-basic 80 2>/dev/null || return 1
+    # díra 1 blok mezi H1 a H2: řetěz začne v ní a pokračuje za H2 (souvislé čtení by vrátilo H2)
+    make_mzf "$TEST_TMPDIR/bsd_h1.mzf" "H1" 256
+    make_mzf "$TEST_TMPDIR/bsd_h0.mzf" "H0" 256
+    make_mzf "$TEST_TMPDIR/bsd_h2.mzf" "H2" 256
+    "$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/bsd_h1.mzf" 2>/dev/null || return 1
+    "$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/bsd_h0.mzf" 2>/dev/null || return 1
+    "$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/bsd_h2.mzf" 2>/dev/null || return 1
+    "$MZDSK_FSMZ" "$dsk" era "H0" >/dev/null 2>&1 || return 1
+    make_mzf "$TEST_TMPDIR/bsd_in.mzf" "SEQ" 600 0x03
+    "$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/bsd_in.mzf" 2>/dev/null || return 1
+    "$MZDSK_FSMZ" --overwrite "$dsk" get "SEQ" "$TEST_TMPDIR/bsd_out.mzf" >/dev/null 2>&1
+    assert_eq "$?" "0" "get 03h should succeed" || return 1
+    assert_eq "$(stat -c %s "$TEST_TMPDIR/bsd_out.mzf")" "$((128 + 600))" "MZF size" || return 1
+    assert_eq "$(mzf_body_sha "$TEST_TMPDIR/bsd_out.mzf")" "$(mzf_body_sha "$TEST_TMPDIR/bsd_in.mzf")" \
+        "03h body roundtrip" || return 1
+    # dir: počet bloků řetězu floor(600 / 254) + 1 = 3
+    local bc
+    bc=$(json_get "$("$MZDSK_FSMZ" -o json "$dsk" file "SEQ" 2>/dev/null)" block_count)
+    assert_eq "$bc" "3" "block_count = 3 chain blocks" || return 1
+}
+
+## put + get souboru 04h: tělo jsou záznamy po 32 B, get --id vrátí stejná data.
+test_fsmz_put_get_brd_roundtrip() {
+    local dsk="$TEST_TMPDIR/fsmz_brd.dsk"
+    "$MZDSK_CREATE" "$dsk" --format-basic 80 2>/dev/null || return 1
+    # díra 1 blok: index do ní, úseky za H2
+    make_mzf "$TEST_TMPDIR/brd_h1.mzf" "H1" 256
+    make_mzf "$TEST_TMPDIR/brd_h0.mzf" "H0" 256
+    make_mzf "$TEST_TMPDIR/brd_h2.mzf" "H2" 256
+    "$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/brd_h1.mzf" 2>/dev/null || return 1
+    "$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/brd_h0.mzf" 2>/dev/null || return 1
+    "$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/brd_h2.mzf" 2>/dev/null || return 1
+    "$MZDSK_FSMZ" "$dsk" era "H0" >/dev/null 2>&1 || return 1
+    make_mzf "$TEST_TMPDIR/brd_in.mzf" "RND" $((129 * 32)) 0x04
+    "$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/brd_in.mzf" 2>/dev/null || return 1
+    "$MZDSK_FSMZ" --overwrite "$dsk" get --id 1 "$TEST_TMPDIR/brd_out.mzf" >/dev/null 2>&1
+    assert_eq "$?" "0" "get 04h should succeed" || return 1
+    assert_eq "$(mzf_body_sha "$TEST_TMPDIR/brd_out.mzf")" "$(mzf_body_sha "$TEST_TMPDIR/brd_in.mzf")" \
+        "04h body roundtrip" || return 1
+    # adresář: fsize = počet záznamů
+    local size
+    local json
+    json=$("$MZDSK_FSMZ" -o json "$dsk" file "RND" 2>/dev/null)
+    size=$(json_get "$json" size)
+    assert_eq "$size" "129" "dir size = 129 records" || return 1
+    # index + 2 úseky po 16 blocích
+    assert_eq "$(json_get "$json" block_count)" "33" "dir block_count = 33" || return 1
+}
+
+## put 04h s tělem, které není násobkem 32 B, selže a disk nezmění.
+test_fsmz_put_brd_rejects_partial_record() {
+    local dsk="$TEST_TMPDIR/fsmz_brd_bad.dsk"
+    "$MZDSK_CREATE" "$dsk" --format-basic 80 2>/dev/null || return 1
+    make_mzf "$TEST_TMPDIR/brd_bad.mzf" "RND" 33 0x04
+    local sha_before=$(sha1sum "$dsk" | awk '{print $1}')
+    local err rc
+    err=$("$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/brd_bad.mzf" 2>&1 >/dev/null)
+    rc=$?
+    assert_neq "$rc" "0" "put must fail" || return 1
+    assert_contains "$err" "32-byte records" "error names record size" || return 1
+    assert_eq "$(sha1sum "$dsk" | awk '{print $1}')" "$sha_before" "disk unchanged" || return 1
+}
+
+## defrag zachová obsah souborů 03h a 04h.
+test_fsmz_defrag_keeps_basic_data_files() {
+    local dsk="$TEST_TMPDIR/fsmz_bsd_defrag.dsk"
+    "$MZDSK_CREATE" "$dsk" --format-basic 80 2>/dev/null || return 1
+    make_mzf "$TEST_TMPDIR/hole.mzf" "HOLE" 700
+    make_mzf "$TEST_TMPDIR/mid.mzf" "MID" 256
+    make_mzf "$TEST_TMPDIR/seq.mzf" "SEQ" 1000 0x03
+    make_mzf "$TEST_TMPDIR/rnd.mzf" "RND" $((200 * 32)) 0x04
+    # díry před zápisem: řetěz SEQ a index RND nejsou souvislé, defrag je musí přepočítat
+    "$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/hole.mzf" 2>/dev/null || return 1
+    "$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/mid.mzf" 2>/dev/null || return 1
+    "$MZDSK_FSMZ" "$dsk" era "HOLE" >/dev/null 2>&1 || return 1
+    "$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/seq.mzf" 2>/dev/null || return 1
+    "$MZDSK_FSMZ" "$dsk" put "$TEST_TMPDIR/rnd.mzf" 2>/dev/null || return 1
+    "$MZDSK_FSMZ" "$dsk" era "MID" >/dev/null 2>&1 || return 1
+    "$MZDSK_FSMZ" -y "$dsk" defrag >/dev/null 2>&1
+    assert_eq "$?" "0" "defrag should succeed" || return 1
+    "$MZDSK_FSMZ" --overwrite "$dsk" get "SEQ" "$TEST_TMPDIR/seq_out.mzf" >/dev/null 2>&1 || return 1
+    "$MZDSK_FSMZ" --overwrite "$dsk" get "RND" "$TEST_TMPDIR/rnd_out.mzf" >/dev/null 2>&1 || return 1
+    assert_eq "$(mzf_body_sha "$TEST_TMPDIR/seq_out.mzf")" "$(mzf_body_sha "$TEST_TMPDIR/seq.mzf")" \
+        "03h after defrag" || return 1
+    assert_eq "$(mzf_body_sha "$TEST_TMPDIR/rnd_out.mzf")" "$(mzf_body_sha "$TEST_TMPDIR/rnd.mzf")" \
+        "04h after defrag" || return 1
+}
+
+
 run_test test_fsmz_repair
 run_test test_fsmz_chtype_rejects_zero
 run_test test_fsmz_chtype_changes_type
@@ -889,7 +1016,7 @@ run_test test_fsmz_get_overwrite_flag_allows_overwrite
 run_test test_fsmz_boot_set_rejects_without_iplpro
 run_test test_fsmz_boot_set_fstrt_updates_field
 run_test test_fsmz_boot_set_fexec_updates_field
-run_test test_fsmz_boot_set_ftype_updates_field
+run_test test_fsmz_boot_set_ftype_only_03
 run_test test_fsmz_boot_set_name_updates_field
 run_test test_fsmz_boot_set_combined_updates_all
 run_test test_fsmz_boot_set_rejects_after_clear
@@ -898,5 +1025,10 @@ run_test test_fsmz_boot_get_no_iplpro_single_error
 run_test test_fsmz_cross_fs_dir_single_error
 run_test test_fsmz_cross_fs_put_single_error
 run_test test_fsmz_format_cross_fs_single_error
+
+run_test test_fsmz_put_get_bsd_roundtrip
+run_test test_fsmz_put_get_brd_roundtrip
+run_test test_fsmz_put_brd_rejects_partial_record
+run_test test_fsmz_defrag_keeps_basic_data_files
 
 test_summary

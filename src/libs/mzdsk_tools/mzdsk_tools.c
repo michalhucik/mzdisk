@@ -116,7 +116,7 @@ static uint16_t mzdsk_fsmz_block2trsec ( uint16_t block ) {
  * @brief Zapíše FSMZ blok do DSK obrazu s automatickou bitovou inverzí.
  *
  * Převede číslo bloku na absolutní stopu a sektor pomocí FSMZ mapování
- * (s obracenými stranami), invertuje data a zapíše je přes dsk_write_sector().
+ * (s obracenými stranami), invertuje data a zapíše je přes dsk_write_sector_sized().
  *
  * @param h Handler DSK obrazu otevřený pro zápis.
  * @param block Číslo FSMZ alokačního bloku.
@@ -137,7 +137,7 @@ static int mzdsk_write_fsmz_block ( st_HANDLER *h, uint16_t block, uint8_t *data
     /* Invertovat data - FSMZ na disku ukládá invertovaně */
     mzdsk_invert_data ( data, MZDSK_FSMZ_SECTOR_SIZE );
 
-    return dsk_write_sector ( h, abs_track, sector_id, data );
+    return dsk_write_sector_sized ( h, abs_track, sector_id, data, MZDSK_FSMZ_SECTOR_SIZE );
 }
 
 

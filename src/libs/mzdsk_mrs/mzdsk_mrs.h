@@ -572,7 +572,9 @@ extern "C" {
      * @brief Přejmenuje soubor (změní jméno a/nebo příponu).
      *
      * Postup:
-     * 1. Ověří platnost nového jména (new_fname[0] > 0x20).
+     * 1. Ověří platnost nového jména (new_fname[0] > 0x20 a žádný zakázaný znak podle
+     *    mzdsk_83_field_bad_char(), mezera a tečka v poli jména se dovolí; beze změny jména
+     *    i přípony se znaky nekontrolují).
      * 2. Zkontroluje, že soubor s novým jménem neexistuje.
      * 3. Aktualizuje jméno a příponu v adresářové položce.
      * 4. Zapíše aktualizovaný adresář na disk.
@@ -586,7 +588,7 @@ extern "C" {
      *
      * @return MZDSK_RES_OK při úspěchu.
      * @return MZDSK_RES_INVALID_PARAM pokud je config, item nebo new_fname NULL.
-     * @return MZDSK_RES_BAD_NAME pokud new_fname[0] <= 0x20.
+     * @return MZDSK_RES_BAD_NAME pokud new_fname[0] <= 0x20 nebo nové jméno či přípona má zakázaný znak.
      * @return MZDSK_RES_FILE_EXISTS pokud soubor s novým jménem již existuje.
      * @return MZDSK_RES_DSK_ERROR při chybě zápisu na disk.
      *
@@ -771,7 +773,7 @@ extern "C" {
      * ===================================================================== */
 
     /** @brief Verze knihovny mzdsk_mrs. */
-#define MZDSK_MRS_VERSION "2.6.0"
+#define MZDSK_MRS_VERSION "2.7.0"
 
     /**
      * @brief Vrátí řetězec s verzí knihovny mzdsk_mrs.

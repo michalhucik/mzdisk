@@ -56,7 +56,7 @@ extern "C" {
         FSMZ_BLOCK_DIR,            /**< Adresářový blok (16-23) */
         FSMZ_BLOCK_USED,           /**< Obsazený souborový blok */
         FSMZ_BLOCK_BOOTSTRAP,      /**< Bootstrap loader data */
-        FSMZ_BLOCK_OVER_FAREA,     /**< Blok za hranicí souborové oblasti */
+        FSMZ_BLOCK_OVER_FAREA,     /**< Blok za hranicí souborové oblasti (> blocks), nebo volný blok s číslem blocks, který BASIC nepoužívá */
     } en_FSMZ_BLOCK_TYPE;
 
 
@@ -73,7 +73,7 @@ extern "C" {
         int total_blocks;             /**< Celkový počet bloků na disku */
         int farea_start;              /**< První blok souborové oblasti (dinfo.farea) */
         int farea_used;               /**< Počet obsazených bloků ve FAREA */
-        int over_farea;               /**< Počet bloků za hranicí FAREA (za dinfo.blocks) */
+        int over_farea;               /**< Počet bloků za hranicí FAREA (za dinfo.blocks a volný blok dinfo.blocks mimo bootstrap) */
         int bitmap_inconsistencies;   /**< Počet nalezených nekonzistencí v bitmapě
                                        *   (např. bootstrap blok není alokován, nebo
                                        *   bootstrap v rezervované oblasti). Volající
@@ -158,8 +158,10 @@ extern "C" {
      * - Blok 15: FSMZ_BLOCK_META (DINFO metadata).
      * - Bloky 16-23: FSMZ_BLOCK_DIR (adresář).
      * - Bloky v souborové oblasti (farea .. blocks): podle bitmapy
-     *   FSMZ_BLOCK_USED nebo FSMZ_BLOCK_FREE. Bootstrap bloky
-     *   (system_start .. system_end z IPLPRO) mají FSMZ_BLOCK_BOOTSTRAP.
+     *   FSMZ_BLOCK_USED nebo FSMZ_BLOCK_FREE; volný blok s číslem blocks
+     *   je FSMZ_BLOCK_OVER_FAREA (disketový BASIC do něj nezapisuje).
+     *   Bootstrap bloky (system_start .. system_end z IPLPRO) mají
+     *   FSMZ_BLOCK_BOOTSTRAP.
      * - Bloky za hranicí farea (> dinfo.blocks): FSMZ_BLOCK_OVER_FAREA,
      *   případně FSMZ_BLOCK_BOOTSTRAP pokud spadají do bootstrap rozsahu.
      * - Bloky v rezervované oblasti (1-14, mimo 15): pokud spadají

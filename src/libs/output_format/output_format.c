@@ -6,6 +6,8 @@
  * Pro formát TEXT jsou všechny funkce NOP.
  *
  * JSON escapování řeší znaky: " \ a kontrolní znaky (\n, \r, \t, \b, \f).
+ * Platné UTF-8 se vypíše beze změny, ostatní bajty mimo tisknutelné ASCII
+ * jako \u00XX.
  * CSV escapování: pokud hodnota obsahuje čárku, uvozovku nebo newline,
  * obalí se uvozovkami (RFC 4180).
  *
@@ -28,21 +30,51 @@
 
 
 /**
+ * @brief Zjistí délku platné vícebajtové sekvence UTF-8 na začátku řetězce.
+ *
+ * Platnost podle RFC 3629: bez přebytečně dlouhých sekvencí, surrogátů
+ * (U+D800 až U+DFFF) a hodnot nad U+10FFFF. Useknutou sekvenci ukončí už
+ * koncová nula, která není pokračovací bajt, takže se za konec řetězce nečte.
+ *
+ * @param[in] s Řetězec zakončený nulou. Nesmí být NULL.
+ * @return 2 až 4 = délka sekvence, 0 = ASCII, konec řetězce nebo neplatná sekvence.
+ */
+static int utf8_sequence_length ( const unsigned char *s ) {
+    int len;
+    unsigned char lo = 0x80, hi = 0xBF; /* povolený rozsah druhého bajtu */
+    if ( s[0] >= 0xC2 && s[0] <= 0xDF ) {
+        len = 2;
+    } else if ( s[0] >= 0xE0 && s[0] <= 0xEF ) {
+        len = 3;
+        if ( s[0] == 0xE0 ) lo = 0xA0;
+        if ( s[0] == 0xED ) hi = 0x9F;
+    } else if ( s[0] >= 0xF0 && s[0] <= 0xF4 ) {
+        len = 4;
+        if ( s[0] == 0xF0 ) lo = 0x90;
+        if ( s[0] == 0xF4 ) hi = 0x8F;
+    } else {
+        return 0;
+    }
+    if ( s[1] < lo || s[1] > hi ) return 0;
+    for ( int i = 2; i < len; i++ ) {
+        if ( ( s[i] & 0xC0 ) != 0x80 ) return 0;
+    }
+    return len;
+}
+
+
+/**
  * @brief Vypíše JSON-escapovaný řetězec (bez okolních uvozovek).
  *
- * Audit M-18: dříve se kontrolní znaky < 0x20 tiše přeskakovaly a
- * byty >= 0x80 (např. Sharp MZ JP grafické znaky) se posílaly raw.
- * To produkovalo nevalidní JSON (kontrolní znaky nejsou povoleny
- * v string literal bez escapování) a nevalidní UTF-8 (raw 0x80-0xFF).
+ * Tisknutelné ASCII a platné vícebajtové sekvence UTF-8
+ * (utf8_sequence_length()) se vypíšou beze změny, uvozovka, zpětné lomítko
+ * a \\n, \\r, \\t, \\b, \\f krátkou escape sekvencí. Každý jiný bajt (řídicí
+ * znak, 0x7F, bajt mimo platné UTF-8, například Sharp MZ znak bez
+ * převodu) jako `\\u00XX`. Výstup je tak vždy platný JSON v UTF-8.
  *
- * Teď všechny bajty < 0x20 a >= 0x7F escapujeme jako `\u00XX`.
- * Escape sekvence známých control chars (\n, \r, ...) zůstávají
- * kompaktní. Bajty v rozsahu 0x20-0x7E se vypisují raw.
- *
- * Pozn.: pro `get-all` adresářový výpis kde jméno obsahuje Sharp MZ
- * extended bajty doporučujeme předem zkonvertovat přes sharpmz_ascii
- * do UTF-8 (přes `--charset utf8-eu`/`utf8-jp`). Tento escape je
- * bezpečnostní fallback.
+ * Jména s bajty Sharp MZ mimo ASCII má volající předem převést přes
+ * sharpmz_ascii do UTF-8 (`--charset utf8-eu` nebo `utf8-jp`), `\\u00XX` je
+ * jen záchrana a znak nereprezentuje.
  *
  * @param[in] out Výstupní proud. Nesmí být NULL.
  * @param[in] str Řetězec k vypsání. Nesmí být NULL.
@@ -50,6 +82,7 @@
 static void json_print_escaped ( FILE *out, const char *str ) {
     for ( const char *p = str; *p; p++ ) {
         unsigned char c = (unsigned char) *p;
+        int len;
         switch ( *p ) {
             case '"':  fputs ( "\\\"", out ); break;
             case '\\': fputs ( "\\\\", out ); break;
@@ -60,11 +93,11 @@ static void json_print_escaped ( FILE *out, const char *str ) {
             case '\f': fputs ( "\\f", out );  break;
             default:
                 if ( c >= 0x20 && c < 0x7F ) {
-                    /* Tisknutelné ASCII - raw. */
                     fputc ( *p, out );
+                } else if ( ( len = utf8_sequence_length ( (const unsigned char *) p ) ) > 0 ) {
+                    fwrite ( p, 1, (size_t) len, out );
+                    p += len - 1;
                 } else {
-                    /* Kontrolní znak < 0x20 nebo non-ASCII >= 0x7F:
-                     * escapujeme jako \u00XX pro validní JSON. */
                     fprintf ( out, "\\u%04x", c );
                 }
                 break;

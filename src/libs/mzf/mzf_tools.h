@@ -1,14 +1,14 @@
 /**
  * @file   mzf_tools.h
  * @author Michal Hucik <hucik@ordoz.com>
- * @version 2.1.0
+ * @version 2.2.1
  * @brief  Pomocné funkce pro práci s MZF hlavičkou.
  *
  * Konverze jmen souborů mezi Sharp MZ ASCII a standardním ASCII,
  * tovární funkce pro vytvoření hlavičky, debug výpis.
  *
  * @par Changelog:
- * - 2026-03-14: Proběhla kompletní revize a refaktorizace. Vytvořeny unit testy.
+ * - 2026-03-14: Proběhla kompletní kontrola kódu a refaktorizace. Vytvořeny unit testy.
  *
  * @par Licence:
  * GNU General Public License v3 (GPLv3)
@@ -127,6 +127,76 @@ extern "C" {
      * @return Ukazatel na st_MZF_HEADER, nebo NULL při selhání alokace
      */
     extern st_MZF_HEADER* mzf_tools_create_mzfhdr ( uint8_t ftype, uint16_t fsize, uint16_t fstrt, uint16_t fexec, const uint8_t *fname, unsigned fname_length, const uint8_t *cmnt );
+
+    /**
+     * @brief Znaková sada pro textový sloupec hex dumpu.
+     *
+     * Určuje, jak se bajty dat interpretují ve sloupci znaků hex dumpu
+     * (viz mzf_tools_hex_dump() a mzf_tools_dump_char()). Režim RAW zobrazuje
+     * standardní ASCII 0x20-0x7E, ostatní režimy konvertují ze Sharp MZ
+     * znakové sady (EU/JP) do ASCII nebo UTF-8 přes knihovnu sharpmz_ascii.
+     * Bajty, které nelze zobrazit (nekonvertovatelné nebo netisknutelné),
+     * se nahradí zástupným znakem '.'.
+     */
+    typedef enum en_MZF_DUMP_CHARSET {
+        MZF_DUMP_RAW = 0,     /**< Standardní ASCII 0x20-0x7E, ostatní '.' (výchozí pro CLI) */
+        MZF_DUMP_ASCII_EU,    /**< Sharp MZ-EU -> ASCII (odpovídá MZF_NAME_ASCII_EU) */
+        MZF_DUMP_ASCII_JP,    /**< Sharp MZ-JP -> ASCII (odpovídá MZF_NAME_ASCII_JP) */
+        MZF_DUMP_UTF8_EU,     /**< Sharp MZ-EU -> UTF-8 (odpovídá MZF_NAME_UTF8_EU) */
+        MZF_DUMP_UTF8_JP,     /**< Sharp MZ-JP -> UTF-8 (odpovídá MZF_NAME_UTF8_JP) */
+    } en_MZF_DUMP_CHARSET;
+
+
+    /** @brief Zástupný znak pro nezobrazitelný bajt v hex dumpu. */
+    #define MZF_DUMP_PLACEHOLDER  "."
+
+    /**
+     * @brief Převede název režimu z příkazové řádky na en_MZF_DUMP_CHARSET.
+     *
+     * Rozpoznává řetězce "raw", "eu", "jp", "utf8-eu", "utf8-jp"
+     * (shodné názvy jako volba --charset, navíc "raw").
+     *
+     * @param name    Název režimu (nesmí být NULL).
+     * @param charset Výstup - rozpoznaný režim (nesmí být NULL); při neúspěchu se nemění.
+     * @return 1 pokud byl název rozpoznán, 0 pokud ne.
+     */
+    extern int mzf_tools_parse_dump_charset ( const char *name, en_MZF_DUMP_CHARSET *charset );
+
+    /**
+     * @brief Vrátí zobrazitelnou reprezentaci jednoho bajtu pro textový sloupec dumpu.
+     *
+     * - MZF_DUMP_RAW: bajt 0x20-0x7E jako ASCII znak, jinak '.'.
+     * - MZF_DUMP_ASCII_EU/JP: sharpmz_convert_to_ASCII() resp. sharpmz_jp_convert_to_ASCII();
+     *   pokud konverze vrátí converted=0 nebo printable=0, výsledek je '.'.
+     * - MZF_DUMP_UTF8_EU/JP: sharpmz_eu_convert_to_UTF8() resp. sharpmz_jp_convert_to_UTF8()
+     *   se stejným pravidlem pro '.'.
+     *
+     * @param c       Vstupní bajt.
+     * @param charset Režim interpretace.
+     * @return Ukazatel na nulou ukončený řetězec (1 ASCII znak nebo 1 UTF-8 znak),
+     *         platný do dalšího volání této funkce (statický buffer, není reentrantní).
+     */
+    extern const char* mzf_tools_dump_char ( uint8_t c, en_MZF_DUMP_CHARSET charset );
+
+    /**
+     * @brief Vypíše hex dump dat ve formátu "offset | hex (2x8) | znaky".
+     *
+     * Každý řádek: 4-místný hex offset (base_addr + pozice), 16 bajtů hex
+     * s mezerou po 8. bajtu a textový sloupec v ohraničení '|', kde se
+     * každý bajt vykreslí přes mzf_tools_dump_char(). Řádky jsou odsazeny
+     * řetězcem @p indent (může být NULL = bez odsazení). NULL-safe: při
+     * fp == NULL nebo data == NULL (se size > 0) nedělá nic.
+     *
+     * @param fp        Výstupní stream.
+     * @param data      Data k výpisu.
+     * @param size      Počet bajtů.
+     * @param base_addr Hodnota offsetu prvního bajtu v levém sloupci.
+     * @param charset   Znaková sada textového sloupce.
+     * @param indent    Prefix každého řádku (např. "  "), nebo NULL.
+     */
+    extern void mzf_tools_hex_dump ( FILE *fp, const uint8_t *data, size_t size,
+                                     uint32_t base_addr, en_MZF_DUMP_CHARSET charset,
+                                     const char *indent );
 
     /**
      * @brief Vypíše obsah MZF hlavičky na zadaný FILE* (pro debug účely).

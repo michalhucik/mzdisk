@@ -2,9 +2,12 @@
  * @file config.h
  * @brief Konfigurace aplikace mzdisk - ukládání/načítání z mzdisk.ini.
  *
- * Spravuje persistentní nastavení aplikace v INI souboru.
+ * Spravuje persistentní nastavení aplikace v INI souboru v adresáři
+ * nastavení (mzdisk_config_set_dir(); výchozí je pracovní adresář).
  * Ukládá poslední použité adresáře, viditelnost tabů, seznam
- * posledních otevřených souborů a nastavení jazyka, fontu a tématu.
+ * posledních otevřených souborů, paměť souborového dialogu (poslední
+ * adresáře, záložky, rozbalení skupin Places) a nastavení jazyka, fontu
+ * a tématu.
  *
  * @par Licence:
  * GNU General Public License v3 (GPLv3)
@@ -25,6 +28,9 @@ extern "C" {
 
 /** @brief Název konfiguračního souboru. */
 #define MZDISK_CONFIG_FILENAME "mzdisk.ini"
+
+/** @brief Název souboru rozvržení oken ImGui v adresáři nastavení. */
+#define MZDISK_IMGUI_INI_FILENAME "mzdisk-imgui.ini"
 
 
 /**
@@ -49,17 +55,22 @@ typedef enum en_MZDSK_NAME_CHARSET {
 
 
 /**
- * @brief Identifikátory tabů v hlavním tab baru.
+ * @brief Identifikátory panelů okna (položek levé navigace).
  *
- * Používá se pro indexování pole tab_visible v konfiguraci.
+ * Hodnota je st_MZDISK_SESSION::active_tab a indexuje pole tab_visible
+ * v konfiguraci. Pořadí navigace a zkratek Ctrl+1 až Ctrl+7 určuje
+ * mzdisk_frame_nav_items() (app_frame.h): MZDISK_TAB_GEOMETRY_EDIT tam
+ * položku nemá (od D4 součást Geometry), hodnota zůstává kvůli klíči
+ * tab_geometry_edit v mzdisk.ini a mzdisk_frame_resolve_tab() ji převede
+ * na MZDISK_TAB_GEOMETRY.
  * FS Directory a FS Maintenance jsou sdílené pro všechny typy FS
- * (FSMZ/CP/M/MRS) - viditelnost FS tabů závisí na detekovaném FS
- * AND na tomto flagu.
+ * (FSMZ/CP/M/MRS) a jsou dostupné jen u disku s FS panely
+ * (mzdisk_session_has_fs_panels()).
  */
 typedef enum en_MZDISK_TAB {
     MZDISK_TAB_INFO = 0,            /**< Informační panel. */
-    MZDISK_TAB_GEOMETRY,             /**< Vizuální mapa geometrie. */
-    MZDISK_TAB_GEOMETRY_EDIT,        /**< Editace geometrie. */
+    MZDISK_TAB_GEOMETRY,             /**< Geometrie: tabulka stop a úpravy vybrané stopy (od D4 i bývalá Geometry Edit). */
+    MZDISK_TAB_GEOMETRY_EDIT,        /**< Bývalá Geometry Edit: bez položky navigace, alias MZDISK_TAB_GEOMETRY (jen kvůli mzdisk.ini). */
     MZDISK_TAB_BOOT_SECTOR,          /**< Boot sector viewer. */
     MZDISK_TAB_BLOCK_MAP,            /**< Bloková/sektorová mapa. */
     MZDISK_TAB_HEXDUMP,              /**< Hexdump viewer/editor. */
@@ -87,11 +98,45 @@ typedef enum en_MZDSK_EXPORT_DUP_MODE {
 /** @brief Maximální počet položek v seznamu posledních otevřených souborů. */
 #define MZDISK_CONFIG_RECENT_MAX 10
 
+/** @brief Maximální počet položek v seznamu posledních adresářů souborového dialogu (skupina Recent). */
+#define MZDISK_CONFIG_RECENT_DIRS_MAX 10
+
+/** @brief Maximální počet uživatelských záložek souborového dialogu. */
+#define MZDISK_CONFIG_BOOKMARKS_MAX 32
+
+/** @brief Velikost bufferu jména záložky včetně koncové nuly (jméno má nejvýše 127 bajtů). */
+#define MZDISK_CONFIG_BOOKMARK_NAME_MAX 128
+
+/**
+ * @brief Uživatelská záložka adresáře souborového dialogu.
+ *
+ * Invarianty (zaručuje mzdisk_dirs_bookmark_set()): name je neprázdné,
+ * bez znaku TAB, zakončené nulou, oříznuté na hranici znaku UTF-8;
+ * path je neprázdná a zakončená nulou. Struktura vlastní svá data (kopie).
+ */
+typedef struct st_MZDISK_BOOKMARK {
+    char name[MZDISK_CONFIG_BOOKMARK_NAME_MAX];   /**< Zobrazované jméno záložky (UTF-8). */
+    char path[MZDISK_CONFIG_PATH_MAX];            /**< Cesta adresáře (UTF-8), beze změny normalizace. */
+} st_MZDISK_BOOKMARK;
+
 /** @brief Maximální délka řetězce jazyka v konfiguraci. */
 #define MZDISK_CONFIG_LANG_MAX 16
 
-/** @brief Výchozí velikost fontu v pixelech. */
-#define MZDISK_CONFIG_DEFAULT_FONT_SIZE 28
+/**
+ * @brief Minimální měřítko UI v procentech.
+ *
+ * Hodnoty MZDISK_CONFIG_UI_SCALE_MIN/MAX/DEFAULT musí odpovídat
+ * UI_SCALE_USER_MIN/MAX/DEFAULT z libs/uikit/ui_scale.h (config.c nesmí
+ * includovat C++ hlavičku uikit). Shodu hlídá static_assert
+ * v app_imgui.cpp (spolu s MZDISK_SHOT_DPI_SCALE_MIN/MAX ze shot_mode.h).
+ */
+#define MZDISK_CONFIG_UI_SCALE_MIN 75
+
+/** @brief Maximální měřítko UI v procentech (viz MZDISK_CONFIG_UI_SCALE_MIN). */
+#define MZDISK_CONFIG_UI_SCALE_MAX 150
+
+/** @brief Výchozí měřítko UI v procentech (viz MZDISK_CONFIG_UI_SCALE_MIN). */
+#define MZDISK_CONFIG_UI_SCALE_DEFAULT 100
 
 
 /**
@@ -105,17 +150,24 @@ typedef struct st_MZDISK_CONFIG {
     char last_get_dir[MZDISK_CONFIG_PATH_MAX];      /**< Poslední adresář pro Get (export MZF). */
     char last_put_dir[MZDISK_CONFIG_PATH_MAX];      /**< Poslední adresář pro Put (import MZF). */
     char last_create_dir[MZDISK_CONFIG_PATH_MAX];   /**< Poslední adresář pro Create New Disk. */
-    bool tab_visible[MZDISK_TAB_COUNT];              /**< Viditelnost tabů v hlavním tab baru. */
+    bool tab_visible[MZDISK_TAB_COUNT];              /**< Viditelnost tabů; od D1 se v GUI nepoužívá, zachováno kvůli kompatibilitě mzdisk.ini (klíče se dál čtou a zapisují). */
 
     /* poslední otevřené soubory (MRU) */
     char recent_files[MZDISK_CONFIG_RECENT_MAX][MZDISK_CONFIG_PATH_MAX]; /**< MRU seznam cest. */
     int recent_count;                                /**< Počet platných položek v recent_files. */
 
+    /* paměť souborového dialogu (od kroku 2b) */
+    char recent_dirs[MZDISK_CONFIG_RECENT_DIRS_MAX][MZDISK_CONFIG_PATH_MAX]; /**< Poslední adresáře dialogu (normalizované, nejnovější první); klíče recent_dir_1..10. */
+    int recent_dir_count;                            /**< Počet platných položek v recent_dirs (0..MZDISK_CONFIG_RECENT_DIRS_MAX). */
+    st_MZDISK_BOOKMARK bookmarks[MZDISK_CONFIG_BOOKMARKS_MAX];               /**< Uživatelské záložky dialogu v pořadí zobrazení; klíče bookmark_1..32 (jméno TAB cesta). */
+    int bookmark_count;                              /**< Počet platných záložek (0..MZDISK_CONFIG_BOOKMARKS_MAX). */
+    bool places_bookmarks_open;                      /**< Skupina Bookmarks v Places je rozbalená (výchozí false). */
+    bool places_recent_open;                         /**< Skupina Recent v Places je rozbalená (výchozí false). */
+    bool places_devices_open;                        /**< Skupina Devices v Places je rozbalená (výchozí true). */
+
     /* nastavení (Settings okno) */
     char language[MZDISK_CONFIG_LANG_MAX];           /**< Jazyk: "auto", "en", "cs". */
-    int font_family_idx;                             /**< Index fontové rodiny (0..3). */
-    int font_size;                                   /**< Velikost fontu v pixelech. */
-    int theme_idx;                                   /**< Index tématu: 0=Dark Blue, 1=Dark, 2=Light. */
+    int ui_scale_percent;                            /**< Měřítko UI v % (MZDISK_CONFIG_UI_SCALE_MIN..MAX, výchozí MZDISK_CONFIG_UI_SCALE_DEFAULT). Při načtení se ořezává. */
 
     /* kódování Sharp MZ ASCII jmen */
     int boot_name_charset;                           /**< Režim konverze bootstrap jména (en_MZDSK_NAME_CHARSET). */
@@ -128,8 +180,9 @@ typedef struct st_MZDISK_CONFIG {
     int dnd_dup_mode;                                /**< Režim řešení duplicit při DnD mezi sessions (en_MZDSK_EXPORT_DUP_MODE). */
 
     /* layout */
-    float create_splitter_w;                         /**< Šířka levého panelu v Create okně (splitter pozice v px). */
-    float filebrowser_splitter_w;                    /**< Šířka Places panelu ve FileBrowseru (splitter pozice v px). */
+    float create_splitter_w;                         /**< Šířka levého panelu dřívějšího Create okna se splitterem ("staré" px z doby písma 28 px); od D2 (okno je jeden formulář bez děliče) se v GUI nepoužívá, zachováno kvůli kompatibilitě mzdisk.ini (klíč se dál čte a zapisuje). */
+    float filebrowser_splitter_w;                    /**< Šířka Places panelu ve FileBrowseru (pozice splitteru v "starých" px z doby písma 28 px; přepočet LegacyPxToPx/PxToLegacyPx v ui_helpers.h). */
+    bool dir_detail_visible;                         /**< Sloupec detailu vpravo od tabulky adresářů (od D3); klíč dir_detail_visible, výchozí true. V úzkém okně ho panel skryje sám, tato volba se tím nemění. */
 
     /* multi-window */
     bool open_in_new_window;                         /**< Pokud true, File > Open Disk / Recent otevře do nového detached okna místo nahrazení disku. */
@@ -137,9 +190,35 @@ typedef struct st_MZDISK_CONFIG {
 
 
 /**
+ * @brief Nastaví adresář nastavení, ve kterém leží mzdisk.ini.
+ *
+ * Ovlivní mzdisk_config_load(), mzdisk_config_save() i
+ * mzdisk_config_file_path(). Adresář se nezakládá. Stav je globální pro
+ * proces; výchozí je pracovní adresář (prázdný řetězec).
+ *
+ * @param dir Adresář v UTF-8; NULL nebo "" = pracovní adresář (cesta
+ *            souboru je pak přesně MZDISK_CONFIG_FILENAME).
+ * @return true při úspěchu; false (adresář se nezmění), pokud by cesta
+ *         "<dir>/mzdisk.ini.tmp.<pid>" přetekla MZDISK_CONFIG_PATH_MAX.
+ * @pre UI vlákno (bez synchronizace).
+ */
+extern bool mzdisk_config_set_dir ( const char *dir );
+
+
+/**
+ * @brief Vrátí plnou cestu k mzdisk.ini v aktuálním adresáři nastavení.
+ *
+ * @return Řetězec v UTF-8 ve statickém bufferu modulu (platí do dalšího
+ *         mzdisk_config_set_dir()); při pracovním adresáři přesně "mzdisk.ini".
+ */
+extern const char *mzdisk_config_file_path ( void );
+
+
+/**
  * @brief Inicializuje konfiguraci na výchozí hodnoty.
  *
- * Všechny cesty se nastaví na ".".
+ * Všechny cesty se nastaví na ".". Paměť souborového dialogu je prázdná,
+ * skupiny Places Bookmarks a Recent sbalené, Devices rozbalená.
  *
  * @param cfg Ukazatel na konfiguraci.
  */
@@ -147,9 +226,14 @@ extern void mzdisk_config_init ( st_MZDISK_CONFIG *cfg );
 
 
 /**
- * @brief Načte konfiguraci z mzdisk.ini.
+ * @brief Načte konfiguraci z mzdisk.ini v adresáři nastavení.
  *
  * Pokud soubor neexistuje nebo je nečitelný, ponechá výchozí hodnoty.
+ * Chybějící klíče nechají výchozí hodnotu. Recent a záložky dialogu
+ * (recent_dir_N, bookmark_N) se načtou přes validaci mzdisk_dirs_normalize()
+ * a mzdisk_dirs_bookmark_set(); neplatné položky se přeskočí. Řádek delší
+ * než interní buffer (MZDISK_CONFIG_PATH_MAX + MZDISK_CONFIG_BOOKMARK_NAME_MAX
+ * + 64 bajtů) se zahodí celý a jeho zbytek se nevyhodnotí jako další klíč.
  *
  * @param cfg Ukazatel na konfiguraci (musí být předem inicializovaná).
  * @return true při úspěšném načtení, false pokud soubor neexistuje.
@@ -158,24 +242,70 @@ extern bool mzdisk_config_load ( st_MZDISK_CONFIG *cfg );
 
 
 /**
- * @brief Uloží konfiguraci do mzdisk.ini.
+ * @brief Uloží konfiguraci do mzdisk.ini v adresáři nastavení.
+ *
+ * Je-li zápis potlačen přes mzdisk_config_set_save_suppressed(), nedělá
+ * nic (soubor se nevytvoří ani nezmění) a vrací true.
+ *
+ * Je-li zaregistrovaný filtr (mzdisk_config_set_save_filter()), zapíše
+ * kopii, kterou připravil; @p cfg se nemění. Po úspěšném zápisu posune
+ * baseline zaregistrovaného watch (mzdisk_config_set_save_watch()).
  *
  * @param cfg Ukazatel na konfiguraci.
- * @return true při úspěšném uložení, false při chybě zápisu.
+ * @return true při úspěšném uložení (nebo potlačeném zápisu), false při chybě zápisu nebo NULL cfg.
  */
 extern bool mzdisk_config_save ( const st_MZDISK_CONFIG *cfg );
 
 
 /**
+ * @brief Zapne/vypne potlačení zápisu konfigurace.
+ *
+ * Používá režim deterministických snímků, aby žádný kód (včetně panelů,
+ * které volají mzdisk_config_save() přímo) nezměnil mzdisk.ini.
+ * Stav je globální pro proces (modul-level), výchozí hodnota je false.
+ *
+ * @param suppressed true = mzdisk_config_save() nic nezapisuje.
+ */
+extern void mzdisk_config_set_save_suppressed ( bool suppressed );
+
+
+/**
+ * @brief Filtr zápisu konfigurace: připraví kopii, která se místo cfg zapíše do INI.
+ *
+ * @param cfg  Konfigurace předaná mzdisk_config_save() (jen čte).
+ * @param out  Výstup (jiný objekt než cfg); filtr ho MUSÍ celý naplnit.
+ * @param user Ukazatel zaregistrovaný spolu s filtrem.
+ */
+typedef void ( *mzdisk_config_save_filter_cb_t ) ( const st_MZDISK_CONFIG *cfg, st_MZDISK_CONFIG *out, void *user );
+
+
+/**
+ * @brief Zaregistruje filtr zápisu konfigurace (pro všechna volání mzdisk_config_save()).
+ *
+ * mzdisk_config_save() pak zapíše kopii připravenou filtrem; předaná
+ * konfigurace se nemění. GUI tím drží neuložený náhled okna Settings
+ * mimo mzdisk.ini i u panelů, které zapisují config přímo. Stav je
+ * globální pro proces, výchozí bez filtru.
+ *
+ * @param fn   Filtr; NULL = bez filtru (zapisuje se cfg).
+ * @param user Ukazatel předávaný filtru; jeho životnost hlídá volající (do odregistrování).
+ * @pre UI vlákno (bez synchronizace).
+ */
+extern void mzdisk_config_set_save_filter ( mzdisk_config_save_filter_cb_t fn, void *user );
+
+
+/**
  * @brief Přidá cestu na začátek seznamu posledních otevřených souborů.
  *
- * Pokud cesta v seznamu už existuje, přesune ji na první pozici.
- * Pokud je seznam plný, odstraní nejstarší položku.
+ * Pokud soubor v seznamu už je, přesune se na první pozici a platí nový zápis
+ * cesty; vyřadí se všechny zápisy, které se liší jen oddělovači (na Windows
+ * i velikostí písmen ASCII, mzdisk_fs_paths_same()).
+ * Pokud je seznam plný, odstraní nejstarší položku. Delší cesta se ořízne.
  *
  * @param cfg Ukazatel na konfiguraci.
- * @param filepath Absolutní cesta k DSK souboru.
+ * @param filepath Absolutní cesta k souboru obrazu; smí ukazovat i do cfg->recent_files.
  *
- * @pre cfg != NULL, filepath != NULL a neprázdný.
+ * @pre cfg != NULL, filepath != NULL a neprázdný (jinak se nic nestane).
  * @post filepath je na indexu 0, recent_count <= MZDISK_CONFIG_RECENT_MAX.
  */
 extern void mzdisk_config_add_recent ( st_MZDISK_CONFIG *cfg, const char *filepath );
@@ -246,6 +376,19 @@ extern void mzdisk_config_watch_mark_saved ( st_MZDISK_CONFIG_WATCH *w );
 
 
 /**
+ * @brief Zaregistruje watch, jehož baseline mzdisk_config_save() posune po každém úspěšném zápisu.
+ *
+ * Vlastní zápis (i z panelů, které volají mzdisk_config_save() přímo)
+ * se tak v mzdisk_config_watch_poll() nehlásí jako externí změna.
+ * Potlačený zápis (mzdisk_config_set_save_suppressed()) baseline nemění.
+ *
+ * @param w Watch nad MZDISK_CONFIG_FILENAME; NULL = bez watch. Musí žít do odregistrování.
+ * @pre UI vlákno (bez synchronizace).
+ */
+extern void mzdisk_config_set_save_watch ( st_MZDISK_CONFIG_WATCH *w );
+
+
+/**
  * @brief Provede kontrolu externí změny INI souboru (throttlováno).
  *
  * Pokud od minulého skutečného `stat()` voláním uplynulo méně než
@@ -281,13 +424,49 @@ extern bool mzdisk_config_watch_poll ( st_MZDISK_CONFIG_WATCH *w, unsigned now_m
  * @param[in]     dup_mode   Režim řešení duplicit (en_MZDSK_EXPORT_DUP_MODE).
  *                           Režim ASK nesmí být předán - volající ho musí zpracovat sám.
  *
+ * RENAME počítá jméno přes mzdisk_config_export_rename_candidate()
+ * (první volné NAME~N.EXT, N = 2..999).
+ *
  * @return 0 = soubor se má zapsat (cesta v path je připravena).
  * @return 1 = soubor se má přeskočit (SKIP a soubor existuje).
- * @return -1 = chyba (buffer overflow při RENAME).
+ * @return -1 = chyba RENAME (cesta má MZDISK_CONFIG_PATH_MAX znaků
+ *         nebo víc, kandidát se nevejde do path_size, nebo nebylo volné
+ *         N do 999); path pak obsahuje prázdný řetězec. Dlouhá cesta se
+ *         neořezává (kandidát by patřil jinému souboru).
  *
  * @pre path != NULL, path_size > 0, dup_mode != MZDSK_EXPORT_DUP_ASK.
  */
 extern int mzdisk_config_resolve_export_dup ( char *path, int path_size, int dup_mode );
+
+
+/**
+ * @brief Spočítá první volné jméno s příponou ~N pro přejmenování.
+ *
+ * Z cesty `NAME.EXT` tvoří postupně `NAME~2.EXT`, `NAME~3.EXT`, ...
+ * (bez přípony `NAME~2`, ...) a vrátí první, která na hostitelském FS
+ * neexistuje; zkouší N od 2 do 999. Přípona je část za poslední
+ * tečkou, jen pokud tečka leží za posledním oddělovačem adresáře
+ * (`/` nebo `\`), takže tečka v názvu adresáře se nepočítá.
+ * Stejné pravidlo používá RENAME větev mzdisk_config_resolve_export_dup().
+ *
+ * Funkce jen počítá jméno: nic nevytváří a zdrojový soubor ani řetězec
+ * `path` nemění. Existenci `path` neověřuje (volající ji zná).
+ * Mezi výpočtem a zápisem může soubor vzniknout jinak (TOCTOU), což
+ * GUI nad vlastním adresářem nepovažuje za problém.
+ *
+ * @param[in]  path     Cesta k existujícímu souboru. Nesmí být NULL.
+ * @param[out] out      Buffer pro kandidáta. Nesmí být NULL.
+ * @param[in]  out_size Velikost bufferu `out` v bajtech.
+ *
+ * @return 0 = kandidát je v `out`.
+ * @return -1 = kandidát se nevejde do `out` (pak `out` obsahuje prázdný
+ *         řetězec, je-li `out_size > 0`), N přesáhlo 999, cesta je delší
+ *         než `MZDISK_CONFIG_PATH_MAX - 1` nebo je argument neplatný
+ *         (NULL, `out_size <= 0`).
+ *
+ * @pre `out` nepřekrývá `path`.
+ */
+extern int mzdisk_config_export_rename_candidate ( const char *path, char *out, int out_size );
 
 
 #ifdef __cplusplus

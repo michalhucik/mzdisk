@@ -21,8 +21,9 @@
  * Pozor: abs stopa 1 je boot track s odlišnou geometrií (16x256B),
  * CP/M na ni nepřistupuje (je v rámci rezervovaných stop).
  *
- * I/O operace používají dsk_read_sector()/dsk_write_sector() přímo
- * (bez inverze), protože CP/M datové stopy mají normální data.
+ * I/O operace používají dsk_read_sector_sized()/dsk_write_sector_sized() přímo;
+ * data jsou normální, jen DPB s inverted (P-CP/M80 10x512) je při čtení
+ * a zápisu bloku převádí XOR 0xFF.
  *
  * Diskový kontext (st_MZDSK_DISC) je sdílený z mzdsk_global.h.
  * Návratové kódy (en_MZDSK_RES) jsou sdílené z mzdsk_global.h.
@@ -74,19 +75,70 @@
  * ================================================================ */
 
 
+uint16_t mzdsk_cpm_logical_track_to_abs ( const st_MZDSK_CPM_DPB *dpb, uint16_t logical_track ) {
+
+    if ( dpb->side_map == MZDSK_CPM_SIDE_MAP_SIDE1_REVERSED && dpb->map_cylinders > 0 ) {
+        const uint16_t cyl = dpb->map_cylinders;
+        if ( logical_track < cyl ) {
+            /* strana 0: cylindr = logická stopa */
+            return (uint16_t) ( 2u * logical_track );
+        }
+        if ( logical_track < 2u * cyl ) {
+            /* strana 1 od posledního cylindru k nultému */
+            return (uint16_t) ( 2u * ( 2u * cyl - 1u - logical_track ) + 1u );
+        }
+        /* mimo disk: stopa za koncem obrazu, čtení ji odmítne */
+        return (uint16_t) ( 2u * logical_track );
+    }
+    if ( dpb->side_map == MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST ) {
+        /* válec: první polovina sektorů na straně 1 */
+        return (uint16_t) ( 2u * logical_track + 1u );
+    }
+    return logical_track;
+}
+
+
+uint8_t mzdsk_cpm_logical_track_parts ( const st_MZDSK_CPM_DPB *dpb ) {
+    return ( dpb->side_map == MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST ) ? 2 : 1;
+}
+
+
+uint16_t mzdsk_cpm_logical_track_part_to_abs ( const st_MZDSK_CPM_DPB *dpb, uint16_t logical_track,
+                                              uint8_t part ) {
+    if ( dpb->side_map == MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST && part > 0 ) {
+        /* druhá polovina válce: strana 0 */
+        return (uint16_t) ( 2u * logical_track );
+    }
+    return mzdsk_cpm_logical_track_to_abs ( dpb, logical_track );
+}
+
+
+void mzdsk_cpm_record_to_physical ( const st_MZDSK_CPM_DPB *dpb, uint32_t record,
+                                     uint8_t *track, uint8_t *sector, uint16_t *offset ) {
+
+    /* logická stopa CP/M včetně rezervovaných stop */
+    const uint32_t logical_track = record / dpb->spt + dpb->off;
+    const uint16_t record_in_track = (uint16_t) ( record % dpb->spt );
+
+    /* 4 záznamy (128B) = 1 fyzický sektor (512B), ID sektorů od 1 */
+    const uint16_t sector_index = (uint16_t) ( record_in_track / 4 );
+    *sector = (uint8_t) ( sector_index + 1 );
+
+    /* válcový režim: sektory za první polovinou leží na straně 0 (druhá část) */
+    const uint8_t part = ( dpb->side_map == MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST
+                           && sector_index >= dpb->spt / 8 ) ? 1 : 0;
+    *track = (uint8_t) mzdsk_cpm_logical_track_part_to_abs ( dpb, (uint16_t) logical_track, part );
+    *offset = (uint16_t) ( ( record_in_track % 4 ) * MZDSK_CPM_RECORD_SIZE );
+}
+
+
 /**
- * @brief Převede číslo CP/M alokačního bloku na fyzickou stopu, sektor a offset.
+ * @brief Převede číslo CP/M alokačního bloku na fyzickou adresu.
  *
- * CP/M bloky začínají od absolutní stopy dpb->off (tj. za rezervovanými
- * stopami). Každý blok obsahuje dpb->block_size bajtů. Fyzické sektory
- * mají velikost 512B a jsou číslovány od 1.
- *
- * Výpočet:
- * 1. Celkový bajtový offset bloku v datové oblasti = block * block_size
- * 2. Lineární logický sektor (128B) od začátku datové oblasti
- * 3. Převod na stopu a pozici v rámci stopy
- * 4. Přičtení offset rezervovaných stop (dpb->off)
- * 5. Výpočet fyzického sektoru (512B, číslovány od 1) a offsetu v sektoru
+ * CP/M bloky začínají logickou stopou dpb->off (za rezervovanými stopami).
+ * Každý blok obsahuje dpb->block_size bajtů. Fyzické sektory mají velikost
+ * 512B a jsou číslovány od 1. Adresu prvního záznamu bloku počítá
+ * mzdsk_cpm_record_to_physical(), včetně pořadí stop dpb->side_map.
  *
  * @param[in]  dpb Disk Parameter Block.
  * @param[in]  block Číslo CP/M alokačního bloku.
@@ -103,27 +155,30 @@
 void mzdsk_cpm_block_to_physical ( const st_MZDSK_CPM_DPB *dpb, uint16_t block,
                                     uint8_t *track, uint8_t *sector, uint16_t *offset ) {
 
-    /* Celkový bajtový offset bloku od začátku datové oblasti CP/M */
-    uint32_t byte_offset = (uint32_t) block * dpb->block_size;
+    const uint32_t record = (uint32_t) block * dpb->block_size / MZDSK_CPM_RECORD_SIZE;
+    mzdsk_cpm_record_to_physical ( dpb, record, track, sector, offset );
+}
 
-    /* Logický sektor (128B) od začátku datové oblasti */
-    uint32_t logical_sector = byte_offset / MZDSK_CPM_RECORD_SIZE;
 
-    /* CP/M stopa (relativně k datové oblasti, tj. za OFF) */
-    uint16_t cpm_track = (uint16_t) ( logical_sector / dpb->spt );
-
-    /* Logický sektor v rámci stopy */
-    uint16_t sector_in_track = (uint16_t) ( logical_sector % dpb->spt );
-
-    /* Absolutní stopa v DSK obrazu: přičteme rezervované stopy */
-    *track = (uint8_t) ( cpm_track + dpb->off );
-
-    /* Fyzický sektor: 4 logické sektory (128B) = 1 fyzický sektor (512B) */
-    /* Fyzické sektory jsou číslovány od 1 */
-    *sector = (uint8_t) ( ( sector_in_track / 4 ) + 1 );
-
-    /* Offset v rámci fyzického sektoru */
-    *offset = (uint16_t) ( ( sector_in_track % 4 ) * MZDSK_CPM_RECORD_SIZE );
+/**
+ * @brief Přečte fyzický sektor do bufferu CPM_SECTOR_BUFFER_SIZE.
+ *
+ * Kratší sektor (čtení cizího disku vynucené přes --force) doplní bajtem @p fill, delší odmítne.
+ *
+ * @param[in]  h      Handler obrazu.
+ * @param[in]  track  Absolutní stopa.
+ * @param[in]  sector ID sektoru.
+ * @param[in]  fill   Bajt, kterým se doplní chybějící část kratšího sektoru (u invertovaného média 0xFF, po inverzi nula).
+ * @param[out] buf    Buffer CPM_SECTOR_BUFFER_SIZE bajtů.
+ * @return EXIT_SUCCESS / EXIT_FAILURE (delší sektor: h->err = DSK_ERROR_SECTOR_SIZE).
+ */
+static int cpm_read_sector ( st_HANDLER *h, uint8_t track, uint8_t sector, uint8_t fill, uint8_t *buf ) {
+    uint32_t sector_offset = 0;
+    uint16_t ssize = 0;
+    if ( EXIT_SUCCESS != dsk_read_short_sector_info ( h, NULL, NULL, track, sector, &sector_offset, &ssize ) ) return EXIT_FAILURE;
+    if ( ssize > CPM_SECTOR_BUFFER_SIZE ) ssize = CPM_SECTOR_BUFFER_SIZE; /* jiná velikost = chyba z následujícího čtení */
+    memset ( buf + ssize, fill, CPM_SECTOR_BUFFER_SIZE - ssize );
+    return dsk_read_sector_sized ( h, track, sector, buf, ssize );
 }
 
 
@@ -132,7 +187,10 @@ void mzdsk_cpm_block_to_physical ( const st_MZDSK_CPM_DPB *dpb, uint16_t block,
  *
  * Postupně čte fyzické sektory pokrývající zadaný blok a kopíruje
  * data do výstupního bufferu. Pokud požadovaná velikost přesahuje
- * velikost bloku, čte se maximálně block_size bajtů.
+ * velikost bloku, čte se maximálně block_size bajtů. Adresu každého
+ * sektoru počítá mzdsk_cpm_record_to_physical(), takže přechod přes
+ * stopu respektuje pořadí stop dpb->side_map. Chybějící část sektoru kratšího než
+ * 512 B jsou nuly, delší sektor je chyba.
  *
  * @param[in]  disc Kontext disku.
  * @param[in]  dpb Disk Parameter Block.
@@ -147,20 +205,21 @@ void mzdsk_cpm_block_to_physical ( const st_MZDSK_CPM_DPB *dpb, uint16_t block,
 en_MZDSK_RES mzdsk_cpm_read_block ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *dpb,
                                      uint16_t block, uint8_t *buffer, uint16_t size ) {
 
-    uint8_t track;
-    uint8_t sector;
-    uint16_t offset;
-
-    mzdsk_cpm_block_to_physical ( dpb, block, &track, &sector, &offset );
-
+    uint32_t record = (uint32_t) block * dpb->block_size / MZDSK_CPM_RECORD_SIZE;
     uint16_t bytes_read = 0;
     uint8_t sector_buf[CPM_SECTOR_BUFFER_SIZE];
 
     while ( bytes_read < size ) {
+        uint8_t track;
+        uint8_t sector;
+        uint16_t offset;
+        mzdsk_cpm_record_to_physical ( dpb, record, &track, &sector, &offset );
+
         /* Přečteme fyzický sektor */
-        if ( EXIT_SUCCESS != dsk_read_sector ( disc->handler, track, sector, sector_buf ) ) {
+        if ( EXIT_SUCCESS != cpm_read_sector ( disc->handler, track, sector, dpb->inverted ? 0xFF : 0x00, sector_buf ) ) {
             return MZDSK_RES_DSK_ERROR;
         }
+        if ( dpb->inverted ) mzdsk_invert_data ( sector_buf, CPM_SECTOR_BUFFER_SIZE );
 
         /* Kolik bajtů zkopírovat z tohoto sektoru */
         uint16_t avail = CPM_SECTOR_BUFFER_SIZE - offset;
@@ -170,18 +229,8 @@ en_MZDSK_RES mzdsk_cpm_read_block ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB 
         memcpy ( buffer + bytes_read, sector_buf + offset, to_copy );
         bytes_read += to_copy;
 
-        /* Přejdeme na další sektor */
-        offset = 0;
-        sector++;
-
-        /* Počet fyzických sektorů na stopu */
-        uint8_t phys_sectors_per_track = (uint8_t) ( dpb->spt / 4 );
-
-        /* Pokud jsme přetekli přes stopu, přejdeme na další */
-        if ( sector > phys_sectors_per_track ) {
-            sector = 1;
-            track++;
-        }
+        /* další fyzický sektor = první záznam za koncem tohoto sektoru */
+        record += avail / MZDSK_CPM_RECORD_SIZE;
     }
 
     return MZDSK_RES_OK;
@@ -193,6 +242,7 @@ en_MZDSK_RES mzdsk_cpm_read_block ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB 
  *
  * Postupně čte fyzické sektory, modifikuje příslušné části a zapisuje
  * je zpět. Tím zajistí, že se nepřepíšou data v jiných částech sektoru.
+ * Adresy sektorů počítá stejně jako mzdsk_cpm_read_block().
  *
  * @param[in]  disc Kontext disku.
  * @param[in]  dpb Disk Parameter Block.
@@ -210,18 +260,18 @@ en_MZDSK_RES mzdsk_cpm_read_block ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB 
 en_MZDSK_RES mzdsk_cpm_write_block ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *dpb,
                                       uint16_t block, const uint8_t *data, uint16_t size ) {
 
-    uint8_t track;
-    uint8_t sector;
-    uint16_t offset;
-
-    mzdsk_cpm_block_to_physical ( dpb, block, &track, &sector, &offset );
-
+    uint32_t record = (uint32_t) block * dpb->block_size / MZDSK_CPM_RECORD_SIZE;
     uint16_t bytes_written = 0;
     uint8_t sector_buf[CPM_SECTOR_BUFFER_SIZE];
 
     while ( bytes_written < size ) {
+        uint8_t track;
+        uint8_t sector;
+        uint16_t offset;
+        mzdsk_cpm_record_to_physical ( dpb, record, &track, &sector, &offset );
+
         /* Přečteme původní obsah sektoru */
-        if ( EXIT_SUCCESS != dsk_read_sector ( disc->handler, track, sector, sector_buf ) ) {
+        if ( EXIT_SUCCESS != dsk_read_sector_sized ( disc->handler, track, sector, sector_buf, CPM_SECTOR_BUFFER_SIZE ) ) {
             return MZDSK_RES_DSK_ERROR;
         }
 
@@ -230,25 +280,20 @@ en_MZDSK_RES mzdsk_cpm_write_block ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB
         uint16_t to_write = size - bytes_written;
         if ( to_write > avail ) to_write = avail;
 
+        /* invertovaná média: celý sektor do logické podoby, úprava, zpět (dvojí XOR) */
+        if ( dpb->inverted ) mzdsk_invert_data ( sector_buf, CPM_SECTOR_BUFFER_SIZE );
         memcpy ( sector_buf + offset, data + bytes_written, to_write );
+        if ( dpb->inverted ) mzdsk_invert_data ( sector_buf, CPM_SECTOR_BUFFER_SIZE );
 
         /* Zapíšeme modifikovaný sektor zpět */
-        if ( EXIT_SUCCESS != dsk_write_sector ( disc->handler, track, sector, sector_buf ) ) {
+        if ( EXIT_SUCCESS != dsk_write_sector_sized ( disc->handler, track, sector, sector_buf, CPM_SECTOR_BUFFER_SIZE ) ) {
             return MZDSK_RES_DSK_ERROR;
         }
 
         bytes_written += to_write;
 
-        /* Přejdeme na další sektor */
-        offset = 0;
-        sector++;
-
-        uint8_t phys_sectors_per_track = (uint8_t) ( dpb->spt / 4 );
-
-        if ( sector > phys_sectors_per_track ) {
-            sector = 1;
-            track++;
-        }
+        /* další fyzický sektor = první záznam za koncem tohoto sektoru */
+        record += avail / MZDSK_CPM_RECORD_SIZE;
     }
 
     return MZDSK_RES_OK;
@@ -652,9 +697,14 @@ static void cpm_mark_dir_blocks ( const st_MZDSK_CPM_DPB *dpb, uint8_t *alloc_ma
  * Vyplní strukturu DPB hodnotami odpovídajícími danému formátu.
  * Pro SD (Lamač): block_size=2048, 128 dir entries, 351 bloků, OFF=4.
  * Pro HD (Lucky-Soft): block_size=4096, 128 dir entries, 351 bloků, OFF=4.
+ * Pro P-CP/M80 (Sharp): block_size=2048, 64 dir entries, 156 bloků, OFF=1,
+ * strana 0 a pak strana 1 pozpátku (40 cylindrů). Pro P-CP/M80 10x512:
+ * block_size=2048, 128 dir entries, 192 bloků, OFF=1 (válec), logická
+ * stopa = válec se stranou 1 napřed, invertovaná data. SD a HD mají
+ * lineární pořadí stop.
  *
  * @param[out] dpb Ukazatel na strukturu DPB k inicializaci.
- * @param[in]  format Typ CP/M formátu (SD nebo HD).
+ * @param[in]  format Typ CP/M formátu (SD, HD, PCPM80 nebo PCPM80_10).
  */
 void mzdsk_cpm_init_dpb ( st_MZDSK_CPM_DPB *dpb, en_MZDSK_CPM_FORMAT format ) {
 
@@ -690,6 +740,42 @@ void mzdsk_cpm_init_dpb ( st_MZDSK_CPM_DPB *dpb, en_MZDSK_CPM_FORMAT format ) {
             dpb->cks = 32;          /* check vector = (drm+1) / 4 */
             dpb->off = 4;           /* 4 rezervované stopy (boot + systém) */
             dpb->block_size = 4096; /* velikost bloku (Lucky-Soft HD) */
+            break;
+
+        case MZDSK_CPM_FORMAT_PCPM80:
+            /* DPB z PCPM.SYS originálních disket Sharp P-CP/M80 (bug 2026-04-22-002):
+               20 00 04 0F 01 9B 00 3F 00 80 00 10 00 01 00 */
+            dpb->spt = 32;          /* 8 * 512 / 128 = 32 logických sektorů */
+            dpb->bsh = 4;           /* log2(2048/128) = 4 */
+            dpb->blm = 15;
+            dpb->exm = 1;           /* 16 ptr (8bit) * 2048 = 32768 = 2 logické extenty */
+            dpb->dsm = 155;         /* 156 bloků = 78 stop; poslední logická stopa 79 je boot (cyl 0, strana 1) */
+            dpb->drm = 63;          /* 64 adresářových položek */
+            dpb->al0 = 0x80;        /* 1 blok adresáře */
+            dpb->al1 = 0x00;
+            dpb->cks = 16;
+            dpb->off = 1;           /* rezervovaná jen logická stopa 0 (cyl 0, strana 0) */
+            dpb->block_size = 2048;
+            dpb->side_map = MZDSK_CPM_SIDE_MAP_SIDE1_REVERSED;
+            dpb->map_cylinders = 40;
+            break;
+
+        case MZDSK_CPM_FORMAT_PCPM80_10:
+            /* DPB z PCPM.SYS obrazu sds400 (1. a 2. DPB, bug 2026-12-14-005):
+               50 00 04 0F 01 BF 00 7F 00 C0 00 20 00 01 00 */
+            dpb->spt = 80;          /* válec: 2 strany * 10 * 512 / 128 */
+            dpb->bsh = 4;           /* log2(2048/128) = 4 */
+            dpb->blm = 15;
+            dpb->exm = 1;           /* 16 ptr (8bit) * 2048 = 32768 = 2 logické extenty */
+            dpb->dsm = 191;         /* 192 bloků; válce 1-39 by pojaly 195, originální DPB poslední 3 nepoužívá */
+            dpb->drm = 127;         /* 128 adresářových položek */
+            dpb->al0 = 0xC0;        /* 2 bloky adresáře */
+            dpb->al1 = 0x00;
+            dpb->cks = 32;
+            dpb->off = 1;           /* rezervovaný válec 0 (strana 1 boot stopa, strana 0 nevyužitá) */
+            dpb->block_size = 2048;
+            dpb->side_map = MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST;
+            dpb->inverted = true;
             break;
     }
 }
@@ -743,7 +829,7 @@ en_MZDSK_RES mzdsk_cpm_init_dpb_custom ( st_MZDSK_CPM_DPB *dpb, uint16_t spt,
  *
  * Kontroluje interní konzistenci DPB: spt > 0, bsh v rozsahu,
  * block_size a blm odpovídají bsh, dsm > 0, block_size nepřekračuje
- * interní limit.
+ * interní limit, válcový režim pořadí stop má spt dělitelné 8.
  *
  * @param[in]  dpb Ukazatel na strukturu DPB.
  * @return MZDSK_RES_OK pokud je DPB konzistentní, jinak chybový kód.
@@ -773,6 +859,9 @@ en_MZDSK_RES mzdsk_cpm_validate_dpb ( const st_MZDSK_CPM_DPB *dpb ) {
 
     /* block_size nesmí překročit interní limit bufferů */
     if ( dpb->block_size > CPM_MAX_BLOCK_SIZE ) return MZDSK_RES_FORMAT_ERROR;
+
+    /* válec: obě strany musí nést celé 512B sektory */
+    if ( dpb->side_map == MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST && dpb->spt % 8 != 0 ) return MZDSK_RES_FORMAT_ERROR;
 
     return MZDSK_RES_OK;
 }
@@ -881,7 +970,7 @@ int mzdsk_cpm_read_directory ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *dpb,
 
         if ( found >= 0 ) {
             /* Přičíst záznamy k existujícímu souboru */
-            uint16_t extent_num = (uint16_t) e->s2 * 32 + e->extent;
+            uint16_t extent_num = mzdsk_cpm_entry_extent ( e );
             uint32_t records_before = (uint32_t) extent_num * MZDSK_CPM_RECORDS_PER_EXTENT;
             uint32_t total_records = records_before + extent_records;
             uint32_t new_size = total_records * MZDSK_CPM_RECORD_SIZE;
@@ -899,7 +988,7 @@ int mzdsk_cpm_read_directory ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *dpb,
             files[file_count].extension[sizeof ( files[file_count].extension ) - 1] = '\0';
 
             /* Velikost = (extenty před tímto * 128 + rc) * 128 */
-            uint16_t extent_num = (uint16_t) e->s2 * 32 + e->extent;
+            uint16_t extent_num = mzdsk_cpm_entry_extent ( e );
             uint32_t records_before = (uint32_t) extent_num * MZDSK_CPM_RECORDS_PER_EXTENT;
             files[file_count].size = ( records_before + extent_records ) * MZDSK_CPM_RECORD_SIZE;
 
@@ -968,7 +1057,7 @@ int mzdsk_cpm_read_directory_ex ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *d
 
         if ( found >= 0 ) {
             /* Přičíst záznamy k existujícímu souboru */
-            uint16_t extent_num = (uint16_t) e->s2 * 32 + e->extent;
+            uint16_t extent_num = mzdsk_cpm_entry_extent ( e );
             uint32_t records_before = (uint32_t) extent_num * MZDSK_CPM_RECORDS_PER_EXTENT;
             uint32_t total_records = records_before + extent_records;
             uint32_t new_size = total_records * MZDSK_CPM_RECORD_SIZE;
@@ -989,7 +1078,7 @@ int mzdsk_cpm_read_directory_ex ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *d
             files[file_count].extension[sizeof ( files[file_count].extension ) - 1] = '\0';
 
             /* Velikost */
-            uint16_t extent_num = (uint16_t) e->s2 * 32 + e->extent;
+            uint16_t extent_num = mzdsk_cpm_entry_extent ( e );
             uint32_t records_before = (uint32_t) extent_num * MZDSK_CPM_RECORDS_PER_EXTENT;
             files[file_count].size = ( records_before + extent_records ) * MZDSK_CPM_RECORD_SIZE;
 
@@ -1219,7 +1308,7 @@ en_MZDSK_RES mzdsk_cpm_read_file ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *
     for ( i = 0; i < num_entries; i++ ) {
         if ( cpm_match_entry ( &entries[i], cpm_fname, cpm_ext, user ) ) {
             file_extents[extent_count] = &entries[i];
-            extent_nums[extent_count] = (uint16_t) entries[i].s2 * 32 + entries[i].extent;
+            extent_nums[extent_count] = mzdsk_cpm_entry_extent ( &entries[i] );
             extent_count++;
         }
     }
@@ -1600,7 +1689,7 @@ en_MZDSK_RES mzdsk_cpm_delete_file ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB
  * @param[in]  user Číslo uživatele.
  * @param[in]  new_name Nové jméno souboru.
  * @param[in]  new_ext Nová přípona.
- * @return MZDSK_RES_OK při úspěchu, jinak chybový kód.
+ * @return MZDSK_RES_OK při úspěchu, MZDSK_RES_BAD_NAME při prázdném jméně nebo zakázaném znaku v měněném poli, jinak chybový kód.
  */
 en_MZDSK_RES mzdsk_cpm_rename_file ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *dpb,
                                       const char *old_name, const char *old_ext,
@@ -1623,6 +1712,14 @@ en_MZDSK_RES mzdsk_cpm_rename_file ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB
     cpm_prepare_name ( old_ext, old_e, 3 );
     cpm_prepare_name ( new_name, new_fname, 8 );
     cpm_prepare_name ( new_ext, new_e, 3 );
+    const int is_name_changed = memcmp ( old_fname, new_fname, 8 ) != 0;
+    const int is_ext_changed = memcmp ( old_e, new_e, 3 ) != 0;
+    const int is_changed = is_name_changed || is_ext_changed;
+
+    /* Soubor beze jména nebo se zástupným znakem by v CP/M nešel jmenovitě otevřít ani smazat; pole beze změny
+     * projde, i když je špatné už na disku */
+    if ( is_name_changed && ( new_fname[0] == ' ' || mzdsk_83_field_bad_char ( new_fname, 8, " " ) >= 0 ) ) return MZDSK_RES_BAD_NAME;
+    if ( is_ext_changed && mzdsk_83_field_bad_char ( new_e, 3, " " ) >= 0 ) return MZDSK_RES_BAD_NAME;
 
     /* Přečteme adresář */
     st_MZDSK_CPM_DIRENTRY entries[CPM_MAX_DIR_ENTRIES];
@@ -1630,7 +1727,7 @@ en_MZDSK_RES mzdsk_cpm_rename_file ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB
     if ( num_entries < 0 ) return MZDSK_RES_DSK_ERROR;
 
     /* Ověříme, že nové jméno neexistuje (pokud se liší od starého) */
-    if ( memcmp ( old_fname, new_fname, 8 ) != 0 || memcmp ( old_e, new_e, 3 ) != 0 ) {
+    if ( is_changed ) {
         int i;
         for ( i = 0; i < num_entries; i++ ) {
             if ( cpm_match_entry ( &entries[i], new_fname, new_e, user ) ) {
@@ -1948,12 +2045,12 @@ uint32_t mzdsk_cpm_free_space ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *dpb
 
 
 /**
- * @brief Detekuje CP/M formát z identifikovaného formátu disku.
+ * @brief Detekuje CP/M formát z geometrie disku.
  *
- * Převede formát z DSK identifikace (en_DSK_TOOLS_IDENTFORMAT)
- * na CP/M formát (en_MZDSK_CPM_FORMAT). HD geometrie (18x512)
- * vrátí MZDSK_CPM_FORMAT_HD, SD geometrie (9x512) vrátí
- * MZDSK_CPM_FORMAT_SD.
+ * Geometrie Sharp P-CP/M80 (mzdsk_cpm_is_pcpm80_geometry()) vrátí
+ * MZDSK_CPM_FORMAT_PCPM80, geometrie 10x512 B (mzdsk_cpm_is_pcpm80_10_geometry())
+ * MZDSK_CPM_FORMAT_PCPM80_10, HD geometrie (18x512, identformat MZCPMHD)
+ * MZDSK_CPM_FORMAT_HD, ostatní MZDSK_CPM_FORMAT_SD.
  *
  * @param[in]  disc Kontext disku.
  * @return Detekovaný CP/M formát.
@@ -1964,11 +2061,56 @@ en_MZDSK_CPM_FORMAT mzdsk_cpm_detect_format ( const st_MZDSK_DISC *disc ) {
 
     if ( disc == NULL ) return MZDSK_CPM_FORMAT_SD;
 
+    if ( mzdsk_cpm_is_pcpm80_geometry ( disc ) ) {
+        return MZDSK_CPM_FORMAT_PCPM80;
+    }
+
+    if ( mzdsk_cpm_is_pcpm80_10_geometry ( disc ) ) {
+        return MZDSK_CPM_FORMAT_PCPM80_10;
+    }
+
     if ( disc->format == DSK_TOOLS_IDENTFORMAT_MZCPMHD ) {
         return MZDSK_CPM_FORMAT_HD;
     }
 
     return MZDSK_CPM_FORMAT_SD;
+}
+
+
+/**
+ * @brief Geometrie 40x2 stop s boot stopou 16x256 B na abs. 1 a ostatními stopami sectors x 512 B.
+ *
+ * Společný test pro obě varianty Sharp P-CP/M80 (8 a 10 sektorů).
+ *
+ * @param disc    Kontext disku; NULL nebo bez tracks_rules = 0.
+ * @param sectors Počet 512B sektorů na datových stopách.
+ * @return 1 = geometrie odpovídá, 0 = jiná.
+ */
+static int pcpm80_geometry_sectors ( const st_MZDSK_DISC *disc, uint8_t sectors ) {
+
+    if ( disc == NULL || disc->tracks_rules == NULL ) return 0;
+    const st_DSK_TOOLS_TRACKS_RULES_INFO *tr = disc->tracks_rules;
+    if ( tr->sides != 2 || tr->total_tracks != 80 || tr->count_rules != 3 || tr->mzboot_track != 1 ) return 0;
+
+    /* abs 0 = Nx512, abs 1 = 16x256 (boot), abs 2..79 = Nx512 */
+    const st_DSK_TOOLS_TRACK_RULE_INFO *r = tr->rule;
+    if ( r[0].from_track != 0 || r[0].count_tracks != 1
+         || r[0].sectors != sectors || r[0].ssize != DSK_SECTOR_SIZE_512 ) return 0;
+    if ( r[1].from_track != 1 || r[1].count_tracks != 1
+         || r[1].sectors != 16 || r[1].ssize != DSK_SECTOR_SIZE_256 ) return 0;
+    if ( r[2].from_track != 2 || r[2].count_tracks != 78
+         || r[2].sectors != sectors || r[2].ssize != DSK_SECTOR_SIZE_512 ) return 0;
+    return 1;
+}
+
+
+int mzdsk_cpm_is_pcpm80_geometry ( const st_MZDSK_DISC *disc ) {
+    return pcpm80_geometry_sectors ( disc, 8 );
+}
+
+
+int mzdsk_cpm_is_pcpm80_10_geometry ( const st_MZDSK_DISC *disc ) {
+    return pcpm80_geometry_sectors ( disc, 10 );
 }
 
 
@@ -2031,7 +2173,7 @@ int mzdsk_cpm_check_extents ( st_MZDSK_DISC *disc,
         if ( strcmp ( rf, filename ) != 0 || strcmp ( re, ext ) != 0 ) continue;
 
         /* Převedeme na fyzický extent (maskujeme EXM sub-extent bity) */
-        uint16_t ext_num = (uint16_t) ( e->s2 * 32 + e->extent );
+        uint16_t ext_num = mzdsk_cpm_entry_extent ( e );
         uint16_t phys_ext = (uint16_t) ( ext_num / ( dpb->exm + 1 ) );
         if ( extent_count < MZDSK_CPM_MAX_MISSING_EXTENTS ) {
             extent_nums[extent_count++] = phys_ext;

@@ -1,5 +1,5 @@
 <div align="right">
-<b>🇬🇧 English</b> | <a href="README_cz.md">🇨🇿 Čeština</a>
+<b>English</b> | <a href="README_cz.md">Čeština</a>
 </div>
 
 <p align="center">
@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/en/Changelog.md"><img src="https://img.shields.io/badge/GUI%20ver.-0.8.3-brightgreen" alt="GUI 0.8.3"></a>
-  <a href="docs/en/Changelog.md"><img src="https://img.shields.io/badge/CLI%20ver.-0.8.3-brightgreen" alt="CLI 0.8.3"></a>
+  <a href="docs/en/Changelog.md"><img src="https://img.shields.io/badge/GUI%20ver.-0.9.0-brightgreen" alt="GUI 0.9.0"></a>
+  <a href="docs/en/Changelog.md"><img src="https://img.shields.io/badge/CLI%20ver.-0.9.0-brightgreen" alt="CLI 0.9.0"></a>
   <a href="https://github.com/michalhucik/mzdisk/actions/workflows/ci.yml"><img src="https://github.com/michalhucik/mzdisk/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <img src="https://img.shields.io/badge/license-GPLv3-blue" alt="GPLv3">
   <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey" alt="platforms">
@@ -27,18 +27,33 @@
 
 ## What is mzdisk
 
-**mzdisk** is a toolkit for working with disk images (DSK) of Sharp MZ computers.
+**mzdisk** is a toolkit for working with floppy disk images (DSK) and Quick Disk images
+(QDF, MZQ) of Sharp MZ computers.
 The project provides:
 
 - a **GUI application** (`mzdisk`) for convenient interactive disk management,
-- a **set of seven CLI tools** (`mzdsk-*`) for scripting and batch operations,
+- a **set of eight CLI tools** (`mzdsk-*`) for scripting and batch operations,
 - **shared C libraries** for integration into your own projects.
 
 Supported file systems:
 
 - **FSMZ** - the original MZ-BASIC format with inverted data and an IPLPRO bootstrap,
-- **CP/M 2.x** - presets SD by Jiří Lamač - LEC (1988, 89), HD by LuckySoft (1993), SD2S, HD2S, and custom DPB,
+- **CP/M 2.x** - presets SD by Jiří Lamač - LEC (1988, 89), HD by LuckySoft (1993), SD2S, HD2S, custom DPB,
+  and existing Sharp P-CP/M80 disks (8x512 and 10x512 B sectors),
 - **MRS** - FAT-based file system by Vlastimil Veselý - TRIPS (1993).
+
+Quick Disk images in the QDF and MZQ formats are supported too (the GUI and `mzdsk-qd`):
+file listing, track view, import and export of MZF and MZT files, replacing and reordering
+files, compacting, format and conversion between the two formats. Files are edited only on
+images without findings; files of a damaged image can be recovered into a new image.
+
+> **Why is Quick Disk here, of all places?**
+>
+> I am well aware that a Quick Disk is more of a tape than a disk: the data sits on a single spiral
+> track and is read strictly in order, just like from a cassette. Its images would therefore fit better
+> in my other project, [TapeMZ](https://github.com/michalhucik/TapeMZ), than in a tool for images
+> of block device media. In the end, what won was that it has "Disk" in its name and it really does
+> look like a floppy :)
 
 > **Historical note**
 >
@@ -51,24 +66,12 @@ Supported file systems:
 
 ## GUI at a glance
 
-<table>
-<tr>
-<td width="50%"><img src="screenshot/mzdisk-dir-mzfs.png" alt="FSMZ directory"></td>
-<td width="50%"><img src="screenshot/mzdisk-dir-map-cpm.png" alt="CP/M directory + alloc map"></td>
-</tr>
-<tr>
-<td align="center"><sub>FSMZ directory with character set conversion</sub></td>
-<td align="center"><sub>CP/M - directory, DPB and block map</sub></td>
-</tr>
-<tr>
-<td width="50%"><img src="screenshot/mzdisk-dir-fatmap-mrs.png" alt="MRS directory + FAT map"></td>
-<td width="50%"><img src="screenshot/mzdisk-hexview-hexedit.png" alt="Hexdump with CG-ROM glyphs"></td>
-</tr>
-<tr>
-<td align="center"><sub>MRS directory and FAT map</sub></td>
-<td align="center"><sub>Hex editor with auto-inversion and CG-ROM glyphs</sub></td>
-</tr>
-</table>
+<p align="center">
+  <img src="screenshot/mzdisk-collage.png" alt="mzdisk: FSMZ directory, hexdump, CP/M block map and a Quick Disk track" width="100%">
+</p>
+
+Every image has its own window. Detailed screenshots of the panels are in
+[mzdisk GUI application](#mzdisk-gui-application).
 
 ---
 
@@ -79,6 +82,7 @@ Supported file systems:
 - File systems: FSMZ, CP/M 2.x (SD/HD/SD2S/HD2S + custom DPB), MRS
 - Automatic FS detection from geometry and content
 - Automatic detection and handling of data inversion (FSMZ, MRS)
+- Quick Disk images: QDF and MZQ
 
 ### File operations
 - Browsing the contents of all supported file systems
@@ -91,8 +95,8 @@ Supported file systems:
 - DSK container editing (tracks, sector IDs, gap, filler, FDC status)
 - Disk geometry editing, bootstrap (IPLPRO) editing
 - Raw access to sectors and blocks
-- Hex editor with optional inversion and six character display modes
-  (Raw, Sharp MZ EU/JP ASCII, UTF-8 EU/JP, CG-ROM glyphs)
+- Hex editor with optional inversion and nine encodings (Raw, Sharp MZ EU/JP
+  to UTF-8 and ASCII, CG-ROM glyphs CG1/CG2)
 
 ### Sharp MZ character sets
 - Conversion between Sharp MZ ASCII and UTF-8 (EU and JP variants)
@@ -105,34 +109,141 @@ Supported file systems:
 - Each window has its own menu bar, toolbar, and status bar
 - A separate OS window per session (multi-viewport)
 - Independent Open/Save/Close operations at window level
+- Files can also be opened as program arguments, or by dropping them on the program icon or
+  into a window; if mzdisk is already running, it opens them (`--new-process` starts
+  a separate program)
 
 ---
 
 ## mzdisk GUI application
 
-The Info tab of an opened disk and the dialog for creating a new disk:
+The screenshots show sample disks with neutral content generated by a script. A full
+description is in the [GUI manual](docs/en/gui-mzdisk.md).
+
+### Directory
+
+Files on a CP/M disk with user areas, attributes and a detail column. FSMZ, MRS and
+Quick Disk use the same panel.
 
 <p align="center">
-  <img src="screenshot/mzdisk-info.png" alt="Info panel" width="48%">
-  &nbsp;
-  <img src="screenshot/mzdisk-new-disk.png" alt="New disk" width="48%">
+  <img src="screenshot/mzdisk-dir-cpm.png" alt="CP/M directory" width="100%">
 </p>
 
-Geometry and bootstrap sector editing:
+### Block Map
+
+Which disk blocks belong to which file.
 
 <p align="center">
-  <img src="screenshot/mzdisk-geometry-edit.png" alt="Geometry editor" width="48%">
-  &nbsp;
-  <img src="screenshot/mzdisk-bootstrap.png" alt="Bootstrap editor" width="48%">
+  <img src="screenshot/mzdisk-map-cpm.png" alt="CP/M Block Map" width="100%">
 </p>
 
-Disk occupancy visualization (CP/M block map):
+### Hexdump
+
+Editor of sectors and blocks with automatic inversion and a cursor inspector.
 
 <p align="center">
-  <img src="screenshot/mzdisk-blockmap-cpm.png" alt="CP/M block map" width="80%">
+  <img src="screenshot/mzdisk-hexdump.png" alt="Hexdump in edit mode" width="100%">
 </p>
 
-More screenshots are available in the [screenshot/](screenshot/) directory.
+### Quick Disk
+
+File directory and a view of the track with blocks, checksums and owners.
+
+<p align="center">
+  <img src="screenshot/mzdisk-qd-dir.png" alt="Quick Disk Directory panel" width="100%">
+</p>
+
+<p align="center">
+  <img src="screenshot/mzdisk-qd-track.png" alt="Quick Disk Track panel" width="100%">
+</p>
+
+<details>
+<summary><b>More windows: floppy disks</b></summary>
+
+Start screen with recent files:
+
+<p align="center">
+  <img src="screenshot/mzdisk-start.png" alt="Start screen" width="100%">
+</p>
+
+New disk (floppy disk or Quick Disk):
+
+<p align="center">
+  <img src="screenshot/mzdisk-new-disk.png" alt="Create New Disk window" width="100%">
+</p>
+
+FSMZ directory with file names in CG-ROM glyphs:
+
+<p align="center">
+  <img src="screenshot/mzdisk-dir-fsmz.png" alt="FSMZ directory with CG-ROM glyphs" width="100%">
+</p>
+
+MRS directory with the file header:
+
+<p align="center">
+  <img src="screenshot/mzdisk-dir-mrs.png" alt="MRS directory" width="100%">
+</p>
+
+Info - geometry, usage and bootstrap:
+
+<p align="center">
+  <img src="screenshot/mzdisk-info.png" alt="Info panel" width="100%">
+</p>
+
+Geometry - track table and editing of the selected track:
+
+<p align="center">
+  <img src="screenshot/mzdisk-geometry.png" alt="Geometry panel" width="100%">
+</p>
+
+Boot Sector with the IPLPRO bootstrap:
+
+<p align="center">
+  <img src="screenshot/mzdisk-boot.png" alt="Boot Sector panel" width="100%">
+</p>
+
+Maintenance - check, defragmentation and format:
+
+<p align="center">
+  <img src="screenshot/mzdisk-maint.png" alt="Maintenance panel" width="100%">
+</p>
+
+Raw I/O - export and import of sectors or blocks:
+
+<p align="center">
+  <img src="screenshot/mzdisk-raw-io.png" alt="Raw I/O window" width="100%">
+</p>
+
+Settings:
+
+<p align="center">
+  <img src="screenshot/mzdisk-settings.png" alt="Settings window" width="100%">
+</p>
+
+</details>
+
+<details>
+<summary><b>More windows: Quick Disk</b></summary>
+
+Info - free space and findings:
+
+<p align="center">
+  <img src="screenshot/mzdisk-qd-info.png" alt="Quick Disk Info panel" width="100%">
+</p>
+
+Hexdump of the whole image:
+
+<p align="center">
+  <img src="screenshot/mzdisk-qd-hexdump.png" alt="Quick Disk Hexdump panel" width="100%">
+</p>
+
+Maintenance - check, conversion, compacting, expert repairs and recovery of files:
+
+<p align="center">
+  <img src="screenshot/mzdisk-qd-maint.png" alt="Quick Disk Maintenance panel with the Recover files dialog" width="100%">
+</p>
+
+</details>
 
 ### GUI technologies
 - **SDL3** for windows and input
@@ -144,7 +255,7 @@ More screenshots are available in the [screenshot/](screenshot/) directory.
 
 ## CLI tools
 
-Seven specialized binaries, each focused on a single layer
+Eight specialized binaries, each focused on a single layer
 or a single file system. All of them are part of the portable distribution.
 
 | Tool | Description | Documentation |
@@ -156,6 +267,7 @@ or a single file system. All of them are part of the portable distribution.
 | `mzdsk-cpm` | Complete CP/M management (dir, get/put/era/ren, attr, map, dpb, format) | [docs/en/tools-mzdsk-cpm.md](docs/en/tools-mzdsk-cpm.md) |
 | `mzdsk-mrs` | MRS operations (info, dir, fat, init, defrag) | [docs/en/tools-mzdsk-mrs.md](docs/en/tools-mzdsk-mrs.md) |
 | `mzdsk-raw` | Raw access to sectors and blocks, geometry modification | [docs/en/tools-mzdsk-raw.md](docs/en/tools-mzdsk-raw.md) |
+| `mzdsk-qd` | Quick Disk images (QDF, MZQ): info, dir, blocks, check, get/put (MZF, MZT, raw data), rename, replace, reorder, delete, create, format, compact, convert, recover, expert repairs (patch, fix-crc, set-count, export-range) | [docs/en/tools-mzdsk-qd.md](docs/en/tools-mzdsk-qd.md) |
 
 Options supported across all tools:
 
@@ -177,8 +289,8 @@ mzdsk-info my.dsk --map
 # Import an MZF file into an FSMZ disk
 mzdsk-fsmz basic.dsk put program.mzf
 
-# Launch the GUI (with an optional input file)
-mzdisk basic.dsk
+# Launch the GUI (each additional file gets its own window)
+mzdisk basic.dsk games.qdf
 ```
 
 ---
@@ -192,8 +304,9 @@ in [GitHub Releases](https://github.com/michalhucik/mzdisk/releases).
 
 The portable distribution contains two separate folders:
 
-- `mzdisk/` - GUI application + all required DLLs and UI resources
-- `mzdisk-cli/` - CLI tools + documentation (`.md`, optionally `.html`)
+- `mzdisk-gui-<version>/` - GUI application + all required DLLs and UI resources + GUI manual
+  (`docs/cz`, `docs/en`, `gui-mzdisk.md` with screenshots)
+- `mzdisk-cli-<version>/` - CLI tools + documentation (`.md`, optionally `.html`)
 
 ### Build from source
 
@@ -202,10 +315,13 @@ Prerequisites:
 - CMake 3.16+
 - C compiler with C11 support (GCC 10+ or Clang 12+)
 - For the GUI additionally: SDL3 and OpenGL
+- On Linux the GUI asks SDL for the `x11` video driver (separate windows work only with it), so
+  in a Wayland session keep `xwayland` installed, and SDL3 built from source needs the X11
+  development packages; see "Linux: separate windows and Wayland" in `docs/en/gui-mzdisk.md`
 - Linux, Windows (MSYS2 / MinGW-w64) or macOS
-- On macOS: libraries, CLI tools and tests only (the GUI build is not
-  supported there yet); the tests need `gettext` and GNU `coreutils`
-  from Homebrew
+- On macOS: install `sdl3`, `gettext` and GNU `coreutils` from Homebrew
+  and set `CMAKE_PREFIX_PATH="$(brew --prefix gettext)"`. The GUI is only
+  compiled there by CI; nobody has tested it by hand yet
 
 ```bash
 # Shared libraries
@@ -217,17 +333,14 @@ make cli
 # GUI application
 make gui
 
-# Portable distribution (GUI + CLI, Markdown docs only)
+# Portable distribution (GUI + CLI, Markdown and HTML docs;
+# requires python3 and the `markdown` Python module)
 make portable
 
-# Portable distribution including HTML documentation
-# (requires python3 and the `markdown` Python module)
-make portable-full
-
-# HTML documentation only (optional, generated from docs/*/*.md)
+# HTML documentation only (generated from docs/*/*.md)
 make docs-html
 
-# Tests (543 tests - libraries, GUI logic, CLI integration)
+# Tests (1809 tests - libraries, GUI logic, CLI integration)
 make test
 
 # Install the CLI tools and their documentation (default /usr/local;
@@ -241,15 +354,16 @@ make uninstall
 > self-contained folder (`make portable-gui`) that you copy wherever
 > you like.
 
-> **Note:** HTML documentation generation is an optional step. `make portable`
-> and `make portable-cli` work without Python, and HTML files are included
-> in the bundle only if the `docs-html/` directory already exists (typically
-> created by `make docs-html` or `make portable-full`).
+> **Note:** The portable and release targets always generate the HTML
+> documentation (`docs-html`) and include it in the bundle, so they need
+> python3 with the `markdown` module (MSYS2:
+> `mingw-w64-ucrt-x86_64-python-markdown`); without it the build stops with
+> an error. `make portable-full` is kept as an alias of `make portable`.
 
 Build outputs:
 
 - `build-libs/` - static libraries `.a`
-- `build-cli/` - seven CLI binaries
+- `build-cli/` - eight CLI binaries
 - `build-gui/mzdisk` (Linux) or `build-gui/mzdisk.exe` (Windows)
 - `build-tests/` - test binaries
 - `portable/` - distribution folders
@@ -259,13 +373,14 @@ Build outputs:
 Every push and pull request to the `main` branch on GitHub runs the
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) workflow (GitHub Actions):
 
-- **Linux (Ubuntu)** - `make libs`, `make cli`, `make test`
-- **macOS** - `make libs`, `make cli`, `make test`
-- **Windows (MSYS2 UCRT64)** - `make libs`, `make cli`, `make test`, `make gui`
+- **Linux (Ubuntu)** - `make libs`, `make cli`, `make gui`, `make test`, then the GUI is started
+  under a virtual X server and saves three screenshots (SDL3 is built from source and cached)
+- **macOS** - `make libs`, `make cli`, `make gui`, `make test`
+- **Windows (MSYS2 UCRT64)** - `make libs`, `make cli`, `make gui`, `make test`,
+  `make portable-gui` (checks that the package contains the GUI manual, HTML included, with screenshots)
 
-CI uses the same Makefile targets as a local build. The GUI is built
-only on Windows in CI. On macOS the tests need `gettext` (libintl) and
-GNU `coreutils` from Homebrew. The current status is shown by the CI badge at the top
+CI uses the same Makefile targets as a local build. On macOS it takes
+SDL3, `gettext` (libintl) and GNU `coreutils` from Homebrew. The current status is shown by the CI badge at the top
 of this file; individual runs are listed on the
 [Actions](https://github.com/michalhucik/mzdisk/actions) tab.
 
@@ -273,6 +388,7 @@ of this file; individual runs are listed on the
 
 ## Documentation
 
+- [GUI manual (en)](docs/en/gui-mzdisk.md) &middot; [GUI manual (cz)](docs/cz/gui-mzdisk.md)
 - [CLI tools documentation (en)](docs/en/) - `tools-mzdsk-*.md`
 - [CLI tools documentation (cz)](docs/cz/)
 - [Changelog (en)](docs/en/Changelog.md) &middot; [Changelog (cz)](docs/cz/Changelog.md)

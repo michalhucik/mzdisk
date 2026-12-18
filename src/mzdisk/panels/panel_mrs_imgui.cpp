@@ -1,15 +1,18 @@
 /**
  * @file panel_mrs_imgui.cpp
- * @brief ImGui rendering MRS directory listingu, souborových operací, FAT vizualizace a Maintenance tabu.
+ * @brief ImGui rendering MRS directory listingu, souborových operací a Maintenance tabu.
  *
- * Zobrazuje dva sub-taby:
- * - Directory: tabulka souborů s checkboxy, Get/Put/Delete/Rename
- * - FAT Map: vizualizace FAT tabulky s per-file barvami, disk layout,
- *   legendou (linkový styl, stisk myši zvýrazní bloky souboru v mřížce
- *   a ztlumí ostatní) a blokovou mřížkou s hover tooltipem
+ * Directory: sdílený vzor adresáře (D3, koncept d3-states C): lišta
+ * Get / Put / Get MZF / Put MZF | Delete / Rename, vpravo filtr a přepínač
+ * detailu; tabulka (ID, Name, Ext, Blocks, Size, Start, Exec), souhrn
+ * "Free blocks N" a detail s poli Start a Exec, která se zapíší hned
+ * (panel_mrs_commit_header(); dřívější modál Set Addr zmizel). Mapu bloků
+ * podle FAT (dřívější vnořená záložka FAT Map) kreslí od dávky D4 Block Map
+ * (panel_map_imgui.cpp).
  *
- * Maintenance tab poskytuje operace údržby:
- * - Defrag: defragmentace souborové oblasti (fsmrs_defrag s progress callbackem)
+ * Maintenance (karty sdíleného vzoru panel_maint_imgui.h, koncept d3-maint-v2;
+ * výsledek v kartě a ve stavovém řádku, modál výsledku není - K06):
+ * - Defrag: potvrzení; běh je úloha session (mzdisk_session_start_defrag()), karta ukazuje její log a výsledek
  * - Format (File Area): reinicializuje FAT a adresář, zachová systémovou oblast
  *
  * @par Licence:
@@ -19,17 +22,19 @@
 #include "libs/imgui/imgui.h"
 #include "libs/imgui/imgui_internal.h"
 #include "libs/igfd/ImGuiFileDialog.h"
-
-#include <SDL3/SDL.h>
+#include "file_places_imgui.h"
+#include "file_dialogs_imgui.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <vector>
 
 extern "C" {
 #include "panels/panel_mrs.h"
 #include "config.h"
+#include "fs_utf8.h"
 #include "dragdrop.h"
 #include "i18n.h"
 #include "libs/mzf/mzf.h"
@@ -37,37 +42,50 @@ extern "C" {
 }
 
 #include "ui_helpers.h"
+#include "dialogs_imgui.h"
+#include "libs/uikit/ui_tokens.h"
+#include "libs/uikit/ui_widgets.h"
+#include "libs/uikit/ui_table_tool.h"
 
-static const char *MRS_GET_DLG = "MrsGetDlg";         /**< Get MZF file/dir dialog. */
-static const char *MRS_GET_RAW_DLG = "MrsGetRawDlg";  /**< Get raw file/dir dialog. */
-static const char *MRS_PUT_DLG = "MrsPutDlg";         /**< Put MZF (import) file dialog. */
-static const char *MRS_PUT_RAW_DLG = "MrsPutRawDlg";  /**< Put raw binárního souboru. */
-/* MRS_EXPORT_ALL_DLG odstraněn v v0.7.11 - duplikoval funkcionalitu
-   Get (Export MZF) s "vybrat vše" a jen zbytečně matl UI. */
-static const ImU32 SELECTED_ROW_COLOR = IM_COL32 ( 40, 70, 120, 255 );
+#include "libs/uikit/ui_form.h"
+#include "libs/uikit/ui_scale.h"
+#include "libs/uikit/ui_fonts.h"
+#include "libs/uikit/IconsLucide.h"
+#include "panels/panel_dir_imgui.h"
+#include "panels/panel_bulk_get_imgui.h"
+#include "panels/panel_maint_imgui.h"
 
-static bool g_mrs_pending_delete = false;
-static bool g_mrs_pending_rename = false;
-static int g_mrs_rename_index = -1;
-static char g_mrs_rename_buf[16] = "";
 
-/* Bulk Get ASK stav je nyní v data->bulk_get (st_PANEL_MRS_BULK_GET),
-   shodně s CP/M panelem. Viz bulk_get_* helpery níže. */
+/**
+ * @brief Klíče souborových dialogů IGFD jedné session.
+ *
+ * IGFD je singleton a Display(klíč) ukáže jen dialog otevřený se shodným
+ * klíčem; klíč s id session drží dialog v okně, které ho otevřelo (dvě
+ * okna s MRS si dialogy nepřeberou). Platí po dobu jednoho volání
+ * panel_mrs_render().
+ */
+typedef struct st_MRS_DLG_KEYS {
+    char get_mzf[48];   /**< Get MZF (soubor nebo adresář), "MrsGetDlg-<id>". */
+    char get_raw[48];   /**< Get raw (soubor nebo adresář), "MrsGetRawDlg-<id>". */
+    char put_mzf[48];   /**< Put MZF, "MrsPutDlg-<id>". */
+    char put_raw[48];   /**< Put raw binárního souboru, "MrsPutRawDlg-<id>". */
+} st_MRS_DLG_KEYS;
 
-/* Put file as... dialog state */
-static bool g_mrs_put_pending_open = false;
-static bool g_mrs_put_is_mzf = false;
-static char g_mrs_put_src_path[1024] = "";
-static char g_mrs_put_target_buf[16] = "";
-static bool g_mrs_put_auto_truncate = false;
-/* STRT/EXEC pro raw put (MZF put tyto hodnoty bere z MZF hlavičky). */
-static int g_mrs_put_fstrt = 0;
-static int g_mrs_put_fexec = 0;
-static en_MZDSK_NAMEVAL g_mrs_put_last_err = MZDSK_NAMEVAL_OK;
-static char g_mrs_put_bad_char = 0;
-static en_MZF_NAME_ENCODING g_mrs_put_charset = MZF_NAME_ASCII_EU; /**< Varianta Sharp MZ pro derivaci fname. */
-static bool g_mrs_put_refocus_name = false;        /**< true = v příštím frame zaostřit InputText a označit celý text. */
 
+/**
+ * @brief Naplní klíče souborových dialogů pro session.
+ *
+ * @param k                Výstupní klíče.
+ * @param owner_session_id Id session, která panel vlastní (0 = "...-0").
+ */
+static void mrs_dlg_keys_init ( st_MRS_DLG_KEYS *k, uint64_t owner_session_id )
+{
+    const unsigned long long id = (unsigned long long) owner_session_id;
+    snprintf ( k->get_mzf, sizeof ( k->get_mzf ), "MrsGetDlg-%llu", id );
+    snprintf ( k->get_raw, sizeof ( k->get_raw ), "MrsGetRawDlg-%llu", id );
+    snprintf ( k->put_mzf, sizeof ( k->put_mzf ), "MrsPutDlg-%llu", id );
+    snprintf ( k->put_raw, sizeof ( k->put_raw ), "MrsPutRawDlg-%llu", id );
+}
 
 /**
  * @brief Odvodí cílové MRS 8.3 jméno z MZF hlavičky s vybranou Sharp MZ variantou.
@@ -153,6 +171,10 @@ static bool mrs_derive_name_from_mzf ( const char *mzf_path,
 
 /**
  * @brief Provede tolerantní zkrácení MRS jména na 8.3 (case zachovává).
+ *
+ * Dělí na první tečce stejně jako validátor mzdsk_validate_83_name(), který
+ * zkrácení povolí (NAME_TOO_LONG, EXT_TOO_LONG); přejmenování dělí na poslední
+ * tečce (panel_mrs_split_name()), protože jeho vstup je jméno ze seznamu.
  */
 static void mrs_truncate_name ( const char *input, char *out_name, char *out_ext )
 {
@@ -204,1026 +226,842 @@ static void format_fullname ( const st_PANEL_MRS_FILE *f, char *buf, int buf_siz
 }
 
 
+/**
+ * @brief Spočítá vybrané zobrazené soubory (model adresáře).
+ *
+ * @param data Datový model.
+ * @return Počet zobrazených souborů s selected[i] == true.
+ */
 static int count_selected ( const st_PANEL_MRS_DATA *data )
 {
-    int count = 0;
-    for ( int i = 0; i < data->file_count; i++ ) {
-        if ( data->selected[i] ) count++;
-    }
-    return count;
+    return panel_dir_count_selected ( &data->dir, data->selected );
 }
 
 
 /* =========================================================================
- * Bulk Get MZF export s podporou ASK módu (shodně s CP/M panelem)
+ * Get a Get MZF
  * ========================================================================= */
 
-/**
- * @brief Provede zápis jednoho souboru (raw nebo MZF) a inkrementuje čítače.
- */
-static void bulk_get_do_export ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
-                                  int file_idx, const char *filepath )
+/** @brief Odkud a jak Get čte; platí jen během snímku. */
+struct st_MRS_GET_CTX {
+    st_PANEL_MRS_DATA *data;                /**< Model panelu. */
+    st_FSMRS_CONFIG *config;                /**< Konfigurace MRS FS. */
+    uint64_t session_id;                    /**< Okno panelu. */
+    mzdisk_target_check_cb check;           /**< Kontrola cíle; NULL = bez kontroly. */
+    bool mzf;                               /**< true = MZF, false = surová data. */
+    const st_PANEL_MRS_MZF_EXPORT *opts;    /**< Jméno a adresy do hlavičky MZF (jeden soubor); NULL = z adresáře. */
+};
+
+
+/** @brief Jméno cílového souboru: "NAME.EXT", u MZF s příponou ".mzf" (panel_bulk_get_name_cb). */
+static void mrs_get_name ( void *ctx, int idx, char *out, int size )
 {
-    st_PANEL_MRS_BULK_GET *b = &data->bulk_get;
-    en_MZDSK_RES gr = b->is_mzf
-        ? panel_mrs_get_file_mzf ( config, &data->files[file_idx], filepath )
-        : panel_mrs_get_file     ( config, &data->files[file_idx], filepath );
-    if ( gr == MZDSK_RES_OK ) {
-        b->ok_count++;
-    } else {
-        b->failed_count++;
-        char fname[16];
-        format_fullname ( &data->files[file_idx], fname, sizeof ( fname ) );
-        const char *suffix = b->is_mzf ? ".mzf" : "";
-        int n = snprintf ( b->errors + b->err_len, sizeof ( b->errors ) - b->err_len,
-                           "%s%s: %s\n", fname, suffix, mzdsk_get_error ( gr ) );
-        if ( n > 0 ) b->err_len += n;
-    }
+    const st_MRS_GET_CTX *c = (const st_MRS_GET_CTX *) ctx;
+    char fname[16];
+    format_fullname ( &c->data->files[idx], fname, sizeof ( fname ) );
+    snprintf ( out, (size_t) size, "%s%s", fname, c->mzf ? ".mzf" : "" );
+}
+
+
+/** @brief Zapíše soubor do počítače; cíl už ověřil panel_bulk_get_one() (panel_bulk_get_write_cb). */
+static const char *mrs_get_write ( void *ctx, int idx, const char *path )
+{
+    st_MRS_GET_CTX *c = (st_MRS_GET_CTX *) ctx;
+
+    const st_PANEL_MRS_FILE *file = &c->data->files[idx];
+    en_MZDSK_RES res;
+    if ( !c->mzf ) res = panel_mrs_get_file ( c->config, file, path );
+    else if ( c->opts )
+        res = panel_mrs_get_file_mzf_ex ( c->config, file, path, c->opts->name, (uint16_t) c->opts->fstrt,
+                                          (uint16_t) c->opts->fexec );
+    else res = panel_mrs_get_file_mzf ( c->config, file, path );
+    return ( res == MZDSK_RES_OK ) ? NULL : mzdisk_dlg_res_reason ( res );
 }
 
 
 /**
- * @brief Pokračuje v bulk Get exportu dokud nenarazí na ASK kolizi nebo neskončí.
+ * @brief Zdroj hromadného Get nad adresářem panelu.
+ * @param c   Kontext (musí přežít použití zdroje).
+ * @param cfg Konfigurace (režim existujícího souboru).
+ * @return Naplněný zdroj.
  */
-static bool bulk_get_resume ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
-                               st_MZDISK_CONFIG *cfg )
+static st_PANEL_BULK_GET_SRC mrs_get_src ( st_MRS_GET_CTX *c, const st_MZDISK_CONFIG *cfg )
 {
-    st_PANEL_MRS_BULK_GET *b = &data->bulk_get;
-
-    for ( int i = b->next_idx; i < data->file_count; i++ ) {
-        if ( !data->selected[i] ) continue;
-
-        char fname[16];
-        format_fullname ( &data->files[i], fname, sizeof ( fname ) );
-        /* Viz komentář v panel_cpm_imgui: extra 32 B potlačuje
-           -Wformat-truncation warning. */
-        char filepath[2048 + 32];
-        snprintf ( filepath, sizeof ( filepath ), "%s/%s%s",
-                   b->dirpath, fname, b->is_mzf ? ".mzf" : "" );
-
-        int effective_mode = ( b->override_mode >= 0 )
-                           ? b->override_mode : cfg->export_dup_mode;
-
-        if ( effective_mode == MZDSK_EXPORT_DUP_ASK ) {
-            FILE *f = fopen ( filepath, "rb" );
-            if ( f ) {
-                fclose ( f );
-                b->conflict_idx = i;
-                strncpy ( b->conflict_path, filepath, sizeof ( b->conflict_path ) - 1 );
-                b->conflict_path[ sizeof ( b->conflict_path ) - 1 ] = '\0';
-                b->ask_pending = true;
-                b->next_idx = i;
-                return false;
-            }
-            bulk_get_do_export ( data, config, i, filepath );
-        } else {
-            int r = mzdisk_config_resolve_export_dup ( filepath, sizeof ( filepath ), effective_mode );
-            if ( r == 0 ) {
-                bulk_get_do_export ( data, config, i, filepath );
-            } else if ( r == 1 ) {
-                /* skip */
-            } else {
-                b->failed_count++;
-                int n = snprintf ( b->errors + b->err_len, sizeof ( b->errors ) - b->err_len,
-                                   "%s: dup resolve failed\n", fname );
-                if ( n > 0 ) b->err_len += n;
-            }
-        }
-    }
-
-    b->next_idx = data->file_count;
-    return true;
+    return { c->data->file_count, c->data->selected, cfg->export_dup_mode, mrs_get_name, mrs_get_write, c,
+             c->check, c->session_id };
 }
 
 
 /**
- * @brief Dokončí bulk - summary do error_msg + popup.
+ * @brief Ukončí hromadný Get: chyby do modálu panelu.
+ * @param data Model panelu.
  */
-static void bulk_get_finish ( st_PANEL_MRS_DATA *data )
+static void mrs_bulk_get_finish ( st_PANEL_MRS_DATA *data )
 {
     st_PANEL_MRS_BULK_GET *b = &data->bulk_get;
-    if ( b->failed_count > 0 ) {
-        char summary[ sizeof ( data->error_msg ) + 64 ];
-        snprintf ( summary, sizeof ( summary ),
-                   "%s: %d OK, %d failed:\n%s",
-                   b->is_mzf ? _ ( "Export MZF" ) : _ ( "Export" ),
-                   b->ok_count, b->failed_count, b->errors );
-        strncpy ( data->error_msg, summary, sizeof ( data->error_msg ) - 1 );
-        data->error_msg[ sizeof ( data->error_msg ) - 1 ] = '\0';
+    if ( panel_bulk_get_finish ( &b->run, b->is_mzf ? _ ( "Export MZF" ) : _ ( "Export" ), data->error_msg,
+                                 (int) sizeof ( data->error_msg ) ) > 0 ) {
         data->has_error = true;
-        fprintf ( stderr, "MRS %s: %d file(s) OK, %d failed:\n%s",
-                  b->is_mzf ? "Get MZF" : "Get",
-                  b->ok_count, b->failed_count, b->errors );
-    }
-    b->active = false;
-}
-
-
-static void bulk_get_start ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
-                              st_MZDISK_CONFIG *cfg, bool is_mzf, const char *dirpath )
-{
-    st_PANEL_MRS_BULK_GET *b = &data->bulk_get;
-    memset ( b, 0, sizeof ( *b ) );
-    b->active = true;
-    b->is_mzf = is_mzf;
-    b->override_mode = -1;
-    strncpy ( b->dirpath, dirpath, sizeof ( b->dirpath ) - 1 );
-    b->dirpath[ sizeof ( b->dirpath ) - 1 ] = '\0';
-
-    if ( bulk_get_resume ( data, config, cfg ) ) {
-        bulk_get_finish ( data );
+        fprintf ( stderr, "MRS %s\n", data->error_msg );
     }
 }
 
 
 /**
- * @brief ASK popup pro bulk Get - stejný pattern jako v CP/M panelu.
- *
- * BeginPopupModal musí být volán každý snímek (ImGui požadavek), proto
- * je `OpenPopup` pod podmínkou `ask_pending`, ale `BeginPopupModal`
- * mimo ni. Viz v0.7.10 fix v CP/M panelu.
+ * @brief Get jednoho souboru do zvolené cesty; chyba jde do modálu panelu.
+ * @param c    Kontext.
+ * @param cfg  Konfigurace.
+ * @param idx  Index souboru; mimo rozsah = nic.
+ * @param path Zvolený cílový soubor (přepis potvrdil souborový dialog).
  */
-static void render_bulk_get_ask_popup ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
-                                         st_MZDISK_CONFIG *cfg )
+static void mrs_get_single ( st_MRS_GET_CTX *c, const st_MZDISK_CONFIG *cfg, int idx, const char *path )
 {
-    st_PANEL_MRS_BULK_GET *b = &data->bulk_get;
+    if ( idx < 0 || idx >= c->data->file_count ) return;
+    const st_PANEL_BULK_GET_SRC src = mrs_get_src ( c, cfg );
+    const char *reason = panel_bulk_get_one ( &src, idx, path );
+    if ( !reason ) return;
+    char name[PANEL_BULK_GET_NAME_MAX];
+    mrs_get_name ( c, idx, name, (int) sizeof ( name ) );
+    snprintf ( c->data->error_msg, sizeof ( c->data->error_msg ), "%s: %s", name, _ ( reason ) );
+    c->data->has_error = true;
+}
 
-    if ( b->ask_pending ) {
-        ImGui::OpenPopup ( "##mrs_bulk_get_ask" );
-        b->ask_pending = false;
-    }
 
-    ImVec2 center = ImGui::GetMainViewport ()->GetCenter ();
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##mrs_bulk_get_ask", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        ImGui::Text ( "%s", _ ( "File already exists:" ) );
-        ImGui::Spacing ();
-        ImGui::TextWrapped ( "%s", b->conflict_path );
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        int action = -1;
-        bool apply_all = false;
-        bool cancel = false;
-
-        if ( ButtonMinWidth ( _ ( "Overwrite" ) ) )     { action = 0; }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Rename" ) ) )        { action = 1; }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Skip" ) ) )          { action = 2; }
-
-        ImGui::Spacing ();
-        ImGui::TextDisabled ( "%s", _ ( "Apply to all remaining:" ) );
-        if ( ButtonMinWidth ( _ ( "Overwrite all" ) ) ) { action = 0; apply_all = true; }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Rename all" ) ) )    { action = 1; apply_all = true; }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Skip all" ) ) )      { action = 2; apply_all = true; }
-
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-        if ( ButtonMinWidth ( _ ( "Cancel" ) ) )        { cancel = true; }
-
-        if ( action >= 0 || cancel ) {
-            int idx = b->conflict_idx;
-            if ( !cancel ) {
-                char filepath[2048];
-                strncpy ( filepath, b->conflict_path, sizeof ( filepath ) - 1 );
-                filepath[ sizeof ( filepath ) - 1 ] = '\0';
-
-                if ( action == 0 ) {
-                    bulk_get_do_export ( data, config, idx, filepath );
-                } else if ( action == 1 ) {
-                    if ( mzdisk_config_resolve_export_dup ( filepath, sizeof ( filepath ),
-                                                             MZDSK_EXPORT_DUP_RENAME ) == 0 ) {
-                        bulk_get_do_export ( data, config, idx, filepath );
-                    } else {
-                        b->failed_count++;
-                        char fname[16];
-                        format_fullname ( &data->files[idx], fname, sizeof ( fname ) );
-                        int n = snprintf ( b->errors + b->err_len, sizeof ( b->errors ) - b->err_len,
-                                           "%s: rename failed\n", fname );
-                        if ( n > 0 ) b->err_len += n;
-                    }
-                }
-                /* action == 2 = Skip: nic. */
-
-                if ( apply_all ) {
-                    b->override_mode = ( action == 0 ) ? MZDSK_EXPORT_DUP_OVERWRITE
-                                     : ( action == 1 ) ? MZDSK_EXPORT_DUP_RENAME
-                                                       : MZDSK_EXPORT_DUP_SKIP;
-                }
-
-                b->next_idx = idx + 1;
-                if ( bulk_get_resume ( data, config, cfg ) ) {
-                    bulk_get_finish ( data );
-                }
-            } else {
-                bulk_get_finish ( data );
-            }
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
-    }
+/**
+ * @brief Začne hromadný Get výběru do složky.
+ * @param c   Kontext.
+ * @param cfg Konfigurace (režim existujícího souboru).
+ * @param dir Zvolená složka.
+ */
+static void mrs_bulk_get_start ( st_MRS_GET_CTX *c, const st_MZDISK_CONFIG *cfg, const char *dir )
+{
+    c->data->bulk_get.is_mzf = c->mzf;
+    const st_PANEL_BULK_GET_SRC src = mrs_get_src ( c, cfg );
+    if ( panel_bulk_get_start ( &c->data->bulk_get.run, &src, dir ) ) mrs_bulk_get_finish ( c->data );
 }
 
 
 /* =========================================================================
- * FAT Map - barvy a konstanty
+ * Directory tab - rendering (sdílený vzor adresáře, koncept d3-states C)
  * ========================================================================= */
 
-/** @brief Velikost jedné buňky FAT mřížky v pixelech. */
-static const float FAT_CELL_SIZE = 16.0f;
+/** @brief Šířka pole filtru MRS, když je v liště místa dost (logické px, jako CP/M). */
+#define MRS_FILTER_W 200.0f
 
-/** @brief Mezera mezi buňkami v pixelech. */
-static const float FAT_CELL_GAP = 1.0f;
+/** @brief Počet sloupců tabulky adresáře (zaškrtávátko, ID, Name, Ext, Blocks, Size, Start, Exec). */
+#define MRS_DIR_COLUMNS 8
 
-/** @brief Výška pruhu disk layout v pixelech. */
-static const float FAT_LAYOUT_BAR_HEIGHT = 36.0f;
+/** @brief Index sloupce Name (roztahuje se). */
+#define MRS_COL_NAME 2
 
-/** @brief Minimální šířka segmentu v pixelech. */
-static const float FAT_LAYOUT_MIN_SEGMENT_WIDTH = 60.0f;
+/** @brief Počet akcí lišty MRS (bez akce FS: MRS nemá atributy). */
+#define MRS_ACT_COUNT 6
 
-/** @brief Barva systémových bloků (fialová). */
-static const ImU32 COL_SYSTEM = IM_COL32 ( 156, 39, 176, 255 );
+/** @brief Akce lišty MRS v pořadí zobrazení (en_PANEL_DIR_ACT). */
+static const int MRS_ACTS[MRS_ACT_COUNT] = {
+    PANEL_DIR_ACT_GET, PANEL_DIR_ACT_PUT, PANEL_DIR_ACT_GET_MZF, PANEL_DIR_ACT_PUT_MZF,
+    PANEL_DIR_ACT_DELETE, PANEL_DIR_ACT_RENAME
+};
 
-/** @brief Barva FAT bloků (oranžová). */
-static const ImU32 COL_FAT = IM_COL32 ( 255, 152, 0, 255 );
+/** @brief Popisky akcí (msgid; index en_PANEL_DIR_ACT). */
+static const char *const MRS_ACT_LABELS[PANEL_DIR_ACT_COUNT] = {
+    N_ ( "Get" ), N_ ( "Put" ), N_ ( "Get MZF" ), N_ ( "Put MZF" ),
+    N_ ( "Delete" ), N_ ( "Rename" ), N_ ( "Attributes..." )
+};
 
-/** @brief Barva adresářových bloků (modrá). */
-static const ImU32 COL_DIR = IM_COL32 ( 33, 150, 243, 255 );
+/** @brief Ikony akcí (Lucide; index en_PANEL_DIR_ACT). */
+static const char *const MRS_ACT_ICONS[PANEL_DIR_ACT_COUNT] = {
+    ICON_LC_DOWNLOAD, ICON_LC_UPLOAD, ICON_LC_FILE_OUTPUT, ICON_LC_FILE_INPUT,
+    ICON_LC_TRASH_2, ICON_LC_PENCIL, ICON_LC_TAG
+};
 
-/** @brief Barva volných bloků (tmavě zelená). */
-static const ImU32 COL_FREE = IM_COL32 ( 40, 60, 40, 255 );
+/** @brief Náhradní text ikony, když písmo ikon chybí (index en_PANEL_DIR_ACT). */
+static const char *const MRS_ACT_FALLBACK[PANEL_DIR_ACT_COUNT] = {
+    "G", "P", "GM", "PM", "D", "R", "A"
+};
 
-/** @brief Barva vadných bloků (červená). */
-static const ImU32 COL_BAD = IM_COL32 ( 244, 67, 54, 255 );
-
-/** @brief File ID zvýrazněný kliknutím v legendě (0 = žádný). */
-static uint8_t g_mrs_legend_sel = 0;
-
-
-/**
- * @brief Převede HSV na ImU32 barvu.
- *
- * @param h Odstín (0-360).
- * @param s Saturace (0-1).
- * @param v Hodnota (0-1).
- * @return ImU32 barva.
- */
-static ImU32 hsv_to_col32 ( float h, float s, float v )
-{
-    float r, g, b;
-    ImGui::ColorConvertHSVtoRGB ( h / 360.0f, s, v, r, g, b );
-    return IM_COL32 ( (int) ( r * 255 ), (int) ( g * 255 ), (int) ( b * 255 ), 255 );
-}
+/** @brief Bubliny akcí (msgid; NULL = bez bubliny, zkrácené tlačítko ukáže aspoň popisek). */
+static const char *const MRS_ACT_TIPS[PANEL_DIR_ACT_COUNT] = {
+    N_ ( "Export selected files" ), N_ ( "Import files" ),
+    N_ ( "Export selected files as MZF" ), N_ ( "Import MZF files" ),
+    NULL, NULL, NULL
+};
 
 
 /**
- * @brief Vrátí barvu pro daný file_id pomocí golden angle HSV rotace.
+ * @brief Otevře souborový dialog Get (raw export) nad výběrem.
  *
- * Zajistí maximální vizuální rozlišení sousedních file_id hodnot.
+ * Jeden vybraný soubor: výběr cílového souboru s předvyplněným jménem;
+ * víc souborů: výběr cílového adresáře.
  *
- * @param file_id Číslo souboru (1-89).
- * @return ImU32 barva.
+ * @param data Datový model (výběr).
+ * @param cfg  Konfigurace (last_get_dir).
+ * @param keys Klíče IGFD session.
  */
-static ImU32 file_id_color ( uint8_t file_id )
+static void mrs_open_get ( st_PANEL_MRS_DATA *data, st_MZDISK_CONFIG *cfg, const st_MRS_DLG_KEYS *keys )
 {
-    float h = fmodf ( (float) file_id * 137.508f, 360.0f );
-    return hsv_to_col32 ( h, 0.65f, 0.85f );
-}
+    IGFD::FileDialogConfig fconfig;
+    fconfig.countSelectionMax = 1;
+    fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
+    fconfig.path = cfg->last_get_dir;
 
-
-/**
- * @brief Vrátí barvu pro danou FAT hodnotu.
- *
- * Strukturální typy mají fixní barvy shodné s panel_map.
- * Souborové bloky (file_id 1-89) mají unikátní barvu z HSV rotace.
- *
- * @param fat_val Hodnota z FAT tabulky.
- * @return ImU32 barva.
- */
-static ImU32 fat_block_color ( uint8_t fat_val )
-{
-    switch ( fat_val ) {
-        case FSMRS_FAT_FREE:   return COL_FREE;
-        case FSMRS_FAT_FAT:    return COL_FAT;
-        case FSMRS_FAT_DIR:    return COL_DIR;
-        case FSMRS_FAT_BAD:    return COL_BAD;
-        case FSMRS_FAT_SYSTEM: return COL_SYSTEM;
-        default:               return file_id_color ( fat_val );
+    const int single = panel_dir_single_selected ( &data->dir, data->selected );
+    if ( single >= 0 ) {
+        fconfig.flags |= ImGuiFileDialogFlags_ConfirmOverwrite;
+        char fname[16];
+        format_fullname ( &data->files[single], fname, sizeof ( fname ) );
+        mzdisk_fs_safe_name ( fname, sizeof ( fname ) );
+        fconfig.fileName = fname;
+        mzdisk_places_before_open ();
+        ImGuiFileDialog::Instance ()->OpenDialog ( keys->get_raw, _ ( "Export file" ), "((.*))", fconfig );
+    } else {
+        mzdisk_places_before_open ();
+        ImGuiFileDialog::Instance ()->OpenDialog ( keys->get_raw, _ ( "Export to directory" ), nullptr, fconfig );
     }
 }
 
 
 /**
- * @brief Najde jméno souboru podle file_id v datovém modelu.
+ * @brief Spustí Get MZF: jeden soubor otevře modál MZF Export Options (#28), víc souborů výběr adresáře.
  *
- * @param data Datový model.
- * @param file_id Číslo souboru.
- * @param buf Výstupní buffer pro "NAME.EXT".
- * @param buf_size Velikost bufferu.
- * @return true pokud nalezeno.
+ * @param data Datový model (výběr).
+ * @param cfg  Konfigurace (last_get_dir).
+ * @param keys Klíče IGFD session.
  */
-static bool find_file_name ( const st_PANEL_MRS_DATA *data, uint8_t file_id,
-                             char *buf, int buf_size )
+static void mrs_open_get_mzf ( st_PANEL_MRS_DATA *data, st_MZDISK_CONFIG *cfg, const st_MRS_DLG_KEYS *keys )
 {
-    for ( int i = 0; i < data->file_count; i++ ) {
-        if ( data->files[i].file_id == file_id ) {
-            snprintf ( buf, buf_size, "%s.%s", data->files[i].name, data->files[i].ext );
-            return true;
-        }
-    }
-    return false;
-}
-
-
-/* =========================================================================
- * FAT Map - rendering
- * ========================================================================= */
-
-/**
- * @brief Vykreslí řádek se statistikami FAT mapy.
- *
- * @param data Datový model s fat_stats.
- */
-static void render_fat_stats ( const st_PANEL_MRS_DATA *data )
-{
-    const st_FSMRS_MAP_STATS *s = &data->fat_stats;
-    ImGui::Text ( "%s: %d", _ ( "Total blocks" ), s->total_blocks );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "%s: %d", _ ( "Free" ), s->free_blocks );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "%s: %d", _ ( "Files" ), s->file_blocks );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "%s: %d", _ ( "System" ), s->sys_blocks );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "FAT: %d", s->fat_blocks );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "%s: %d", _ ( "Dir" ), s->dir_blocks );
-    if ( s->bad_blocks > 0 ) {
-        ImGui::SameLine ( 0, 20 );
-        ImGui::TextColored ( ImVec4 ( 1.0f, 0.3f, 0.3f, 1.0f ), "%s: %d", _ ( "Bad" ), s->bad_blocks );
-    }
-}
-
-
-/**
- * @brief Vykreslí disk layout pruh pro MRS.
- *
- * Zobrazuje proporcionální segmenty: System, FAT, Dir, Data, Free.
- *
- * @param data Datový model s layout parametry.
- */
-static void render_fat_layout ( const st_PANEL_MRS_DATA *data )
-{
-    ImGui::SeparatorText ( _ ( "Disk Layout" ) );
-
-    /* definice segmentů */
-    struct {
-        const char *label;
-        uint32_t blocks;
-        ImU32 color;
-    } segs[5];
-    int seg_count = 0;
-
-    /* System - bloky 0 .. fat_block-1 */
-    if ( data->fat_block > 0 ) {
-        segs[seg_count].label = "System";
-        segs[seg_count].blocks = data->fat_block;
-        segs[seg_count].color = COL_SYSTEM;
-        seg_count++;
-    }
-
-    /* FAT */
-    segs[seg_count].label = "FAT";
-    segs[seg_count].blocks = data->fat_sectors;
-    segs[seg_count].color = COL_FAT;
-    seg_count++;
-
-    /* Directory */
-    segs[seg_count].label = "Dir";
-    segs[seg_count].blocks = data->dir_sectors;
-    segs[seg_count].color = COL_DIR;
-    seg_count++;
-
-    /* Data (file + free + bad) */
-    uint32_t data_blocks = (uint32_t) FSMRS_COUNT_BLOCKS - data->data_block;
-    uint32_t used_data = (uint32_t) data->fat_stats.file_blocks;
-    if ( used_data > 0 ) {
-        segs[seg_count].label = _ ( "File Data" );
-        segs[seg_count].blocks = used_data;
-        segs[seg_count].color = IM_COL32 ( 76, 175, 80, 255 ); /* zelená */
-        seg_count++;
-    }
-
-    /* Free */
-    uint32_t free_data = data_blocks - used_data - (uint32_t) data->fat_stats.bad_blocks;
-    if ( free_data > 0 ) {
-        segs[seg_count].label = _ ( "Free" );
-        segs[seg_count].blocks = free_data;
-        segs[seg_count].color = COL_FREE;
-        seg_count++;
-    }
-
-    /* celkový počet bloků */
-    uint32_t total = FSMRS_COUNT_BLOCKS;
-
-    /* dvouprůchodový výpočet šířek */
-    ImVec2 avail = ImGui::GetContentRegionAvail ();
-    float bar_width = avail.x;
-    if ( bar_width < 100.0f ) bar_width = 100.0f;
-
-    float widths[5];
-    float reserved_width = 0.0f;
-    float remaining_blocks = 0.0f;
-
-    for ( int i = 0; i < seg_count; i++ ) {
-        float w = ( (float) segs[i].blocks / (float) total ) * bar_width;
-        if ( w < FAT_LAYOUT_MIN_SEGMENT_WIDTH ) {
-            widths[i] = FAT_LAYOUT_MIN_SEGMENT_WIDTH;
-            reserved_width += FAT_LAYOUT_MIN_SEGMENT_WIDTH;
-        } else {
-            widths[i] = 0.0f;
-            remaining_blocks += (float) segs[i].blocks;
-        }
-    }
-
-    float remaining_width = bar_width - reserved_width;
-    if ( remaining_width < 0.0f ) remaining_width = 0.0f;
-
-    for ( int i = 0; i < seg_count; i++ ) {
-        if ( widths[i] == 0.0f && remaining_blocks > 0.0f ) {
-            widths[i] = ( (float) segs[i].blocks / remaining_blocks ) * remaining_width;
-        }
-    }
-
-    /* vykreslení pruhu */
-    ImVec2 origin = ImGui::GetCursorScreenPos ();
-    ImDrawList *dl = ImGui::GetWindowDrawList ();
-    ImVec2 mouse = ImGui::GetMousePos ();
-    int hovered_seg = -1;
-    float x = origin.x;
-
-    for ( int i = 0; i < seg_count; i++ ) {
-        float w = widths[i];
-        ImVec2 p0 = ImVec2 ( x, origin.y );
-        ImVec2 p1 = ImVec2 ( x + w, origin.y + FAT_LAYOUT_BAR_HEIGHT );
-
-        dl->AddRectFilled ( p0, p1, segs[i].color );
-
-        if ( i > 0 ) {
-            dl->AddLine ( ImVec2 ( x, origin.y ), ImVec2 ( x, origin.y + FAT_LAYOUT_BAR_HEIGHT ),
-                          IM_COL32 ( 20, 20, 20, 255 ), 1.0f );
-        }
-
-        ImVec2 text_size = ImGui::CalcTextSize ( segs[i].label );
-        if ( text_size.x + 4.0f < w ) {
-            float tx = x + ( w - text_size.x ) * 0.5f;
-            float ty = origin.y + ( FAT_LAYOUT_BAR_HEIGHT - text_size.y ) * 0.5f;
-            dl->AddText ( ImVec2 ( tx, ty ), IM_COL32 ( 255, 255, 255, 220 ), segs[i].label );
-        }
-
-        if ( mouse.x >= p0.x && mouse.x < p1.x && mouse.y >= p0.y && mouse.y < p1.y ) {
-            hovered_seg = i;
-            dl->AddRect ( p0, p1, IM_COL32 ( 255, 255, 255, 200 ) );
-        }
-
-        x += w;
-    }
-
-    dl->AddRect ( origin, ImVec2 ( origin.x + bar_width, origin.y + FAT_LAYOUT_BAR_HEIGHT ),
-                  IM_COL32 ( 80, 80, 80, 255 ) );
-
-    ImGui::Dummy ( ImVec2 ( bar_width, FAT_LAYOUT_BAR_HEIGHT ) );
-
-    if ( hovered_seg >= 0 ) {
-        ImGui::BeginTooltip ();
-        ImGui::Text ( "%s", segs[hovered_seg].label );
-        ImGui::Text ( "%u %s (%u B)", segs[hovered_seg].blocks,
-                      _ ( "blocks" ), segs[hovered_seg].blocks * FSMRS_SECTOR_SIZE );
-        ImGui::EndTooltip ();
-    }
-
-    /* legenda pod pruhem */
-    ImGui::Spacing ();
-    for ( int i = 0; i < seg_count; i++ ) {
-        ImVec2 pos = ImGui::GetCursorScreenPos ();
-        dl = ImGui::GetWindowDrawList ();
-        dl->AddRectFilled ( pos, ImVec2 ( pos.x + 16, pos.y + 16 ), segs[i].color );
-        ImGui::Dummy ( ImVec2 ( 18, 18 ) );
-        ImGui::SameLine ();
-        ImGui::Text ( "%s: %u (%.1f%%)", segs[i].label, segs[i].blocks,
-                      100.0f * (float) segs[i].blocks / (float) total );
-        ImGui::SameLine ( 0, 20 );
-    }
-    ImGui::NewLine ();
-}
-
-
-/**
- * @brief Vykreslí legendu souborů a strukturálních typů.
- *
- * Pro každý soubor zobrazí barevný čtvereček s "NAME.EXT (N blocks)".
- * Pod soubory zobrazí strukturální typy.
- *
- * @param data Datový model.
- */
-static void render_fat_legend ( const st_PANEL_MRS_DATA *data )
-{
-    ImGui::SeparatorText ( _ ( "Legend" ) );
-
-    ImDrawList *dl = ImGui::GetWindowDrawList ();
-    g_mrs_legend_sel = 0;
-
-    /* soubory jako klikací linky */
-    for ( int i = 0; i < data->file_count; i++ ) {
-        const st_PANEL_MRS_FILE *f = &data->files[i];
-        ImVec2 pos = ImGui::GetCursorScreenPos ();
-        dl = ImGui::GetWindowDrawList ();
-        ImU32 col = file_id_color ( f->file_id );
-
-        dl->AddRectFilled ( pos, ImVec2 ( pos.x + 16, pos.y + 16 ), col );
-        ImGui::Dummy ( ImVec2 ( 18, 18 ) );
-        ImGui::SameLine ();
-
-        /* jméno souboru jako link */
-        char label[32];
-        snprintf ( label, sizeof ( label ), "%s.%s (%u blk)", f->name, f->ext, f->bsize );
-
-        ImVec4 link_col = ImVec4 ( 0.4f, 0.7f, 1.0f, 1.0f );
-        ImGui::TextColored ( link_col, "%s", label );
-
-        bool hovered = ImGui::IsItemHovered ();
-        bool held = hovered && ImGui::IsMouseDown ( 0 );
-
-        /* podtržení při hoveru */
-        if ( hovered ) {
-            ImVec2 tmin = ImGui::GetItemRectMin ();
-            ImVec2 tmax = ImGui::GetItemRectMax ();
-            dl->AddLine ( ImVec2 ( tmin.x, tmax.y ), tmax,
-                          ImGui::GetColorU32 ( link_col ) );
-        }
-
-        /* stisknuté tlačítko - zvýraznit bloky */
-        if ( held ) {
-            g_mrs_legend_sel = f->file_id;
-            dl->AddRect ( pos, ImVec2 ( pos.x + 16, pos.y + 16 ),
-                          IM_COL32 ( 255, 255, 255, 255 ), 0.0f, 0, 2.0f );
-        }
-
-        ImGui::SameLine ( 0, 16 );
-    }
-
-    if ( data->file_count > 0 ) ImGui::NewLine ();
-
-    /* strukturální typy */
-    struct { const char *label; ImU32 color; int count; } types[] = {
-        { "System", COL_SYSTEM, data->fat_stats.sys_blocks },
-        { "FAT",    COL_FAT,    data->fat_stats.fat_blocks },
-        { "Dir",    COL_DIR,    data->fat_stats.dir_blocks },
-        { _ ( "Free" ), COL_FREE, data->fat_stats.free_blocks },
-        { _ ( "Bad" ),  COL_BAD,  data->fat_stats.bad_blocks },
-    };
-
-    for ( int i = 0; i < 5; i++ ) {
-        if ( types[i].count == 0 ) continue;
-        ImVec2 pos = ImGui::GetCursorScreenPos ();
-        dl = ImGui::GetWindowDrawList ();
-        dl->AddRectFilled ( pos, ImVec2 ( pos.x + 16, pos.y + 16 ), types[i].color );
-        ImGui::Dummy ( ImVec2 ( 18, 18 ) );
-        ImGui::SameLine ();
-        ImGui::Text ( "%s: %d", types[i].label, types[i].count );
-        ImGui::SameLine ( 0, 16 );
-    }
-    ImGui::NewLine ();
-}
-
-
-/**
- * @brief Vykreslí blokovou mřížku FAT mapy s per-file barvami a hover tooltipem.
- *
- * Každý blok je malý obdélník obarvený podle vlastníka (file_id).
- * Hover tooltip zobrazuje: blok#, stopa/sektor, FAT hodnotu (hex), jméno souboru.
- *
- * @param data Datový model s fat_raw[].
- */
-static void render_fat_grid ( const st_PANEL_MRS_DATA *data )
-{
-    ImGui::SeparatorText ( _ ( "MRS FAT Map" ) );
-
-    ImVec2 avail = ImGui::GetContentRegionAvail ();
-    if ( !ImGui::BeginChild ( "##mrs_fat_grid", avail, ImGuiChildFlags_None,
-                              ImGuiWindowFlags_HorizontalScrollbar ) ) {
-        ImGui::EndChild ();
+    const int single = panel_dir_single_selected ( &data->dir, data->selected );
+    if ( single >= 0 ) {
+        /* options z položky adresáře vybraného souboru */
+        memset ( &data->mzf_export, 0, sizeof ( data->mzf_export ) );
+        data->mzf_export.file_idx = single;
+        data->mzf_export.fstrt = data->files[single].start_addr;
+        data->mzf_export.fexec = data->files[single].exec_addr;
+        char fname[16];
+        format_fullname ( &data->files[single], fname, sizeof ( fname ) );
+        snprintf ( data->mzf_export.name, sizeof ( data->mzf_export.name ), "%s", fname );
+        data->mzf_export.show_opts = true;
         return;
     }
-
-    avail = ImGui::GetContentRegionAvail ();
-    float step = FAT_CELL_SIZE + FAT_CELL_GAP;
-    int cols = (int) ( avail.x / step );
-    if ( cols < 1 ) cols = 1;
-
-    ImVec2 origin = ImGui::GetCursorScreenPos ();
-    ImDrawList *dl = ImGui::GetWindowDrawList ();
-    ImVec2 mouse = ImGui::GetMousePos ();
-    int hovered_block = -1;
-
-    for ( int i = 0; i < FSMRS_COUNT_BLOCKS; i++ ) {
-        int col = i % cols;
-        int row = i / cols;
-
-        ImVec2 p0 = ImVec2 ( origin.x + col * step, origin.y + row * step );
-        ImVec2 p1 = ImVec2 ( p0.x + FAT_CELL_SIZE, p0.y + FAT_CELL_SIZE );
-
-        ImU32 color = fat_block_color ( data->fat_raw[i] );
-
-        /* ztlumit bloky nepatřící zvýrazněnému souboru */
-        if ( g_mrs_legend_sel != 0 ) {
-            if ( data->fat_raw[i] == g_mrs_legend_sel ) {
-                dl->AddRectFilled ( p0, p1, color );
-                dl->AddRect ( p0, p1, IM_COL32 ( 255, 255, 255, 200 ) );
-            } else {
-                dl->AddRectFilled ( p0, p1, ( color & 0x00FFFFFF ) | 0x40000000 );
-            }
-        } else {
-            dl->AddRectFilled ( p0, p1, color );
-        }
-
-        if ( mouse.x >= p0.x && mouse.x < p1.x && mouse.y >= p0.y && mouse.y < p1.y ) {
-            hovered_block = i;
-            if ( g_mrs_legend_sel == 0 ) {
-                dl->AddRect ( p0, p1, IM_COL32 ( 255, 255, 255, 200 ) );
-            }
-        }
-    }
-
-    int total_rows = ( FSMRS_COUNT_BLOCKS + cols - 1 ) / cols;
-    ImGui::Dummy ( ImVec2 ( avail.x, total_rows * step ) );
-
-    /* tooltip */
-    if ( hovered_block >= 0 ) {
-        int track = hovered_block / FSMRS_SECTORS_ON_TRACK;
-        int sector = ( hovered_block % FSMRS_SECTORS_ON_TRACK ) + 1;
-        uint8_t fat_val = data->fat_raw[hovered_block];
-
-        ImGui::BeginTooltip ();
-        ImGui::Text ( "Block %d (Track %d, Sector %d)", hovered_block, track, sector );
-        ImGui::Text ( "FAT: 0x%02X", fat_val );
-
-        /* identifikace obsahu */
-        switch ( fat_val ) {
-            case FSMRS_FAT_FREE:   ImGui::Text ( "%s", _ ( "Free" ) ); break;
-            case FSMRS_FAT_FAT:    ImGui::Text ( "FAT" ); break;
-            case FSMRS_FAT_DIR:    ImGui::Text ( "Directory" ); break;
-            case FSMRS_FAT_BAD:    ImGui::Text ( "%s", _ ( "Bad sector" ) ); break;
-            case FSMRS_FAT_SYSTEM: ImGui::Text ( "System" ); break;
-            default: {
-                char fname_buf[16];
-                if ( find_file_name ( data, fat_val, fname_buf, sizeof ( fname_buf ) ) ) {
-                    ImGui::Text ( "File: %s (ID %d)", fname_buf, fat_val );
-                } else {
-                    ImGui::Text ( "File ID %d", fat_val );
-                }
-            } break;
-        }
-
-        ImGui::EndTooltip ();
-    }
-
-    ImGui::EndChild ();
+    /* víc souborů: rovnou výběr adresáře, hodnoty z položek adresáře */
+    IGFD::FileDialogConfig fconfig;
+    fconfig.countSelectionMax = 1;
+    fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
+    fconfig.path = cfg->last_get_dir;
+    mzdisk_places_before_open ();
+    ImGuiFileDialog::Instance ()->OpenDialog ( keys->get_mzf, _ ( "Export MZFs to directory" ), nullptr, fconfig );
 }
 
 
-/* =========================================================================
- * Directory tab - rendering
- * ========================================================================= */
-
 /**
- * @brief Vykreslí toolbar s tlačítky Get/Put/Delete/Rename.
+ * @brief Otevře souborový dialog Put (raw import; po výběru modál Put file as...).
+ *
+ * @param cfg  Konfigurace (last_put_dir).
+ * @param keys Klíče IGFD session.
  */
-static void render_toolbar ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
-                             st_MZDSK_DETECT_RESULT *detect, bool *is_dirty, st_MZDISK_CONFIG *cfg )
+static void mrs_open_put ( st_MZDISK_CONFIG *cfg, const st_MRS_DLG_KEYS *keys )
 {
-    (void) config; (void) detect; (void) is_dirty;
-    int sel_count = count_selected ( data );
-
-    /* --- Get (Export) - raw tělo souboru bez MZF hlavičky --- */
-    if ( sel_count == 0 ) ImGui::BeginDisabled ();
-    if ( ImGui::Button ( _ ( "Get (Export)" ) ) ) {
-        IGFD::FileDialogConfig fconfig;
-        fconfig.countSelectionMax = 1;
-        fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-        fconfig.path = cfg->last_get_dir;
-
-        if ( sel_count == 1 ) {
-            fconfig.flags |= ImGuiFileDialogFlags_ConfirmOverwrite;
-            for ( int i = 0; i < data->file_count; i++ ) {
-                if ( data->selected[i] ) {
-                    char fname[16];
-                    format_fullname ( &data->files[i], fname, sizeof ( fname ) );
-                    fconfig.fileName = fname;
-                    break;
-                }
-            }
-            ImGuiFileDialog::Instance ()->OpenDialog ( MRS_GET_RAW_DLG, _ ( "Export file" ), "((.*))", fconfig );
-        } else {
-            ImGuiFileDialog::Instance ()->OpenDialog ( MRS_GET_RAW_DLG, _ ( "Export to directory" ), nullptr, fconfig );
-        }
-    }
-    if ( sel_count == 0 ) ImGui::EndDisabled ();
-
-    ImGui::SameLine ( 0, 10 );
-
-    /* --- Put (Import) - raw import s dialogem (NAME.EXT + STRT + EXEC) --- */
-    if ( ImGui::Button ( _ ( "Put (Import)" ) ) ) {
-        IGFD::FileDialogConfig fconfig;
-        fconfig.countSelectionMax = 0;
-        fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-        fconfig.path = cfg->last_put_dir;
-        ImGuiFileDialog::Instance ()->OpenDialog ( MRS_PUT_RAW_DLG, _ ( "Import file" ), "((.*))", fconfig );
-    }
-
-    ImGui::SameLine ( 0, 10 );
-
-    /* --- Get MZF: sel_count==1 otevře options popup s name/STRT/EXEC;
-       sel_count>1 rovnou bulk directory picker s hodnotami z MRS entry. --- */
-    if ( sel_count == 0 ) ImGui::BeginDisabled ();
-    if ( ImGui::Button ( _ ( "Get MZF" ) ) ) {
-        if ( sel_count == 1 ) {
-            /* Inicializovat options z MRS entry vybraného souboru. */
-            for ( int i = 0; i < data->file_count; i++ ) {
-                if ( data->selected[i] ) {
-                    memset ( &data->mzf_export, 0, sizeof ( data->mzf_export ) );
-                    data->mzf_export.file_idx = i;
-                    data->mzf_export.fstrt = data->files[i].start_addr;
-                    data->mzf_export.fexec = data->files[i].exec_addr;
-                    char fname[16];
-                    format_fullname ( &data->files[i], fname, sizeof ( fname ) );
-                    snprintf ( data->mzf_export.name, sizeof ( data->mzf_export.name ),
-                               "%s", fname );
-                    data->mzf_export.show_opts = true;
-                    break;
-                }
-            }
-        } else {
-            /* Multi-file: rovnou directory picker, hodnoty z MRS entries. */
-            IGFD::FileDialogConfig fconfig;
-            fconfig.countSelectionMax = 1;
-            fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-            fconfig.path = cfg->last_get_dir;
-            ImGuiFileDialog::Instance ()->OpenDialog ( MRS_GET_DLG, _ ( "Export MZFs to directory" ), nullptr, fconfig );
-        }
-    }
-    if ( sel_count == 0 ) ImGui::EndDisabled ();
-
-    ImGui::SameLine ( 0, 10 );
-
-    /* --- Put MZF --- */
-    if ( ImGui::Button ( _ ( "Put MZF" ) ) ) {
-        IGFD::FileDialogConfig fconfig;
-        fconfig.countSelectionMax = 0;
-        fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-        fconfig.path = cfg->last_put_dir;
-        ImGuiFileDialog::Instance ()->OpenDialog ( MRS_PUT_DLG, _ ( "Import MZF File" ), ".mzf", fconfig );
-    }
-
-    ImGui::SameLine ( 0, 10 );
-
-    /* --- Delete --- */
-    if ( sel_count == 0 ) ImGui::BeginDisabled ();
-    if ( ImGui::Button ( _ ( "Delete" ) ) ) {
-        g_mrs_pending_delete = true;
-    }
-    if ( sel_count == 0 ) ImGui::EndDisabled ();
-
-    ImGui::SameLine ( 0, 10 );
-
-    /* --- Rename (jen pro 1 soubor) --- */
-    if ( sel_count != 1 ) ImGui::BeginDisabled ();
-    if ( ImGui::Button ( _ ( "Rename" ) ) ) {
-        for ( int i = 0; i < data->file_count; i++ ) {
-            if ( data->selected[i] ) {
-                g_mrs_rename_index = i;
-                format_fullname ( &data->files[i], g_mrs_rename_buf, sizeof ( g_mrs_rename_buf ) );
-                g_mrs_pending_rename = true;
-                break;
-            }
-        }
-    }
-    if ( sel_count != 1 ) ImGui::EndDisabled ();
-
-    ImGui::SameLine ( 0, 10 );
-
-    /* --- Set Addr (jen pro 1 soubor) - editace STRT/EXEC v directory entry --- */
-    if ( sel_count != 1 ) ImGui::BeginDisabled ();
-    if ( ImGui::Button ( _ ( "Set Addr" ) ) ) {
-        for ( int i = 0; i < data->file_count; i++ ) {
-            if ( data->selected[i] ) {
-                data->set_addr.file_idx = i;
-                data->set_addr.fstrt = data->files[i].start_addr;
-                data->set_addr.fexec = data->files[i].exec_addr;
-                data->set_addr.show = true;
-                break;
-            }
-        }
-    }
-    if ( sel_count != 1 ) ImGui::EndDisabled ();
-    /* "(N selected)" indikátor je v status řádku nad toolbarem. */
+    IGFD::FileDialogConfig fconfig;
+    fconfig.countSelectionMax = 0;
+    fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
+    fconfig.path = cfg->last_put_dir;
+    mzdisk_places_before_open ();
+    ImGuiFileDialog::Instance ()->OpenDialog ( keys->put_raw, _ ( "Import file" ), "((.*))", fconfig );
 }
 
 
 /**
- * @brief Vykreslí obsah directory tabu (tabulka souborů + detail).
+ * @brief Otevře souborový dialog Put MZF.
+ *
+ * @param cfg  Konfigurace (last_put_dir).
+ * @param keys Klíče IGFD session.
+ */
+static void mrs_open_put_mzf ( st_MZDISK_CONFIG *cfg, const st_MRS_DLG_KEYS *keys )
+{
+    IGFD::FileDialogConfig fconfig;
+    fconfig.countSelectionMax = 0;
+    fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
+    fconfig.path = cfg->last_put_dir;
+    mzdisk_places_before_open ();
+    ImGuiFileDialog::Instance ()->OpenDialog ( keys->put_mzf, _ ( "Import MZF File" ), ".mzf", fconfig );
+}
+
+
+/**
+ * @brief Spustí akci adresáře (lišta, kontextové menu, dvojklik, prázdný stav, klávesy).
+ *
+ * Akci, kterou panel_dir_action_enabled() při současném výběru nepovolí,
+ * ignoruje (zaneprázdnění řeší volající).
+ *
+ * @param act  Akce en_PANEL_DIR_ACT (jen akce z MRS_ACTS).
+ * @param data Datový model.
+ * @param cfg  Konfigurace.
+ * @param keys Klíče IGFD session.
+ * @post Otevřený dialog nebo modál akce; disk se tu nemění.
+ */
+static void mrs_run_action ( int act, st_PANEL_MRS_DATA *data, st_MZDISK_CONFIG *cfg, const st_MRS_DLG_KEYS *keys )
+{
+    if ( !panel_dir_action_enabled ( act, count_selected ( data ), false ) ) return;
+    switch ( act ) {
+        case PANEL_DIR_ACT_GET:
+            mrs_open_get ( data, cfg, keys );
+            break;
+        case PANEL_DIR_ACT_PUT:
+            mrs_open_put ( cfg, keys );
+            break;
+        case PANEL_DIR_ACT_GET_MZF:
+            mrs_open_get_mzf ( data, cfg, keys );
+            break;
+        case PANEL_DIR_ACT_PUT_MZF:
+            mrs_open_put_mzf ( cfg, keys );
+            break;
+        case PANEL_DIR_ACT_DELETE:
+            data->dlg.pending_delete = true;
+            break;
+        case PANEL_DIR_ACT_RENAME: {
+            const int i = panel_dir_single_selected ( &data->dir, data->selected );
+            if ( i < 0 ) break;
+            data->dlg.rename_index = i;
+            format_fullname ( &data->files[i], data->dlg.rename_buf, sizeof ( data->dlg.rename_buf ) );
+            data->dlg.pending_rename = true;
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+
+/**
+ * @brief Znovu načte adresář (panel_mrs_load() nad výsledkem detekce) a hned přepočte viditelnost.
+ *
+ * @param data   Datový model.
+ * @param detect Výsledek detekce (MRS konfigurace už odpovídá disku).
+ * @post `dir.visible[]` platí už ve zbytku tohoto snímku; výběr je prázdný.
+ */
+static void mrs_reload ( st_PANEL_MRS_DATA *data, st_MZDSK_DETECT_RESULT *detect )
+{
+    panel_mrs_load ( data, detect );
+    panel_mrs_dir_update ( data );
+}
+
+
+/**
+ * @brief Spočítá šířky pevných sloupců tabulky z obsahu a titulků.
+ *
+ * Name dostane zbytek. Šířka se počítá ze všech souborů, takže se při
+ * psaní do filtru nemění. Titulek se měří verzálkami písmem UI_FONT_SMALL,
+ * údaje neproporcionálním písmem.
+ *
+ * @param data  Datový model.
+ * @param col_w Výstup: šířky sloupců v px (index sloupce; Name = 0).
+ * @return Součet šířek pevných sloupců včetně vnitřního odsazení buněk (px).
+ * @pre Uvnitř snímku ImGui.
+ */
+static float mrs_column_widths ( const st_PANEL_MRS_DATA *data, float col_w[MRS_DIR_COLUMNS] )
+{
+    const char *titles[MRS_DIR_COLUMNS] = { "", _ ( "ID" ), _ ( "Name" ), _ ( "Ext" ), _ ( "Blocks" ), _ ( "Size" ),
+                                            _ ( "Start" ), _ ( "Exec" ) };
+    float content[MRS_DIR_COLUMNS] = { 0 };
+    {
+        UiMonoFontScope mono;
+        for ( int i = 0; i < data->file_count; i++ ) {
+            const st_PANEL_MRS_FILE *f = &data->files[i];
+            char buf[24];
+            snprintf ( buf, sizeof ( buf ), "%u", (unsigned) f->file_id );
+            content[1] = ImMax ( content[1], ImGui::CalcTextSize ( buf ).x );
+            content[3] = ImMax ( content[3], ImGui::CalcTextSize ( f->ext ).x );
+            snprintf ( buf, sizeof ( buf ), "%u", (unsigned) f->bsize );
+            content[4] = ImMax ( content[4], ImGui::CalcTextSize ( buf ).x );
+            snprintf ( buf, sizeof ( buf ), "%u B", (unsigned) f->size_bytes );
+            content[5] = ImMax ( content[5], ImGui::CalcTextSize ( buf ).x );
+        }
+        content[6] = ImGui::CalcTextSize ( "FFFFh" ).x;
+        content[7] = content[6];
+    }
+
+    ImGui::PushFont ( NULL, UI_FONT_SMALL );
+    float total = 0.0f;
+    const float pad2 = 2.0f * ui_px ( UI_TOOL_CELL_PAD_X );
+    for ( int c = 0; c < MRS_DIR_COLUMNS; c++ ) {
+        char up[64];
+        ui_text_upper ( up, (int) sizeof ( up ), titles[c] );
+        col_w[c] = ceilf ( ImMax ( ImGui::CalcTextSize ( up ).x, content[c] ) );
+        if ( c == 0 ) col_w[c] = ui_px ( UI_CHECKBOX_SIZE );
+        if ( c == MRS_COL_NAME ) {
+            col_w[c] = 0.0f; /* Name: stretch */
+            continue;
+        }
+        total += col_w[c] + pad2;
+    }
+    ImGui::PopFont ();
+    return total;
+}
+
+
+/**
+ * @brief Položky kontextového menu řádku: tytéž akce a povolení jako lišta.
+ *
+ * @param data Datový model.
+ * @param cfg  Konfigurace.
+ * @param keys Klíče IGFD session.
+ * @pre Uvnitř otevřeného popupu; volá se jen mimo zaneprázdnění.
+ */
+static void render_row_menu ( st_PANEL_MRS_DATA *data, st_MZDISK_CONFIG *cfg, const st_MRS_DLG_KEYS *keys )
+{
+    const int sel = count_selected ( data );
+    for ( int k = 0; k < MRS_ACT_COUNT; k++ ) {
+        const int a = MRS_ACTS[k];
+        if ( a == PANEL_DIR_ACT_DELETE ) ImGui::Separator ();
+        if ( ImGui::MenuItem ( _L ( MRS_ACT_LABELS[a] ), NULL, false, panel_dir_action_enabled ( a, sel, false ) ) ) {
+            mrs_run_action ( a, data, cfg, keys );
+        }
+    }
+}
+
+
+/**
+ * @brief Lišta adresáře: akce vlevo, filtr a přepínač detailu vpravo (MRS nemá akci FS ani popisek vpravo).
+ *
+ * Když se lišta nevejde, zkracuje na ikonu (s povinnou bublinou) v pořadí
+ * Rename, Put MZF, Get MZF a pak zúží filtr (panel_dir_toolbar_fit());
+ * když se nevejde ani filtr UI_FILTER_MIN_W, zkrátí na ikonu i Delete, Put
+ * a Get (poslední stupeň K07, přepínač detailu se neořízne). Přepínač
+ * detailu v širokém okně mění `cfg->dir_detail_visible` (a ukládá), v úzkém
+ * jen `dir.detail_narrow_on`.
+ *
+ * @param data   Datový model.
+ * @param cfg    Konfigurace.
+ * @param keys   Klíče IGFD session.
+ * @param busy   true = akce zakázané (filtr a přepínač fungují).
+ * @param narrow true = okno je pro detail příliš úzké.
+ * @param shown  Vstup/výstup: zda je detail zobrazený.
+ * @post Po změně filtru je viditelnost řádků přepočtená.
+ * @post Kurzor stojí PANEL_TOOLBAR_BODY_GAP (16 px) pod spodní hranou lišty (rozhodnutí D6).
+ */
+static void render_dir_toolbar ( st_PANEL_MRS_DATA *data, st_MZDISK_CONFIG *cfg, const st_MRS_DLG_KEYS *keys,
+                                 bool busy, bool narrow, bool *shown )
+{
+    const int sel = count_selected ( data );
+    const float gap = ui_px ( UI_ROW_GAP );
+    const float side = ui_px ( UI_CONTROL_H );
+
+    /* levá skupina s plnými popisky: 6 tlačítek a 1 oddělovač, mezi prvky UI_ROW_GAP */
+    float full_w[PANEL_DIR_ACT_COUNT] = { 0 };
+    float left_full = ui_border_px () + (float) ( MRS_ACT_COUNT + 1 - 1 ) * gap;
+    for ( int k = 0; k < MRS_ACT_COUNT; k++ ) {
+        const int a = MRS_ACTS[k];
+        full_w[a] = ui_button_icon_fit_width ( _L ( MRS_ACT_LABELS[a] ), MRS_ACT_ICONS[a] );
+        left_full += full_w[a];
+    }
+    /* pořadí zkracování K01 (bez akce FS): Rename, Put MZF, Get MZF;
+       poslední stupeň (K07, jen když se nevejde ani filtr na minimu): Delete, Put, Get */
+    static const int order[6] = { PANEL_DIR_ACT_RENAME, PANEL_DIR_ACT_PUT_MZF, PANEL_DIR_ACT_GET_MZF,
+                                   PANEL_DIR_ACT_DELETE, PANEL_DIR_ACT_PUT, PANEL_DIR_ACT_GET };
+    float saving[6];
+    for ( int k = 0; k < 6; k++ ) saving[k] = full_w[order[k]] - side;
+
+    /* pravá skupina bez filtru: mezera skupin, mezera a přepínač */
+    const float right_fixed = ui_px ( UI_TOOLBAR_GROUP_GAP ) + gap + side;
+    const st_PANEL_DIR_TOOLBAR_FIT fit = panel_dir_toolbar_fit ( ImGui::GetContentRegionAvail ().x, left_full,
+                                                                 saving, 6, 3, right_fixed, ui_px ( MRS_FILTER_W ),
+                                                                 ui_px ( UI_FILTER_MIN_W ), 0.0f,
+                                                                 ui_px ( PANEL_DIR_FILTER_FLOOR_W ) );
+    bool icon_only[PANEL_DIR_ACT_COUNT] = { false };
+    for ( int k = 0; k < fit.icon_only_count && k < 6; k++ ) icon_only[order[k]] = true;
+
+    bool changed = false;
+    ui_toolbar_begin ( "mrs_dir_tb" );
+    for ( int k = 0; k < MRS_ACT_COUNT; k++ ) {
+        const int a = MRS_ACTS[k];
+        if ( a == PANEL_DIR_ACT_DELETE ) ui_toolbar_separator ();
+        const bool enabled = panel_dir_action_enabled ( a, sel, busy );
+        const char *tip = MRS_ACT_TIPS[a] ? _ ( MRS_ACT_TIPS[a] ) : NULL;
+        bool pressed;
+        if ( icon_only[a] ) {
+            /* zkrácené tlačítko: popisek je první věta povinné bubliny */
+            char t[256];
+            snprintf ( t, sizeof ( t ), "%s%s%s", _ ( MRS_ACT_LABELS[a] ), tip ? "\n" : "", tip ? tip : "" );
+            pressed = ui_toolbar_icon_button ( MRS_ACT_LABELS[a], MRS_ACT_ICONS[a], MRS_ACT_FALLBACK[a], enabled, t );
+        } else {
+            pressed = ui_toolbar_button ( _L ( MRS_ACT_LABELS[a] ), MRS_ACT_ICONS[a], enabled, tip );
+        }
+        if ( pressed && enabled ) mrs_run_action ( a, data, cfg, keys );
+    }
+
+    ui_toolbar_right ();
+    if ( ui_filter_field ( "mrs_filter", data->dir.filter, (int) sizeof ( data->dir.filter ), _ ( "Filter" ),
+                           (size_t) data->dir.visible_count, (size_t) data->file_count,
+                           fit.filter_w / ui_scale_get () ) ) {
+        changed = true;
+    }
+    bool on = *shown;
+    if ( ui_toolbar_icon_toggle ( "mrs_detail", ICON_LC_PANEL_RIGHT, "D", &on, _ ( "Details" ) ) ) {
+        if ( narrow ) {
+            /* úzké okno: zapnutí jen dočasně, neukládá se */
+            data->dir.detail_narrow_on = on;
+        } else {
+            cfg->dir_detail_visible = on;
+            mzdisk_config_save ( cfg );
+        }
+        *shown = on;
+    }
+    ui_toolbar_end ();
+    /* mezera 16 px pod lištou jako u ostatních panelů (rozhodnutí D6); pruh zaneprázdnění následuje pod ní */
+    ui_gap ( PANEL_TOOLBAR_BODY_GAP );
+
+    if ( changed ) panel_mrs_dir_update ( data );
+}
+
+
+/**
+ * @brief Detail jednoho vybraného souboru: jméno, velikost, ID, Blocks a pole hlavičky Start a Exec.
+ *
+ * Start a Exec se zapíší hned po opuštění pole se změnou
+ * (panel_mrs_commit_header(), K13; dřívější modál Set Addr #29 zmizel).
+ * Stisk řádku tabulky rozpracovanou hodnotu zahodí
+ * (panel_dir_imgui_hdr_field()). Chyba zápisu jde do chybového modálu
+ * a pole se vrátí na hodnotu z disku. Po zápisu zůstane vybraný tentýž soubor.
+ *
+ * @param data        Datový model.
+ * @param config      MRS konfigurace.
+ * @param detect      Výsledek detekce (nové načtení).
+ * @param is_dirty    Příznak neuložených změn session.
+ * @param idx         Index vybraného souboru v `files[]`.
+ * @param row_pressed true = v tomto snímku byl stisknut řádek tabulky.
+ * @pre Uvnitř sloupce detailu (panel_dir_imgui_detail_begin()).
+ */
+static void render_detail_single ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config, st_MZDSK_DETECT_RESULT *detect,
+                                   bool *is_dirty, int idx, bool row_pressed )
+{
+    const st_PANEL_MRS_FILE *f = &data->files[idx];
+    char full[16];
+    format_fullname ( f, full, sizeof ( full ) );
+    {
+        UiMonoFontScope mono;
+        ImGui::TextUnformatted ( full );
+    }
+    char line[48];
+    snprintf ( line, sizeof ( line ), "%u B", (unsigned) f->size_bytes );
+    ImGui::PushFont ( NULL, UI_FONT_SMALL );
+    ImGui::PushStyleColor ( ImGuiCol_Text, ui_col ( UI_COL_TEXT_SECONDARY ) );
+    ImGui::TextUnformatted ( line );
+    ImGui::PopStyleColor ();
+    ImGui::PopFont ();
+
+    const char *labels[2] = { _ ( "Start" ), _ ( "Exec" ) };
+    if ( !ui_form_begin ( "mrs_detail_form", labels, 2 ) ) return;
+
+    ui_form_section ( _ ( "File" ) );
+    ui_form_row_wide ();
+    snprintf ( line, sizeof ( line ), "%u", (unsigned) f->file_id );
+    ui_info_row ( _ ( "ID" ), line, true );
+    snprintf ( line, sizeof ( line ), "%u", (unsigned) f->bsize );
+    ui_info_row ( _ ( "Blocks" ), line, true );
+
+    /* rozpracovaná pole patří tomuto souboru; jiný soubor než minulý snímek = načíst z disku a nic nezapsat */
+    st_PANEL_DIR_HDR_EDIT *h = &data->dlg.hdr;
+    const bool discard = row_pressed || h->file_idx != idx;
+    const unsigned int vals[2] = { f->start_addr, f->exec_addr };
+    panel_dir_hdr_sync ( h, idx, vals, 2 );
+
+    ui_form_section ( _ ( "Header" ) );
+    int commit = -1;
+    ui_form_row ( labels[0] );
+    if ( panel_dir_imgui_hdr_field ( "##mrs_hdr_start", h, idx, 0, 4, discard ) ) commit = 0;
+    ui_form_row ( labels[1] );
+    if ( panel_dir_imgui_hdr_field ( "##mrs_hdr_exec", h, idx, 1, 4, discard ) ) commit = 1;
+    ui_form_end ();
+
+    /* zápis až po formuláři: nové načtení mění data->files[] */
+    if ( commit >= 0 ) {
+        const en_MZDSK_RES res = panel_mrs_commit_header ( data, config, detect, idx, commit, h->value[commit] );
+        if ( res == MZDSK_RES_OK ) {
+            *is_dirty = true;
+        } else {
+            /* pole načte další snímek znovu z disku (take zamítnutou hodnotu už přijal jako orig) */
+            h->file_idx = -1;
+            data->has_error = true;
+            snprintf ( data->error_msg, sizeof ( data->error_msg ), "%s: %s", full,
+                       _ ( mzdisk_dlg_res_reason ( res ) ) );
+        }
+    }
+}
+
+
+/**
+ * @brief Detail výběru více souborů: ikona, počet a součet velikostí.
+ *
+ * @param data Datový model.
+ * @param n    Počet vybraných souborů (>= 2).
+ * @pre Uvnitř sloupce detailu.
+ */
+static void render_detail_multi ( const st_PANEL_MRS_DATA *data, int n )
+{
+    unsigned long long total = 0;
+    for ( int i = 0; i < data->file_count; i++ ) {
+        if ( data->selected[i] && data->dir.visible[i] ) total += data->files[i].size_bytes;
+    }
+    const float side = ui_px ( UI_EMPTY_ICON );
+    const ImVec2 pos = ImGui::GetCursorScreenPos ();
+    if ( ui_draw_icon ( ImGui::GetWindowDrawList (), pos, side, ICON_LC_FILES, ui_col ( UI_COL_TEXT_SECONDARY ) ) ) {
+        ImGui::Dummy ( ImVec2 ( side, side ) );
+    }
+    char line[96];
+    snprintf ( line, sizeof ( line ), ngettext ( "%d file selected", "%d files selected", n ), n );
+    ImGui::TextUnformatted ( line );
+    snprintf ( line, sizeof ( line ), "%llu B", total );
+    ImGui::PushFont ( NULL, UI_FONT_SMALL );
+    ImGui::PushStyleColor ( ImGuiCol_Text, ui_col ( UI_COL_TEXT_SECONDARY ) );
+    ImGui::TextUnformatted ( line );
+    ImGui::PopStyleColor ();
+    ImGui::PopFont ();
+}
+
+
+/**
+ * @brief Vykreslí záložku Directory: lišta, pruh zaneprázdnění, tabulka, souhrn, detail a klávesy.
+ *
+ * Rozvržení podle `d3-dir.spec.md` a `d3-states.spec.md` C: pod lištou
+ * vlevo tabulka (dětské okno), pod ní souhrnný řádek ("Free blocks N"),
+ * vpravo sloupec detailu. Řádek se vybírá klikem (Ctrl, Shift),
+ * zaškrtávátkem a Ctrl+A; dvojklik = Get, pravé tlačítko = kontextové menu.
+ * Drag and drop zdroj (řádek) a cíl (celá plocha tabulky).
+ *
+ * Při `busy`: pruh pod lištou, akce zakázané, detail v BeginDisabled,
+ * dvojklik, kontextové menu, klávesy a drag and drop nic; filtr a výběr
+ * řádků fungují.
+ *
+ * @param data             Datový model.
+ * @param config           MRS konfigurace.
+ * @param detect           Výsledek detekce (nové načtení).
+ * @param is_dirty         Příznak neuložených změn session.
+ * @param cfg              Konfigurace.
+ * @param owner_session_id Id session (drag and drop; 0 = DnD vypnutý).
+ * @param busy             true = session je zaneprázdněná.
+ * @param keys             Klíče IGFD session.
+ * @pre Uvnitř okna panelu, UI vlákno.
  */
 static void render_directory_tab ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
                                    st_MZDSK_DETECT_RESULT *detect, bool *is_dirty, st_MZDISK_CONFIG *cfg,
-                                   uint64_t owner_session_id )
+                                   uint64_t owner_session_id, bool busy, const st_MRS_DLG_KEYS *keys )
 {
-    /* Status řádek: Free blocks nejdřív, pak Files: X/Y (N selected).
-       "(N selected)" stejný styl jako v CP/M directory tabu, zobrazuje
-       i 0. Dříve byl "(N selected)" až za tlačítky Rename v toolbaru. */
-    int dir_sel_count = count_selected ( data );
-    ImGui::Text ( "%s: %d", _ ( "Free blocks" ), data->free_blocks );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "%s: %d / %d", _ ( "Files" ), data->file_count, data->max_files );
-    ImGui::SameLine ( 0, 8 );
-    ImGui::TextDisabled ( "(%d %s)", dir_sel_count, _ ( "selected" ) );
-    ImGui::Spacing ();
-    render_toolbar ( data, config, detect, is_dirty, cfg );
-    ImGui::Spacing ();
+    /* viditelnost řádků (filtr jména) a invariant "vybrané jsou zobrazené" */
+    panel_mrs_dir_update ( data );
+    const bool dnd_on = ( owner_session_id != 0 && !busy );
 
-    auto dnd_try_accept_rect = [&] ( const ImRect &rect, const char *id_str ) {
-        if ( owner_session_id == 0 ) return;
-        ImGuiID target_id = ImGui::GetID ( id_str );
-        if ( !ImGui::BeginDragDropTargetCustom ( rect, target_id ) ) return;
-        const ImGuiPayload *p =
-            ImGui::AcceptDragDropPayload ( DND_PAYLOAD_FILE );
-        if ( p && p->DataSize == (int) sizeof ( st_DND_FILE_PAYLOAD ) ) {
-            const st_DND_FILE_PAYLOAD *payload =
-                (const st_DND_FILE_PAYLOAD *) p->Data;
-            char err[256] = {0};
-            bool is_move = ImGui::GetIO ().KeyCtrl;
-            /* target_cpm_user = -1: MRS cíl CP/M user parametr ignoruje. */
-            en_MZDSK_RES r = dnd_handle_drop ( payload, owner_session_id,
-                                                is_move, cfg->dnd_dup_mode,
-                                                -1,
-                                                err, sizeof ( err ) );
-            if ( r != MZDSK_RES_OK ) fprintf ( stderr, "DnD failed: %s\n", err );
-        }
-        ImGui::EndDragDropTarget ();
-    };
+    ui_layout_push ();
 
-    if ( data->file_count == 0 ) {
-        ImVec2 empty_pos = ImGui::GetCursorScreenPos ();
-        ImGui::TextDisabled ( "%s", _ ( "Directory is empty." ) );
-        ImVec2 avail = ImGui::GetContentRegionAvail ();
-        if ( avail.y > 20.0f ) {
-            ImVec2 avail_max ( empty_pos.x + ImGui::GetContentRegionMax ().x,
-                               empty_pos.y + avail.y );
-            ImRect r ( empty_pos, avail_max );
-            dnd_try_accept_rect ( r, "##mrs_dnd_empty" );
-        }
-        return;
-    }
+    float col_w[MRS_DIR_COLUMNS];
+    const float fixed_w = mrs_column_widths ( data, col_w );
+    const float scale = ui_scale_get ();
+    const bool narrow = panel_dir_detail_narrow ( ImGui::GetContentRegionAvail ().x / scale, fixed_w / scale );
+    if ( !narrow ) data->dir.detail_narrow_on = false; /* rozšířené okno: dočasné zapnutí končí */
+    bool shown = panel_dir_detail_shown ( cfg->dir_detail_visible, narrow, data->dir.detail_narrow_on );
 
-    /* Zapamatuj si pozici před tabulkou pro drop-target rect. */
-    ImVec2 table_min = ImGui::GetCursorScreenPos ();
+    render_dir_toolbar ( data, cfg, keys, busy, narrow, &shown );
+    if ( busy ) panel_dir_imgui_busy_notice ( "mrs_busy" );
 
-    /* tabulka souborů */
-    ImGuiTableFlags flags = ImGuiTableFlags_Borders
-                          | ImGuiTableFlags_RowBg
-                          | ImGuiTableFlags_Resizable
-                          | ImGuiTableFlags_ScrollY
-                          | ImGuiTableFlags_SizingStretchProp;
+    const ImVec2 body = ImGui::GetCursorScreenPos ();
+    const ImVec2 avail = ImGui::GetContentRegionAvail ();
+    const float summary_h = ui_px ( PANEL_DIR_SUMMARY_H );
+    const float detail_w = shown ? ui_px ( PANEL_DIR_DETAIL_W ) + ui_px ( PANEL_DIR_DETAIL_GAP ) : 0.0f;
+    float table_w = floorf ( avail.x - detail_w );
+    float table_h = floorf ( avail.y - summary_h );
+    if ( table_w < 1.0f ) table_w = 1.0f;
+    if ( table_h < ui_px ( UI_CONTROL_H ) ) table_h = ui_px ( UI_CONTROL_H );
 
-    if ( ImGui::BeginTable ( "mrs_dir", 8, flags ) ) {
+    const int sel = count_selected ( data );
+    /* stisk řádku deaktivuje pole hlavičky v detailu dřív, než se změní výběr: úprava se zahodí */
+    bool row_pressed = false;
 
-        ImGui::TableSetupScrollFreeze ( 0, 1 );
-        ImGui::TableSetupColumn ( "##sel",         ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize, 30.0f );
-        ImGui::TableSetupColumn ( _ ( "ID" ),      ImGuiTableColumnFlags_WidthFixed, 30.0f );
-        ImGui::TableSetupColumn ( _ ( "Name" ),    ImGuiTableColumnFlags_WidthStretch );
-        ImGui::TableSetupColumn ( _ ( "Ext" ),     ImGuiTableColumnFlags_WidthFixed, 50.0f );
-        ImGui::TableSetupColumn ( _ ( "Blocks" ),  ImGuiTableColumnFlags_WidthFixed, 60.0f );
-        ImGui::TableSetupColumn ( _ ( "Size" ),    ImGuiTableColumnFlags_WidthFixed, 80.0f );
-        ImGui::TableSetupColumn ( _ ( "Start" ),   ImGuiTableColumnFlags_WidthFixed, 70.0f );
-        ImGui::TableSetupColumn ( _ ( "Exec" ),    ImGuiTableColumnFlags_WidthFixed, 70.0f );
+    ImGui::BeginChild ( "##mrs_dir_area", ImVec2 ( table_w, table_h ), ImGuiChildFlags_None,
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse );
+    {
+        const bool any = data->dir.visible_count > 0;
+        if ( ui_tool_table_begin_ex ( "mrs_dir", MRS_DIR_COLUMNS, ImGuiTableFlags_NoSavedSettings, any ) ) {
+            ImGui::TableSetupColumn ( "##sel", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize,
+                                      col_w[0] );
+            ImGui::TableSetupColumn ( _ ( "ID" ), ImGuiTableColumnFlags_WidthFixed, col_w[1] );
+            ImGui::TableSetupColumn ( _ ( "Name" ), ImGuiTableColumnFlags_WidthStretch );
+            ImGui::TableSetupColumn ( _ ( "Ext" ), ImGuiTableColumnFlags_WidthFixed, col_w[3] );
+            ImGui::TableSetupColumn ( _ ( "Blocks" ), ImGuiTableColumnFlags_WidthFixed, col_w[4] );
+            ImGui::TableSetupColumn ( _ ( "Size" ), ImGuiTableColumnFlags_WidthFixed, col_w[5] );
+            ImGui::TableSetupColumn ( _ ( "Start" ), ImGuiTableColumnFlags_WidthFixed, col_w[6] );
+            ImGui::TableSetupColumn ( _ ( "Exec" ), ImGuiTableColumnFlags_WidthFixed, col_w[7] );
+            ui_tool_table_headers ();
+            ImGui::TableSetColumnIndex ( 0 );
+            const int sa = ui_select_all_header ( "##mrs_select_all", (size_t) sel, (size_t) data->dir.visible_count );
+            if ( sa >= 0 ) panel_dir_select_all ( &data->dir, data->selected, sa == 1 );
 
-        /* záhlaví s Select All */
-        ImGui::TableNextRow ( ImGuiTableRowFlags_Headers );
-        ImGui::TableSetColumnIndex ( 0 );
-        ImGui::PushID ( "mrs_sel_all" );
-        int sel_count = count_selected ( data );
-        bool all_selected = ( sel_count == data->file_count && data->file_count > 0 );
-        if ( ImGui::Checkbox ( "##selall", &all_selected ) ) {
-            for ( int i = 0; i < data->file_count; i++ ) data->selected[i] = all_selected;
-        }
-        ImGui::PopID ();
-        for ( int col = 1; col < 8; col++ ) {
-            ImGui::TableSetColumnIndex ( col );
-            ImGui::TableHeader ( ImGui::TableGetColumnName ( col ) );
-        }
+            const float row_h = ui_px ( UI_TOOL_ROW_H );
+            for ( int i = 0; i < data->file_count; i++ ) {
+                if ( !data->dir.visible[i] ) continue;
+                const st_PANEL_MRS_FILE *f = &data->files[i];
+                ImGui::PushID ( i );
+                ui_tool_table_row ( data->selected[i] );
+                panel_dir_imgui_scroll_row ( &data->dir, i );
 
-        for ( int i = 0; i < data->file_count; i++ ) {
-            st_PANEL_MRS_FILE *f = &data->files[i];
-
-            ImGui::TableNextRow ();
-
-            if ( data->selected[i] ) {
-                ImGui::TableSetBgColor ( ImGuiTableBgTarget_RowBg0, SELECTED_ROW_COLOR );
-                ImGui::TableSetBgColor ( ImGuiTableBgTarget_RowBg1, SELECTED_ROW_COLOR );
-            }
-
-            ImGui::TableNextColumn ();
-            char cb_id[16];
-            snprintf ( cb_id, sizeof ( cb_id ), "##mcb%d", i );
-            ImGui::Checkbox ( cb_id, &data->selected[i] );
-
-            ImGui::TableNextColumn ();
-            ImGui::Text ( "%d", f->file_id );
-
-            ImGui::TableNextColumn ();
-            char label[32];
-            snprintf ( label, sizeof ( label ), "%s##m%d", f->name, i );
-            if ( ImGui::Selectable ( label, data->selected[i],
-                                     ImGuiSelectableFlags_SpanAllColumns
-                                     | ImGuiSelectableFlags_AllowOverlap ) ) {
-                data->selected[i] = !data->selected[i];
-                data->detail_index = data->selected[i] ? i : -1;
-            }
-            if ( owner_session_id != 0 && ImGui::BeginDragDropSource ( ImGuiDragDropFlags_None ) ) {
-                st_DND_FILE_PAYLOAD payload;
-                dnd_fill_payload ( &payload, owner_session_id, MZDSK_FS_MRS,
-                                    i, data->selected, data->file_count );
-                ImGui::SetDragDropPayload ( DND_PAYLOAD_FILE, &payload, sizeof ( payload ) );
-                const char *verb = ImGui::GetIO ().KeyCtrl ? _ ( "Move:" ) : _ ( "Copy:" );
-                if ( payload.count > 1 ) {
-                    ImGui::Text ( "%s %d %s", verb, payload.count, _ ( "files" ) );
-                } else {
-                    ImGui::Text ( "%s %s.%s", verb, f->name, f->ext );
+                /* řádek jako celek: klik, dvojklik, kontextové menu, DnD zdroj */
+                const ImVec2 cell = ImGui::GetCursorScreenPos ();
+                const bool clicked = ImGui::Selectable ( "##row", false,
+                                                         PANEL_ROW_SELECTABLE_FLAGS
+                                                         | ImGuiSelectableFlags_AllowOverlap
+                                                         | ImGuiSelectableFlags_AllowDoubleClick,
+                                                         ImVec2 ( 0.0f, row_h ) );
+                if ( ImGui::IsItemActivated () ) row_pressed = true;
+                if ( clicked ) {
+                    if ( !busy && ImGui::IsMouseDoubleClicked ( ImGuiMouseButton_Left ) ) {
+                        panel_dir_select_only ( &data->dir, data->selected, i );
+                        mrs_run_action ( PANEL_DIR_ACT_GET, data, cfg, keys );
+                    } else {
+                        panel_dir_imgui_row_click ( &data->dir, data->selected, i );
+                    }
                 }
-                ImGui::EndDragDropSource ();
+                if ( !busy ) {
+                    if ( ImGui::IsItemClicked ( ImGuiMouseButton_Right ) ) {
+                        panel_dir_context_click ( &data->dir, data->selected, i );
+                    }
+                    if ( ImGui::BeginPopupContextItem ( "##mrs_row_menu" ) ) {
+                        render_row_menu ( data, cfg, keys );
+                        ImGui::EndPopup ();
+                    }
+                }
+                if ( dnd_on && ImGui::BeginDragDropSource ( ImGuiDragDropFlags_None ) ) {
+                    st_DND_FILE_PAYLOAD payload;
+                    dnd_fill_payload ( &payload, owner_session_id, MZDSK_FS_MRS, i, data->selected, data->file_count );
+                    ImGui::SetDragDropPayload ( DND_PAYLOAD_FILE, &payload, sizeof ( payload ) );
+                    const char *verb = ImGui::GetIO ().KeyCtrl ? _ ( "Move:" ) : _ ( "Copy:" );
+                    if ( payload.count > 1 ) {
+                        ImGui::Text ( "%s %d %s", verb, payload.count, _ ( "files" ) );
+                    } else {
+                        ImGui::Text ( "%s %s.%s", verb, f->name, f->ext );
+                    }
+                    ImGui::EndDragDropSource ();
+                }
+
+                /* zaškrtávátko přes řádek (AllowOverlap): přepne jen svůj řádek */
+                ImGui::SetCursorScreenPos ( cell );
+                bool cb = data->selected[i];
+                if ( ui_checkbox ( "##cb", &cb ) ) {
+                    panel_dir_click ( &data->dir, data->selected, i, PANEL_DIR_CLICK_CHECKBOX );
+                }
+                if ( ImGui::IsItemActivated () ) row_pressed = true;
+
+                char buf[24];
+                ImGui::TableSetColumnIndex ( 1 );
+                snprintf ( buf, sizeof ( buf ), "%u", (unsigned) f->file_id );
+                ui_tool_cell_static ( buf, UI_COL_TEXT, true, true );
+                ImGui::TableSetColumnIndex ( MRS_COL_NAME );
+                ui_tool_cell_static ( f->name, UI_COL_TEXT, true, false );
+                ImGui::TableSetColumnIndex ( 3 );
+                ui_tool_cell_static ( f->ext, UI_COL_TEXT, true, false );
+                ImGui::TableSetColumnIndex ( 4 );
+                snprintf ( buf, sizeof ( buf ), "%u", (unsigned) f->bsize );
+                ui_tool_cell_static ( buf, UI_COL_TEXT, true, true );
+                ImGui::TableSetColumnIndex ( 5 );
+                snprintf ( buf, sizeof ( buf ), "%u B", (unsigned) f->size_bytes );
+                ui_tool_cell_static ( buf, UI_COL_TEXT, true, true );
+                ImGui::TableSetColumnIndex ( 6 );
+                snprintf ( buf, sizeof ( buf ), "%04Xh", (unsigned) f->start_addr );
+                ui_tool_cell_static ( buf, UI_COL_TEXT, true, true );
+                ImGui::TableSetColumnIndex ( 7 );
+                snprintf ( buf, sizeof ( buf ), "%04Xh", (unsigned) f->exec_addr );
+                ui_tool_cell_static ( buf, UI_COL_TEXT, true, true );
+                ImGui::PopID ();
             }
-
-            ImGui::TableNextColumn ();
-            ImGui::Text ( "%s", f->ext );
-
-            ImGui::TableNextColumn ();
-            ImGui::Text ( "%u", f->bsize );
-
-            ImGui::TableNextColumn ();
-            ImGui::Text ( "%u B", (unsigned) f->size_bytes );
-
-            ImGui::TableNextColumn ();
-            ImGui::Text ( "%04Xh", f->start_addr );
-
-            ImGui::TableNextColumn ();
-            ImGui::Text ( "%04Xh", f->exec_addr );
+            ui_tool_table_end ();
         }
 
-        ImGui::EndTable ();
+        if ( !any ) {
+            if ( data->file_count == 0 ) {
+                ImGui::BeginDisabled ( busy );
+                if ( ui_empty_state_ex ( ICON_LC_FOLDER_OPEN, _ ( "Directory is empty" ),
+                                         _ ( "Use Put or drop files here from another disk window." ),
+                                         _L ( "Put##mrs_empty_put" ), ICON_LC_UPLOAD ) && !busy ) {
+                    mrs_run_action ( PANEL_DIR_ACT_PUT, data, cfg, keys );
+                }
+                ImGui::EndDisabled ();
+            } else if ( ui_empty_state_ex ( ICON_LC_SEARCH, _ ( "No files match the filter" ),
+                                            _ ( "Clear the filter to show all files." ),
+                                            _L ( "Clear Filter##mrs_clear" ), ICON_LC_X ) ) {
+                data->dir.filter[0] = '\0';
+                panel_mrs_dir_update ( data );
+            }
+        }
+    }
+    ImGui::EndChild ();
+
+    /* drop cíl přes celou plochu tabulky (i prázdnou) */
+    if ( dnd_on ) {
+        const ImRect area ( body, ImVec2 ( body.x + table_w, body.y + table_h ) );
+        if ( ImGui::BeginDragDropTargetCustom ( area, ImGui::GetID ( "##mrs_dnd_area" ) ) ) {
+            const ImGuiPayload *p = ImGui::AcceptDragDropPayload ( DND_PAYLOAD_FILE );
+            if ( p && p->DataSize == (int) sizeof ( st_DND_FILE_PAYLOAD ) ) {
+                const st_DND_FILE_PAYLOAD *payload = (const st_DND_FILE_PAYLOAD *) p->Data;
+                char err[256] = { 0 };
+                const bool is_move = ImGui::GetIO ().KeyCtrl;
+                /* cílový CP/M user -1: MRS cíl ho ignoruje */
+                const en_MZDSK_RES r = dnd_handle_drop ( payload, owner_session_id, is_move, cfg->dnd_dup_mode, -1,
+                                                         err, sizeof ( err ) );
+                if ( r != MZDSK_RES_OK ) fprintf ( stderr, "DnD failed: %s\n", err );
+                /* drop mohl znovu načíst panely session: viditelnost musí platit už v tomto snímku */
+                panel_mrs_dir_update ( data );
+            }
+            ImGui::EndDragDropTarget ();
+        }
     }
 
-    /* Drop target přes celou tabulku (BeginDragDropTargetCustom). */
-    ImVec2 table_max = ImGui::GetCursorScreenPos ();
-    float win_right = ImGui::GetWindowPos ().x + ImGui::GetWindowContentRegionMax ().x;
-    if ( table_max.y > table_min.y ) {
-        ImRect r ( table_min, ImVec2 ( win_right, table_max.y ) );
-        dnd_try_accept_rect ( r, "##mrs_dnd_table" );
+    /* souhrnný řádek pod tabulkou (šířka tabulky) */
+    ImGui::SetCursorScreenPos ( ImVec2 ( body.x, body.y + table_h ) );
+    ImGui::BeginChild ( "##mrs_summary", ImVec2 ( table_w, summary_h ), ImGuiChildFlags_None,
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse );
+    {
+        char info[64];
+        snprintf ( info, sizeof ( info ), _ ( "Free blocks %d" ), data->free_blocks );
+        panel_dir_imgui_summary ( count_selected ( data ), info );
     }
+    ImGui::EndChild ();
 
-    /* detail */
-    if ( data->detail_index >= 0 && data->detail_index < data->file_count ) {
-        st_PANEL_MRS_FILE *f = &data->files[data->detail_index];
-
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        ImGui::Text ( "%s: %s.%s", _ ( "File" ), f->name, f->ext );
-        ImGui::Text ( "%s: %d", _ ( "File ID" ), f->file_id );
-        ImGui::Text ( "%s: %u (%u B)", _ ( "Blocks" ), f->bsize, (unsigned) f->size_bytes );
-        ImGui::Text ( "%s: 0x%04X", _ ( "Start address" ), f->start_addr );
-        ImGui::Text ( "%s: 0x%04X", _ ( "Exec address" ), f->exec_addr );
+    /* sloupec detailu vpravo, od horní hrany tabulky k souhrnnému řádku */
+    bool single_shown = false;
+    if ( shown ) {
+        ImGui::SetCursorScreenPos ( ImVec2 ( body.x + table_w + ui_px ( PANEL_DIR_DETAIL_GAP ), body.y ) );
+        if ( panel_dir_imgui_detail_begin ( "##mrs_detail" ) ) {
+            ImGui::BeginDisabled ( busy );
+            const int n = count_selected ( data );
+            const int single = panel_dir_single_selected ( &data->dir, data->selected );
+            if ( single >= 0 ) {
+                render_detail_single ( data, config, detect, is_dirty, single, row_pressed );
+                single_shown = true;
+            } else if ( n > 1 ) {
+                render_detail_multi ( data, n );
+            } else {
+                panel_dir_imgui_detail_empty ();
+            }
+            ImGui::EndDisabled ();
+        }
+        panel_dir_imgui_detail_end ();
     }
-}
+    /* pole hlavičky se nekreslí: rozpracované hodnoty neplatí */
+    if ( !single_shown ) panel_dir_hdr_sync ( &data->dlg.hdr, -1, NULL, 0 );
 
+    ui_layout_pop ();
 
-/**
- * @brief Vykreslí obsah FAT Map tabu.
- */
-static void render_fat_map_tab ( const st_PANEL_MRS_DATA *data )
-{
-    render_fat_stats ( data );
-    ImGui::Spacing ();
-    render_fat_layout ( data );
-    ImGui::Spacing ();
-    render_fat_legend ( data );
-    ImGui::Spacing ();
-    render_fat_grid ( data );
+    /* klávesy adresáře: jen ve fokusovaném okně bez aktivního prvku, mimo modál a popup */
+    switch ( panel_dir_imgui_key ( busy ) ) {
+        case PANEL_DIR_KEY_DELETE:
+            mrs_run_action ( PANEL_DIR_ACT_DELETE, data, cfg, keys );
+            break;
+        case PANEL_DIR_KEY_RENAME:
+            mrs_run_action ( PANEL_DIR_ACT_RENAME, data, cfg, keys );
+            break;
+        case PANEL_DIR_KEY_SELECT_ALL:
+            panel_dir_select_all ( &data->dir, data->selected, true );
+            break;
+        default:
+            break;
+    }
 }
 
 
@@ -1231,33 +1069,59 @@ static void render_fat_map_tab ( const st_PANEL_MRS_DATA *data )
  * Popupy a dialogy (sdílené)
  * ========================================================================= */
 
+/**
+ * @brief Předá soubory Put do importu session s dotazem při existujícím jméně.
+ *
+ * Volá dnd_import_files() v režimu Ask (bug 2026-12-14-013); přenačtení panelů,
+ * příznak změn, stavový řádek a chybový modál řeší import. Prázdný seznam nic nedělá.
+ *
+ * @param owner_session_id Id session panelu (cíl).
+ * @param items            Položky importu.
+ */
+static void mrs_import ( uint64_t owner_session_id, const std::vector<st_DND_IMPORT_ITEM> &items )
+{
+    if ( items.empty () ) return;
+    char err[256];
+    if ( dnd_import_files ( owner_session_id, items.data (), (int) items.size (), MZDSK_EXPORT_DUP_ASK, err,
+                            sizeof ( err ) ) != MZDSK_RES_OK ) {
+        fprintf ( stderr, "MRS Put: %s\n", err );
+    }
+}
+
+
+/**
+ * @brief Zpracuje souborové dialogy IGFD (Get, Get MZF, Put, Put MZF) a modál Put file as... (#24).
+ *
+ * Dialogy mají klíč s id session, takže se ukáží jen v okně session,
+ * která je otevřela. Put (hromadný Put MZF i Put file as) zapisuje přes
+ * import session mrs_import() s dotazem při existujícím jméně (bug
+ * 2026-12-14-013); přenačtení adresáře a příznak změn řeší import. Get do
+ * souboru otevřeného v některém okně se odmítne.
+ *
+ * @param data     Datový model panelu.
+ * @param config   Konfigurace MRS FS.
+ * @param cfg      Konfigurace aplikace (poslední adresáře).
+ * @param keys     Klíče IGFD session.
+ * @param owner_session_id Id session panelu (cíl Put).
+ * @param check    Kontrola cíle Get; NULL = bez kontroly.
+ * @pre Uvnitř okna panelu, UI vlákno.
+ */
 static void process_dialogs ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
-                              st_MZDSK_DETECT_RESULT *detect,
-                              bool *is_dirty, st_MZDISK_CONFIG *cfg )
+                              st_MZDISK_CONFIG *cfg, const st_MRS_DLG_KEYS *keys, uint64_t owner_session_id,
+                              mzdisk_target_check_cb check )
 {
     /* --- Get raw dialog (tělo souboru bez MZF hlavičky) --- */
-    SetNextWindowDefaultCentered ( 1200, 768 );
-    if ( ImGuiFileDialog::Instance ()->Display ( MRS_GET_RAW_DLG, ImGuiWindowFlags_NoCollapse ) ) {
+    if ( mzdisk_file_dialog_display ( keys->get_raw, NULL ) ) {
         if ( ImGuiFileDialog::Instance ()->IsOk () ) {
-            int sel_count = count_selected ( data );
-            if ( sel_count == 1 ) {
-                std::string path = ImGuiFileDialog::Instance ()->GetFilePathName ();
+            st_MRS_GET_CTX gc = { data, config, owner_session_id, check, false, nullptr };
+            if ( count_selected ( data ) == 1 ) {
                 for ( int i = 0; i < data->file_count; i++ ) {
-                    if ( data->selected[i] ) {
-                        en_MZDSK_RES gr = panel_mrs_get_file ( config, &data->files[i], path.c_str () );
-                        if ( gr != MZDSK_RES_OK ) {
-                            char fname[16];
-                            format_fullname ( &data->files[i], fname, sizeof ( fname ) );
-                            snprintf ( data->error_msg, sizeof ( data->error_msg ),
-                                       "%s: %s", fname, mzdsk_get_error ( gr ) );
-                            data->has_error = true;
-                        }
-                        break;
-                    }
+                    if ( !data->selected[i] ) continue;
+                    mrs_get_single ( &gc, cfg, i, ImGuiFileDialog::Instance ()->GetFilePathName ().c_str () );
+                    break;
                 }
             } else {
-                std::string dirpath = ImGuiFileDialog::Instance ()->GetCurrentPath ();
-                bulk_get_start ( data, config, cfg, /*is_mzf=*/false, dirpath.c_str () );
+                mrs_bulk_get_start ( &gc, cfg, ImGuiFileDialog::Instance ()->GetCurrentPath ().c_str () );
             }
 
             std::string dir = ImGuiFileDialog::Instance ()->GetCurrentPath ();
@@ -1271,33 +1135,19 @@ static void process_dialogs ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
     /* --- Get MZF dialog ---
        Single file: user prošel přes options popup (data->mzf_export
        má name/fstrt/fexec), file picker je s filter .mzf a předvyplněným
-       jménem. Zavoláme panel_mrs_get_file_mzf_ex s override hodnotami.
-       Multi-file: directory picker, bulk_get_start(is_mzf=true). */
-    SetNextWindowDefaultCentered ( 1200, 768 );
-    if ( ImGuiFileDialog::Instance ()->Display ( MRS_GET_DLG, ImGuiWindowFlags_NoCollapse ) ) {
+       jménem, do hlavičky jdou hodnoty z popupu.
+       Multi-file: výběr složky, hromadný Get. */
+    if ( mzdisk_file_dialog_display ( keys->get_mzf, NULL ) ) {
         if ( ImGuiFileDialog::Instance ()->IsOk () ) {
-            int sel_count = count_selected ( data );
-
-            if ( sel_count == 1 ) {
-                std::string path = ImGuiFileDialog::Instance ()->GetFilePathName ();
-                int idx = data->mzf_export.file_idx;
+            if ( count_selected ( data ) == 1 ) {
+                st_MRS_GET_CTX gc = { data, config, owner_session_id, check, true, &data->mzf_export };
+                const int idx = data->mzf_export.file_idx;
                 if ( idx >= 0 && idx < data->file_count && data->selected[idx] ) {
-                    en_MZDSK_RES gr = panel_mrs_get_file_mzf_ex ( config, &data->files[idx],
-                                                                    path.c_str (),
-                                                                    data->mzf_export.name,
-                                                                    (uint16_t) data->mzf_export.fstrt,
-                                                                    (uint16_t) data->mzf_export.fexec );
-                    if ( gr != MZDSK_RES_OK ) {
-                        char fname[16];
-                        format_fullname ( &data->files[idx], fname, sizeof ( fname ) );
-                        snprintf ( data->error_msg, sizeof ( data->error_msg ),
-                                   "%s.mzf: %s", fname, mzdsk_get_error ( gr ) );
-                        data->has_error = true;
-                    }
+                    mrs_get_single ( &gc, cfg, idx, ImGuiFileDialog::Instance ()->GetFilePathName ().c_str () );
                 }
             } else {
-                std::string dirpath = ImGuiFileDialog::Instance ()->GetCurrentPath ();
-                bulk_get_start ( data, config, cfg, /*is_mzf=*/true, dirpath.c_str () );
+                st_MRS_GET_CTX gc = { data, config, owner_session_id, check, true, nullptr };
+                mrs_bulk_get_start ( &gc, cfg, ImGuiFileDialog::Instance ()->GetCurrentPath ().c_str () );
             }
 
             std::string dir = ImGuiFileDialog::Instance ()->GetCurrentPath ();
@@ -1309,28 +1159,27 @@ static void process_dialogs ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
     }
 
     /* Put raw dialog - single-select otevře "Put as..." popup. */
-    SetNextWindowDefaultCentered ( 1200, 768 );
-    if ( ImGuiFileDialog::Instance ()->Display ( MRS_PUT_RAW_DLG, ImGuiWindowFlags_NoCollapse ) ) {
+    if ( mzdisk_file_dialog_display ( keys->put_raw, NULL ) ) {
         if ( ImGuiFileDialog::Instance ()->IsOk () ) {
-            auto selection = ImGuiFileDialog::Instance ()->GetSelection ();
+            auto selection = mzdisk_file_dialog_selection (); /* i jméno napsané v poli (bug 2026-12-15-002) */
             if ( !selection.empty () ) {
                 auto it = selection.begin ();
-                strncpy ( g_mrs_put_src_path, it->second.c_str (),
-                          sizeof ( g_mrs_put_src_path ) - 1 );
-                g_mrs_put_src_path[sizeof ( g_mrs_put_src_path ) - 1] = '\0';
+                strncpy ( data->dlg.put_as.src_path, it->second.c_str (),
+                          sizeof ( data->dlg.put_as.src_path ) - 1 );
+                data->dlg.put_as.src_path[sizeof ( data->dlg.put_as.src_path ) - 1] = '\0';
 
                 const char *bname = strrchr ( it->first.c_str (), '/' );
                 if ( !bname ) bname = strrchr ( it->first.c_str (), '\\' );
                 if ( bname ) bname++; else bname = it->first.c_str ();
-                strncpy ( g_mrs_put_target_buf, bname,
-                          sizeof ( g_mrs_put_target_buf ) - 1 );
-                g_mrs_put_target_buf[sizeof ( g_mrs_put_target_buf ) - 1] = '\0';
+                strncpy ( data->dlg.put_as.target_buf, bname,
+                          sizeof ( data->dlg.put_as.target_buf ) - 1 );
+                data->dlg.put_as.target_buf[sizeof ( data->dlg.put_as.target_buf ) - 1] = '\0';
 
-                g_mrs_put_is_mzf = false;
-                g_mrs_put_auto_truncate = false;
-                g_mrs_put_fstrt = 0;
-                g_mrs_put_fexec = 0;
-                g_mrs_put_pending_open = true;
+                data->dlg.put_as.is_mzf = false;
+                data->dlg.put_as.auto_truncate = false;
+                data->dlg.put_as.fstrt = 0;
+                data->dlg.put_as.fexec = 0;
+                data->dlg.put_as.open = true;
             }
 
             std::string dir = ImGuiFileDialog::Instance ()->GetCurrentPath ();
@@ -1343,69 +1192,50 @@ static void process_dialogs ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
 
     /* Put MZF dialog - single-select otevře "Put as...", multi-select
        použije tolerantní cestu (jméno z MZF hlavičky). */
-    SetNextWindowDefaultCentered ( 1200, 768 );
-    if ( ImGuiFileDialog::Instance ()->Display ( MRS_PUT_DLG, ImGuiWindowFlags_NoCollapse ) ) {
+    if ( mzdisk_file_dialog_display ( keys->put_mzf, NULL ) ) {
         if ( ImGuiFileDialog::Instance ()->IsOk () ) {
-            auto selection = ImGuiFileDialog::Instance ()->GetSelection ();
+            auto selection = mzdisk_file_dialog_selection (); /* i jméno napsané v poli (bug 2026-12-15-002) */
 
             if ( selection.size () == 1 ) {
                 auto it = selection.begin ();
-                strncpy ( g_mrs_put_src_path, it->second.c_str (),
-                          sizeof ( g_mrs_put_src_path ) - 1 );
-                g_mrs_put_src_path[sizeof ( g_mrs_put_src_path ) - 1] = '\0';
+                strncpy ( data->dlg.put_as.src_path, it->second.c_str (),
+                          sizeof ( data->dlg.put_as.src_path ) - 1 );
+                data->dlg.put_as.src_path[sizeof ( data->dlg.put_as.src_path ) - 1] = '\0';
 
                 /* Resetovat charset na EU default a pokusit se odvodit jméno
                    z MZF hlavičky. Při neúspěchu fallback na basename bez .mzf. */
-                g_mrs_put_charset = MZF_NAME_ASCII_EU;
-                bool derived = mrs_derive_name_from_mzf ( g_mrs_put_src_path,
-                    g_mrs_put_charset, g_mrs_put_target_buf,
-                    sizeof ( g_mrs_put_target_buf ) );
+                data->dlg.put_as.charset = MZF_NAME_ASCII_EU;
+                bool derived = mrs_derive_name_from_mzf ( data->dlg.put_as.src_path,
+                    data->dlg.put_as.charset, data->dlg.put_as.target_buf,
+                    sizeof ( data->dlg.put_as.target_buf ) );
 
                 if ( !derived ) {
                     const char *bname = strrchr ( it->first.c_str (), '/' );
                     if ( !bname ) bname = strrchr ( it->first.c_str (), '\\' );
                     if ( bname ) bname++; else bname = it->first.c_str ();
-                    strncpy ( g_mrs_put_target_buf, bname,
-                              sizeof ( g_mrs_put_target_buf ) - 1 );
-                    g_mrs_put_target_buf[sizeof ( g_mrs_put_target_buf ) - 1] = '\0';
-                    size_t tlen = strlen ( g_mrs_put_target_buf );
-                    if ( tlen > 4 && strcasecmp ( g_mrs_put_target_buf + tlen - 4, ".mzf" ) == 0 ) {
-                        g_mrs_put_target_buf[tlen - 4] = '\0';
+                    strncpy ( data->dlg.put_as.target_buf, bname,
+                              sizeof ( data->dlg.put_as.target_buf ) - 1 );
+                    data->dlg.put_as.target_buf[sizeof ( data->dlg.put_as.target_buf ) - 1] = '\0';
+                    size_t tlen = strlen ( data->dlg.put_as.target_buf );
+                    if ( tlen > 4 && strcasecmp ( data->dlg.put_as.target_buf + tlen - 4, ".mzf" ) == 0 ) {
+                        data->dlg.put_as.target_buf[tlen - 4] = '\0';
                     }
                 }
 
-                g_mrs_put_is_mzf = true;
-                g_mrs_put_auto_truncate = false;
-                g_mrs_put_pending_open = true;
+                data->dlg.put_as.is_mzf = true;
+                data->dlg.put_as.auto_truncate = false;
+                data->dlg.put_as.open = true;
             } else {
-                bool any_ok = false;
-                char errors[512] = "";
-                int err_len = 0;
-
+                /* hromadný Put MZF: jméno z hlavičky, dotaz při existujícím jméně (bug 2026-12-14-013) */
+                std::vector<st_DND_IMPORT_ITEM> items;
                 for ( auto &sel : selection ) {
-                    const char *bname = strrchr ( sel.first.c_str (), '/' );
-                    if ( !bname ) bname = strrchr ( sel.first.c_str (), '\\' );
-                    if ( bname ) bname++; else bname = sel.first.c_str ();
-
-                    en_MZDSK_RES res = panel_mrs_put_file_mzf ( config, sel.second.c_str () );
-                    if ( res == MZDSK_RES_OK ) {
-                        any_ok = true;
-                    } else {
-                        int n = snprintf ( errors + err_len, sizeof ( errors ) - err_len,
-                                           "%s: %s\n", bname, mzdsk_get_error ( res ) );
-                        if ( n > 0 ) err_len += n;
-                    }
+                    st_DND_IMPORT_ITEM it;
+                    memset ( &it, 0, sizeof ( it ) );
+                    it.kind = DND_IMPORT_MZF;
+                    snprintf ( it.path, sizeof ( it.path ), "%s", sel.second.c_str () );
+                    items.push_back ( it );
                 }
-
-                if ( any_ok ) {
-                    *is_dirty = true;
-                    panel_mrs_load ( data, detect );
-                }
-                if ( err_len > 0 ) {
-                    data->has_error = true;
-                    strncpy ( data->error_msg, errors, sizeof ( data->error_msg ) - 1 );
-                    data->error_msg[sizeof ( data->error_msg ) - 1] = '\0';
-                }
+                mrs_import ( owner_session_id, items );
             }
 
             std::string dir = ImGuiFileDialog::Instance ()->GetCurrentPath ();
@@ -1416,415 +1246,270 @@ static void process_dialogs ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
         ImGuiFileDialog::Instance ()->Close ();
     }
 
-    /* === "Put file as..." popup === */
-    if ( g_mrs_put_pending_open ) {
-        ImGui::OpenPopup ( _ ( "Put file as..." ) );
-        g_mrs_put_pending_open = false;
-        g_mrs_put_last_err = MZDSK_NAMEVAL_OK;
-        g_mrs_put_bad_char = 0;
-    }
-
+    /* === #24 "Put file as..." (buňka D, chyba validace v patičce) ===
+     * Stav je v data->dlg.put_as: kreslí panel, jehož dlg dialog vyvolal. */
     {
-        ImVec2 center = ImGui::GetMainViewport ()->GetCenter ();
-        ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-        ImGui::SetNextWindowSize ( ImVec2 ( 520, 0 ), ImGuiCond_Appearing );
-    }
-    ImGui::PushStyleVar ( ImGuiStyleVar_WindowPadding, ImVec2 ( 16, 12 ) );
-    if ( ImGui::BeginPopupModal ( _ ( "Put file as..." ), nullptr,
-                                   ImGuiWindowFlags_NoResize ) ) {
-
-        ImGui::Spacing ();
-        ImGui::TextUnformatted ( _ ( "Source file:" ) );
-        ImGui::SameLine ();
-        ImGui::TextDisabled ( "%s", g_mrs_put_src_path );
-
-        ImGui::Spacing ();
-        ImGui::TextUnformatted ( _ ( "Target name:" ) );
-        ImGui::SameLine ( 120 );
-        ImGui::SetNextItemWidth ( 180 );
-
-        char tmp_name[9], tmp_ext[4];
-        g_mrs_put_last_err = mzdsk_validate_83_name ( g_mrs_put_target_buf,
-            MZDSK_NAMEVAL_FLAVOR_MRS, tmp_name, tmp_ext, &g_mrs_put_bad_char );
-
-        bool is_valid = ( g_mrs_put_last_err == MZDSK_NAMEVAL_OK );
-        bool length_only = ( g_mrs_put_last_err == MZDSK_NAMEVAL_NAME_TOO_LONG
-                          || g_mrs_put_last_err == MZDSK_NAMEVAL_EXT_TOO_LONG );
-
-        ImVec4 border_color = is_valid
-            ? ImVec4 ( 0.2f, 0.8f, 0.2f, 1.0f )
-            : ImVec4 ( 0.9f, 0.3f, 0.3f, 1.0f );
-        ImGui::PushStyleColor ( ImGuiCol_Border, border_color );
-        ImGui::PushStyleVar ( ImGuiStyleVar_FrameBorderSize, 2.0f );
-
-        /* Fokus a select-all buď při prvním zobrazení dialogu, nebo po změně
-           charset roletky. */
-        ImGuiInputTextFlags input_flags = ImGuiInputTextFlags_EnterReturnsTrue;
-        if ( ImGui::IsWindowAppearing () || g_mrs_put_refocus_name ) {
-            ImGui::SetKeyboardFocusHere ();
-            input_flags |= ImGuiInputTextFlags_AutoSelectAll;
-            g_mrs_put_refocus_name = false;
-        }
-        bool enter_pressed = ImGui::InputText ( "##mrs_put_target",
-            g_mrs_put_target_buf, sizeof ( g_mrs_put_target_buf ),
-            input_flags );
-
-        ImGui::PopStyleVar ();
-        ImGui::PopStyleColor ();
-
-        if ( !is_valid && ImGui::IsItemHovered () ) {
-            char err_msg[128];
-            mrs_put_format_error ( g_mrs_put_last_err, g_mrs_put_bad_char,
-                                    err_msg, sizeof ( err_msg ) );
-            ImGui::SetTooltip ( "%s", err_msg );
-        }
-
-        /* Varianta Sharp MZ znakové sady pro odvození jména z MZF hlavičky.
-           Jen pro Put MZF (raw put nepoužívá konverzi). Po změně se jméno
-           přegeneruje a v dalším frame se InputText zaostří + vybere. */
-        if ( g_mrs_put_is_mzf ) {
-            ImGui::Spacing ();
-            ImGui::TextUnformatted ( _ ( "MZF fname charset:" ) );
-            ImGui::SameLine ( 120 );
-            ImGui::SetNextItemWidth ( 180 );
-            const char *cs_items[] = { "EU (MZ-700/800)", "JP (MZ-1500)" };
-            int cs_idx = ( g_mrs_put_charset == MZF_NAME_ASCII_JP ) ? 1 : 0;
-            if ( ImGui::Combo ( "##mrs_put_charset", &cs_idx, cs_items,
-                                IM_ARRAYSIZE ( cs_items ) ) ) {
-                g_mrs_put_charset = ( cs_idx == 1 )
-                    ? MZF_NAME_ASCII_JP : MZF_NAME_ASCII_EU;
-                mrs_derive_name_from_mzf ( g_mrs_put_src_path,
-                    g_mrs_put_charset, g_mrs_put_target_buf,
-                    sizeof ( g_mrs_put_target_buf ) );
-                g_mrs_put_refocus_name = true;
-            }
-        }
-
-        /* STRT a EXEC adresy - jen pro raw put (MZF put je bere z MZF
-           hlavičky); uživatel je může editovat v hex formátu. */
-        if ( !g_mrs_put_is_mzf ) {
-            ImGui::Spacing ();
-            ImGui::Text ( "STRT:" );
-            ImGui::SameLine ( 120 );
-            ImGui::SetNextItemWidth ( 80 );
-            {
-                char hex[5];
-                snprintf ( hex, sizeof ( hex ), "%04X", (unsigned) g_mrs_put_fstrt & 0xFFFF );
-                if ( ImGui::InputText ( "##mrs_put_strt", hex, sizeof ( hex ),
-                                         ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase ) ) {
-                    unsigned v = 0;
-                    if ( sscanf ( hex, "%x", &v ) == 1 && v <= 0xFFFF ) g_mrs_put_fstrt = (int) v;
-                }
-            }
-            ImGui::SameLine ();
-            ImGui::TextDisabled ( "(0x0000-0xFFFF)" );
-
-            ImGui::Text ( "EXEC:" );
-            ImGui::SameLine ( 120 );
-            ImGui::SetNextItemWidth ( 80 );
-            {
-                char hex[5];
-                snprintf ( hex, sizeof ( hex ), "%04X", (unsigned) g_mrs_put_fexec & 0xFFFF );
-                if ( ImGui::InputText ( "##mrs_put_exec", hex, sizeof ( hex ),
-                                         ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase ) ) {
-                    unsigned v = 0;
-                    if ( sscanf ( hex, "%x", &v ) == 1 && v <= 0xFFFF ) g_mrs_put_fexec = (int) v;
-                }
-            }
-            ImGui::SameLine ();
-            ImGui::TextDisabled ( "(0x0000-0xFFFF)" );
-        }
-
-        ImGui::Spacing ();
-        ImGui::Checkbox ( _ ( "Auto-truncate on overflow" ), &g_mrs_put_auto_truncate );
-
-        ImGui::Spacing ();
-        if ( is_valid ) {
-            ImGui::TextDisabled ( "%s", _ ( "Hint: 8 chars max for name, 3 for ext." ) );
+        /* řádky: zdroj, cílové jméno, pak buď znaková sada (Put MZF), nebo Start a Exec (raw put) */
+        const char *labels[4];
+        int label_count = 0;
+        labels[label_count++] = _ ( "Source file" );
+        labels[label_count++] = _ ( "Target name" );
+        if ( data->dlg.put_as.is_mzf ) {
+            labels[label_count++] = _ ( "MZF fname charset" );
         } else {
-            char err_msg[128];
-            mrs_put_format_error ( g_mrs_put_last_err, g_mrs_put_bad_char,
-                                    err_msg, sizeof ( err_msg ) );
-            ImGui::TextColored ( ImVec4 ( 0.9f, 0.3f, 0.3f, 1.0f ), "%s", err_msg );
+            labels[label_count++] = _ ( "Start" );
+            labels[label_count++] = _ ( "Exec" );
         }
-
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        bool ok_enabled = is_valid || ( g_mrs_put_auto_truncate && length_only );
-
-        if ( !ok_enabled ) ImGui::BeginDisabled ();
-        bool do_ok = ButtonMinWidth ( "OK" ) || ( ok_enabled && enter_pressed );
-        if ( !ok_enabled ) ImGui::EndDisabled ();
-
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Cancel" ) ) ) {
-            g_mrs_put_src_path[0] = '\0';
-            ImGui::CloseCurrentPopup ();
+        const char *cs_items[2] = { "EU (MZ-700/800)", "JP (MZ-1500)" };
+        /* nejmenší šířka pole jména jako v modálu Rename (MZDISK_DLG_RENAME_FIELD_W v dialogs_imgui.cpp) */
+        float need = ui_px ( 200.0f );
+        if ( data->dlg.put_as.open ) {
+            float pw = 0.0f;
+            {
+                UiMonoFontScope mono;
+                pw = ImGui::CalcTextSize ( data->dlg.put_as.src_path ).x;
+            }
+            if ( pw > ui_px ( UI_CONFIRM_WRAP ) ) pw = ui_px ( UI_CONFIRM_WRAP );
+            if ( pw > need ) need = pw;
+            if ( data->dlg.put_as.is_mzf ) {
+                const float cw = ui_combo_fit_width ( cs_items, 2 );
+                if ( cw > need ) need = cw;
+            }
         }
+        if ( mzdisk_dlg_form_begin ( "mrs_put_as", &data->dlg.put_as.open, _ ( "Put file as..." ), labels,
+                                     label_count, need ) ) {
+            const bool appearing = ImGui::IsWindowAppearing ();
 
-        if ( do_ok ) {
-            char final_name[9], final_ext[4];
-            if ( is_valid ) {
-                strncpy ( final_name, tmp_name, sizeof ( final_name ) );
-                strncpy ( final_ext, tmp_ext, sizeof ( final_ext ) );
+            /* zdrojový soubor: cesta jen pro čtení, zalomená na šířku sloupce prvků */
+            ui_form_row ( labels[0] );
+            ImGui::PushStyleColor ( ImGuiCol_Text, UI_COL_TEXT_SECONDARY );
+            ImGui::PushTextWrapPos ( ImGui::GetCursorPosX () + ui_form_control_width () );
+            {
+                UiMonoFontScope mono;
+                ImGui::TextUnformatted ( data->dlg.put_as.src_path );
+            }
+            ImGui::PopTextWrapPos ();
+            ImGui::PopStyleColor ();
+
+            char tmp_name[9], tmp_ext[4];
+            data->dlg.put_as.last_err = mzdsk_validate_83_name ( data->dlg.put_as.target_buf,
+                MZDSK_NAMEVAL_FLAVOR_MRS, tmp_name, tmp_ext, &data->dlg.put_as.bad_char );
+
+            const bool is_valid = ( data->dlg.put_as.last_err == MZDSK_NAMEVAL_OK );
+            const bool length_only = ( data->dlg.put_as.last_err == MZDSK_NAMEVAL_NAME_TOO_LONG
+                                    || data->dlg.put_as.last_err == MZDSK_NAMEVAL_EXT_TOO_LONG );
+
+            /* Fokus a select-all buď při prvním zobrazení dialogu, nebo po změně
+               charset roletky. */
+            ui_form_row ( labels[1] );
+            ImGuiInputTextFlags input_flags = ImGuiInputTextFlags_EnterReturnsTrue;
+            if ( appearing || data->dlg.put_as.refocus_name ) {
+                ImGui::SetKeyboardFocusHere ();
+                input_flags |= ImGuiInputTextFlags_AutoSelectAll;
+                data->dlg.put_as.refocus_name = false;
+            }
+            bool enter_pressed = false;
+            {
+                UiMonoFontScope mono;
+                enter_pressed = ImGui::InputText ( "##mrs_put_target", data->dlg.put_as.target_buf,
+                                                   sizeof ( data->dlg.put_as.target_buf ), input_flags );
+            }
+            ui_form_hint ( _ ( "Hint: 8 chars max for name, 3 for ext." ) );
+
+            if ( data->dlg.put_as.is_mzf ) {
+                /* Varianta Sharp MZ znakové sady pro odvození jména z MZF hlavičky.
+                   Jen pro Put MZF (raw put nepoužívá konverzi). Po změně se jméno
+                   přegeneruje a v dalším frame se InputText zaostří + vybere. */
+                ui_form_row ( labels[2] );
+                int cs_idx = ( data->dlg.put_as.charset == MZF_NAME_ASCII_JP ) ? 1 : 0;
+                if ( ui_combo ( "##mrs_put_charset", &cs_idx, cs_items, 2 ) ) {
+                    data->dlg.put_as.charset = ( cs_idx == 1 )
+                        ? MZF_NAME_ASCII_JP : MZF_NAME_ASCII_EU;
+                    mrs_derive_name_from_mzf ( data->dlg.put_as.src_path,
+                        data->dlg.put_as.charset, data->dlg.put_as.target_buf,
+                        sizeof ( data->dlg.put_as.target_buf ) );
+                    data->dlg.put_as.refocus_name = true;
+                }
             } else {
-                mrs_truncate_name ( g_mrs_put_target_buf, final_name, final_ext );
+                /* STRT a EXEC adresy - jen pro raw put (MZF put je bere z MZF
+                   hlavičky); uživatel je může editovat v hex formátu. */
+                unsigned int v = (unsigned int) data->dlg.put_as.fstrt & 0xFFFF;
+                ui_form_row ( labels[2] );
+                if ( ui_hex_field ( "##mrs_put_strt", &v, 4 ) ) data->dlg.put_as.fstrt = (int) v;
+                v = (unsigned int) data->dlg.put_as.fexec & 0xFFFF;
+                ui_form_row ( labels[3] );
+                if ( ui_hex_field ( "##mrs_put_exec", &v, 4 ) ) data->dlg.put_as.fexec = (int) v;
             }
 
-            en_MZDSK_RES res;
-            if ( g_mrs_put_is_mzf ) {
-                res = panel_mrs_put_file_mzf_ex ( config, g_mrs_put_src_path,
-                    final_name, final_ext );
-            } else {
-                res = panel_mrs_put_file ( config, g_mrs_put_src_path,
-                    final_name, final_ext,
-                    (uint16_t) g_mrs_put_fstrt,
-                    (uint16_t) g_mrs_put_fexec );
-            }
+            ui_form_row_nolabel ();
+            (void) ui_checkbox ( _L ( "Auto-truncate on overflow" ), &data->dlg.put_as.auto_truncate );
 
-            if ( res == MZDSK_RES_OK ) {
-                *is_dirty = true;
-                panel_mrs_load ( data, detect );
-            } else {
-                const char *bname = strrchr ( g_mrs_put_src_path, '/' );
-                if ( !bname ) bname = strrchr ( g_mrs_put_src_path, '\\' );
-                if ( bname ) bname++; else bname = g_mrs_put_src_path;
-                data->has_error = true;
-                snprintf ( data->error_msg, sizeof ( data->error_msg ),
-                           "%.200s: %s", bname, mzdsk_get_error ( res ) );
+            /* chyba validace v patičce; OK povolen pokud: validní jméno, NEBO (auto_truncate && jen délka) */
+            char err_msg[128] = "";
+            if ( !is_valid ) {
+                mrs_put_format_error ( data->dlg.put_as.last_err, data->dlg.put_as.bad_char, err_msg, sizeof ( err_msg ) );
             }
+            const bool ok_enabled = is_valid || ( data->dlg.put_as.auto_truncate && length_only );
+            const int pr = mzdisk_dlg_form_end ( err_msg, _L ( "OK##mrs_put_ok" ), ok_enabled, enter_pressed );
 
-            g_mrs_put_src_path[0] = '\0';
-            ImGui::CloseCurrentPopup ();
+            if ( pr == 0 ) {
+                data->dlg.put_as.src_path[0] = '\0';
+            } else if ( pr == 1 ) {
+                char final_name[9], final_ext[4];
+                if ( is_valid ) {
+                    strncpy ( final_name, tmp_name, sizeof ( final_name ) );
+                    strncpy ( final_ext, tmp_ext, sizeof ( final_ext ) );
+                } else {
+                    mrs_truncate_name ( data->dlg.put_as.target_buf, final_name, final_ext );
+                }
+
+                /* zápis přes import: existující jméno vyvolá dotaz jako drag and drop (bug 2026-12-14-013) */
+                st_DND_IMPORT_ITEM it;
+                memset ( &it, 0, sizeof ( it ) );
+                it.kind = data->dlg.put_as.is_mzf ? DND_IMPORT_MZF_NAMED : DND_IMPORT_RAW_NAMED;
+                snprintf ( it.path, sizeof ( it.path ), "%s", data->dlg.put_as.src_path );
+                snprintf ( it.name, sizeof ( it.name ), "%s", final_name );
+                snprintf ( it.ext, sizeof ( it.ext ), "%s", final_ext );
+                it.fstrt = (uint16_t) data->dlg.put_as.fstrt;
+                it.fexec = (uint16_t) data->dlg.put_as.fexec;
+                mrs_import ( owner_session_id, std::vector<st_DND_IMPORT_ITEM> ( 1, it ) );
+
+                data->dlg.put_as.src_path[0] = '\0';
+            }
         }
-
-        ImGui::EndPopup ();
     }
-    ImGui::PopStyleVar (); /* WindowPadding */
 }
 
 
+/**
+ * @brief Zpracuje modální popupy panelu: Delete (#25), Rename (#26), chyba (#27),
+ *        MZF Export Options (#28) a dotaz bulk Get (#23).
+ *
+ * Všechny dialogy mají stav per panel (`data->dlg`, `data->bulk_get`, ...):
+ * modál se kreslí v okně panelu, jehož stav ho vyvolal. Dřívější modál
+ * Set Addr (#29) nahradila pole Start a Exec v detailu (D3).
+ *
+ * @param data     Datový model panelu.
+ * @param config   Konfigurace MRS FS.
+ * @param detect   Výsledek detekce FS (reload panelu).
+ * @param is_dirty Příznak neuložených změn session (nastaví se po změně disku).
+ * @param cfg      Konfigurace aplikace (poslední adresáře, režim duplicit).
+ * @param keys     Klíče IGFD session (Get MZF po modálu #28).
+ * @param owner_session_id Id session panelu (kontrola cíle Get).
+ * @param check    Kontrola cíle Get; NULL = bez kontroly.
+ * @pre Uvnitř okna panelu, UI vlákno.
+ */
 static void process_popups ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
                              st_MZDSK_DETECT_RESULT *detect, bool *is_dirty,
-                             st_MZDISK_CONFIG *cfg )
+                             st_MZDISK_CONFIG *cfg, const st_MRS_DLG_KEYS *keys, uint64_t owner_session_id,
+                             mzdisk_target_check_cb check )
 {
-    /* Delete confirmation */
-    if ( g_mrs_pending_delete ) {
-        ImGui::OpenPopup ( "##mrs_delete" );
-        g_mrs_pending_delete = false;
-    }
-
-    ImVec2 center = ImGui::GetMainViewport ()->GetCenter ();
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##mrs_delete", nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        int del_count = count_selected ( data );
-        ImGui::Text ( "%s %d %s?", _ ( "Delete" ), del_count, _ ( "file(s)" ) );
-        ImGui::Spacing ();
-
-        /* Velký počet zabalit do scrollable child regionu. */
-        const int inline_limit = 8;
-        bool use_scroll = ( del_count > inline_limit );
-        if ( use_scroll ) {
-            ImGui::BeginChild ( "##mrs_del_list",
-                                ImVec2 ( 420.0f, 180.0f ),
-                                ImGuiChildFlags_Borders );
-        }
-        for ( int i = 0; i < data->file_count; i++ ) {
-            if ( data->selected[i] ) {
-                ImGui::BulletText ( "%s.%s", data->files[i].name, data->files[i].ext );
-            }
-        }
-        if ( use_scroll ) {
-            ImGui::EndChild ();
-        }
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        if ( ButtonMinWidth ( _ ( "Delete" ) ) ) {
-            bool any_ok = false;
-            char errors[512] = "";
-            int err_len = 0;
-
-            for ( int i = data->file_count - 1; i >= 0; i-- ) {
+    /* #25 Delete N files (buňka F) - stav je v data->dlg.
+       s_del_names je jen pomocný buffer renderu (plní se každý snímek před modálem, nenese stav). */
+    {
+        static char s_del_names[PANEL_MRS_MAX_FILES][16];
+        const char *del_items[PANEL_MRS_MAX_FILES];
+        int del_count = 0;
+        if ( data->dlg.pending_delete ) {
+            for ( int i = 0; i < data->file_count; i++ ) {
                 if ( !data->selected[i] ) continue;
-                en_MZDSK_RES res = panel_mrs_delete_file ( config, &data->files[i] );
-                if ( res == MZDSK_RES_OK ) {
-                    any_ok = true;
-                } else {
-                    char fn[16];
-                    format_fullname ( &data->files[i], fn, sizeof ( fn ) );
-                    int n = snprintf ( errors + err_len, sizeof ( errors ) - err_len,
-                                       "%s: %s\n", fn, mzdsk_get_error ( res ) );
-                    if ( n > 0 ) err_len += n;
-                }
+                snprintf ( s_del_names[del_count], sizeof ( s_del_names[0] ), "%s.%s", data->files[i].name,
+                           data->files[i].ext );
+                del_items[del_count] = s_del_names[del_count];
+                del_count++;
             }
+        }
+        char del_title[64];
+        snprintf ( del_title, sizeof ( del_title ), ngettext ( "Delete %d file?", "Delete %d files?", del_count ),
+                   del_count );
+        if ( mzdisk_dlg_confirm_list ( "mrs_delete", &data->dlg.pending_delete, del_title, del_items, del_count,
+                                       _L ( "Delete" ) ) == 1 ) {
+            const int attempted = count_selected ( data );
+            /* chybová hláška: řádek s vlastním důvodem pro každý soubor, který se smazat nepodařilo */
+            char errors[512] = "";
+            const int failed = panel_mrs_delete_selected ( data, config, NULL, errors, (int) sizeof ( errors ) );
 
-            if ( any_ok ) {
+            if ( failed < attempted ) {
                 *is_dirty = true;
-                panel_mrs_load ( data, detect );
+                mrs_reload ( data, detect );
             }
-            if ( err_len > 0 ) {
+            if ( errors[0] ) {
                 data->has_error = true;
                 strncpy ( data->error_msg, errors, sizeof ( data->error_msg ) - 1 );
             }
-            ImGui::CloseCurrentPopup ();
         }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Cancel" ) ) ) {
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
     }
 
-    /* Rename popup */
-    if ( g_mrs_pending_rename ) {
-        ImGui::OpenPopup ( "##mrs_rename" );
-        g_mrs_pending_rename = false;
-    }
+    /* #26 Rename (buňka D) - stav je v data->dlg */
+    {
+        const bool idx_ok = ( data->dlg.rename_index >= 0 && data->dlg.rename_index < data->file_count );
+        /* soubor mezitím zmizel (reload): nic k přejmenování */
+        if ( !idx_ok ) data->dlg.pending_rename = false;
+        char cur_name[16] = "";
+        if ( idx_ok ) {
+            const st_PANEL_MRS_FILE *f = &data->files[data->dlg.rename_index];
+            snprintf ( cur_name, sizeof ( cur_name ), "%s.%s", f->name, f->ext );
+        }
+        const int rr = mzdisk_dlg_rename ( "mrs_rename", &data->dlg.pending_rename, cur_name, _ ( "New name (NAME.EXT)" ),
+                                           data->dlg.rename_buf, (int) sizeof ( data->dlg.rename_buf ), NULL );
+        if ( rr == 1 && idx_ok ) {
+            st_PANEL_MRS_FILE *f = &data->files[data->dlg.rename_index];
+            /* poslední tečka jako CLI: OK bez úprav u "kdos..   " nesmí jméno rozbít */
+            char new_name[9], new_ext[4];
+            bool has_ext = false;
+            panel_mrs_split_name ( data->dlg.rename_buf, new_name, new_ext, &has_ext );
 
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##mrs_rename", nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        if ( g_mrs_rename_index >= 0 && g_mrs_rename_index < data->file_count ) {
-            st_PANEL_MRS_FILE *f = &data->files[g_mrs_rename_index];
-            ImGui::Text ( "%s: %s.%s", _ ( "Current name" ), f->name, f->ext );
-            ImGui::Spacing ();
-            ImGui::Text ( "%s:", _ ( "New name (NAME.EXT)" ) );
-            ImGui::SameLine ();
-            ImGui::SetNextItemWidth ( 200 );
-            if ( ImGui::IsWindowAppearing () ) ImGui::SetKeyboardFocusHere ();
-            bool enter = ImGui::InputText ( "##mrs_ren_input", g_mrs_rename_buf,
-                                            sizeof ( g_mrs_rename_buf ),
-                                            ImGuiInputTextFlags_EnterReturnsTrue );
-            ImGui::Spacing ();
-            ImGui::Separator ();
-            ImGui::Spacing ();
-
-            bool do_rename = enter || ButtonMinWidth ( "OK" );
-            if ( do_rename && g_mrs_rename_buf[0] != '\0' ) {
-                char new_name[9] = "", new_ext[4] = "";
-                const char *dot = strchr ( g_mrs_rename_buf, '.' );
-                if ( dot ) {
-                    int nlen = (int) ( dot - g_mrs_rename_buf );
-                    if ( nlen > 8 ) nlen = 8;
-                    strncpy ( new_name, g_mrs_rename_buf, nlen );
-                    strncpy ( new_ext, dot + 1, 3 );
-                } else {
-                    strncpy ( new_name, g_mrs_rename_buf, 8 );
+            en_MZDSK_RES res = panel_mrs_rename_file ( config, f,
+                new_name, has_ext ? new_ext : NULL );
+            if ( res == MZDSK_RES_OK ) {
+                *is_dirty = true;
+                /* ID souboru se přejmenováním nemění: přejmenovaný soubor zůstane vybraný, pokud ho filtr ukáže */
+                const uint8_t fid = f->file_id;
+                mrs_reload ( data, detect );
+                for ( int k = 0; k < data->file_count; k++ ) {
+                    if ( data->files[k].file_id == fid && data->dir.visible[k] ) {
+                        panel_dir_select_only ( &data->dir, data->selected, k );
+                        break;
+                    }
                 }
-
-                en_MZDSK_RES res = panel_mrs_rename_file ( config, f,
-                    new_name, dot ? new_ext : NULL );
-                if ( res == MZDSK_RES_OK ) {
-                    *is_dirty = true;
-                    panel_mrs_load ( data, detect );
-                } else {
-                    data->has_error = true;
-                    snprintf ( data->error_msg, sizeof ( data->error_msg ),
-                               "%s: %s", g_mrs_rename_buf, mzdsk_get_error ( res ) );
-                }
-                g_mrs_rename_index = -1;
-                ImGui::CloseCurrentPopup ();
-            }
-            if ( !do_rename ) {
-                ImGui::SameLine ();
-                if ( ButtonMinWidth ( _ ( "Cancel" ) ) ) {
-                    g_mrs_rename_index = -1;
-                    ImGui::CloseCurrentPopup ();
-                }
+            } else {
+                data->has_error = true;
+                snprintf ( data->error_msg, sizeof ( data->error_msg ),
+                           "%s: %s", data->dlg.rename_buf, _ ( mzdisk_dlg_res_reason ( res ) ) );
             }
         }
-        ImGui::EndPopup ();
+        if ( rr != -1 ) data->dlg.rename_index = -1;
     }
 
-    /* Error popup */
-    if ( data->has_error ) {
-        ImGui::OpenPopup ( "##mrs_error" );
-        data->has_error = false;
-    }
+    /* #27 chyba operace (MM, bez řádku File); stav je per panel */
+    (void) mzdisk_dlg_message ( "mrs_error", &data->has_error, _ ( "Error" ), data->error_msg );
 
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##mrs_error", nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        ImGui::TextColored ( ImVec4 ( 1.0f, 0.4f, 0.4f, 1.0f ), "%s", _ ( "Error" ) );
-        ImGui::Spacing ();
-        ImGui::TextUnformatted ( data->error_msg );
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-        if ( ButtonMinWidth ( "OK" ) ) {
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
-    }
+    /* --- #28 MZF Export Options (single-file Get MZF; buňka D, ui_hex_field) --- */
+    {
+        st_PANEL_MRS_MZF_EXPORT *mo = &data->mzf_export;
+        const char *labels[3] = { _ ( "Name" ), _ ( "Start" ), _ ( "Exec" ) };
+        /* nejmenší šířka pole jména jako v modálu Rename (MZDISK_DLG_RENAME_FIELD_W v dialogs_imgui.cpp) */
+        if ( mzdisk_dlg_form_begin ( "mrs_mzf_opts", &mo->show_opts, _ ( "MZF Export Options" ), labels, 3,
+                                     ui_px ( 200.0f ) ) ) {
+            ui_form_row ( labels[0] );
+            {
+                UiMonoFontScope mono;
+                ImGui::InputText ( "##mrs_mzf_name", mo->name, sizeof ( mo->name ) );
+            }
+            unsigned int v = (unsigned int) mo->fstrt & 0xFFFF;
+            ui_form_row ( labels[1] );
+            if ( ui_hex_field ( "##mrs_mzf_strt", &v, 4 ) ) mo->fstrt = (int) v;
+            v = (unsigned int) mo->fexec & 0xFFFF;
+            ui_form_row ( labels[2] );
+            if ( ui_hex_field ( "##mrs_mzf_exec", &v, 4 ) ) mo->fexec = (int) v;
 
-    /* --- MZF Export Options (single-file Get MZF) --- */
-    if ( data->mzf_export.show_opts ) {
-        ImGui::OpenPopup ( "##mrs_mzf_opts" );
-        data->mzf_export.show_opts = false;
-    }
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##mrs_mzf_opts", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        ImGui::TextColored ( ImVec4 ( 0.8f, 0.8f, 1.0f, 1.0f ), "%s", _ ( "MZF Export Options" ) );
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        ImGui::Text ( "%s:", _ ( "Name" ) );
-        ImGui::SameLine ( 120 );
-        ImGui::SetNextItemWidth ( 200 );
-        ImGui::InputText ( "##mrs_mzf_name", data->mzf_export.name,
-                            sizeof ( data->mzf_export.name ) );
-
-        ImGui::Text ( "STRT:" );
-        ImGui::SameLine ( 120 );
-        ImGui::SetNextItemWidth ( 80 );
-        {
-            char hex[5];
-            snprintf ( hex, sizeof ( hex ), "%04X", (unsigned) data->mzf_export.fstrt & 0xFFFF );
-            if ( ImGui::InputText ( "##mrs_mzf_strt", hex, sizeof ( hex ),
-                                     ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase ) ) {
-                unsigned v = 0;
-                if ( sscanf ( hex, "%x", &v ) == 1 && v <= 0xFFFF ) data->mzf_export.fstrt = (int) v;
+            const int er = mzdisk_dlg_form_end ( NULL, _L ( "Export.." ), true, false );
+            if ( er == 1 ) {
+                mo->open_file_dlg = true;
+            } else if ( er == 0 ) {
+                mo->file_idx = -1;
             }
         }
-        ImGui::SameLine ();
-        ImGui::TextDisabled ( "(0x0000-0xFFFF)" );
-
-        ImGui::Text ( "EXEC:" );
-        ImGui::SameLine ( 120 );
-        ImGui::SetNextItemWidth ( 80 );
-        {
-            char hex[5];
-            snprintf ( hex, sizeof ( hex ), "%04X", (unsigned) data->mzf_export.fexec & 0xFFFF );
-            if ( ImGui::InputText ( "##mrs_mzf_exec", hex, sizeof ( hex ),
-                                     ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase ) ) {
-                unsigned v = 0;
-                if ( sscanf ( hex, "%x", &v ) == 1 && v <= 0xFFFF ) data->mzf_export.fexec = (int) v;
-            }
-        }
-        ImGui::SameLine ();
-        ImGui::TextDisabled ( "(0x0000-0xFFFF)" );
-
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        if ( ButtonMinWidth ( _ ( "Export.." ) ) ) {
-            data->mzf_export.open_file_dlg = true;
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Cancel" ) ) ) {
-            data->mzf_export.file_idx = -1;
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
     }
 
     /* Po confirm options otevřít file dialog. */
@@ -1837,85 +1522,16 @@ static void process_popups ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
         fconfig.path = cfg->last_get_dir;
         char mzfname[24];
         snprintf ( mzfname, sizeof ( mzfname ), "%s.mzf", data->mzf_export.name );
+        mzdisk_fs_safe_name ( mzfname, sizeof ( mzfname ) );
         fconfig.fileName = mzfname;
-        ImGuiFileDialog::Instance ()->OpenDialog ( MRS_GET_DLG, _ ( "Export to MZF" ), ".mzf", fconfig );
+        mzdisk_places_before_open ();
+        ImGuiFileDialog::Instance ()->OpenDialog ( keys->get_mzf, _ ( "Export to MZF" ), ".mzf", fconfig );
     }
 
-    /* --- Set Addr popup (STRT/EXEC editor) --- */
-    if ( data->set_addr.show ) {
-        ImGui::OpenPopup ( "##mrs_set_addr" );
-        data->set_addr.show = false;
-    }
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##mrs_set_addr", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        int sai = data->set_addr.file_idx;
-        if ( sai >= 0 && sai < data->file_count ) {
-            const st_PANEL_MRS_FILE *sf = &data->files[sai];
-            ImGui::Text ( "%s: %s.%s", _ ( "File" ), sf->name, sf->ext );
-            ImGui::Spacing ();
-
-            ImGui::Text ( "STRT:" );
-            ImGui::SameLine ( 80 );
-            ImGui::SetNextItemWidth ( 80 );
-            {
-                char hex[5];
-                snprintf ( hex, sizeof ( hex ), "%04X", (unsigned) data->set_addr.fstrt & 0xFFFF );
-                if ( ImGui::InputText ( "##mrs_sa_strt", hex, sizeof ( hex ),
-                                         ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase ) ) {
-                    unsigned v = 0;
-                    if ( sscanf ( hex, "%x", &v ) == 1 && v <= 0xFFFF ) data->set_addr.fstrt = (int) v;
-                }
-            }
-            ImGui::SameLine ();
-            ImGui::TextDisabled ( "(0x0000-0xFFFF)" );
-
-            ImGui::Text ( "EXEC:" );
-            ImGui::SameLine ( 80 );
-            ImGui::SetNextItemWidth ( 80 );
-            {
-                char hex[5];
-                snprintf ( hex, sizeof ( hex ), "%04X", (unsigned) data->set_addr.fexec & 0xFFFF );
-                if ( ImGui::InputText ( "##mrs_sa_exec", hex, sizeof ( hex ),
-                                         ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase ) ) {
-                    unsigned v = 0;
-                    if ( sscanf ( hex, "%x", &v ) == 1 && v <= 0xFFFF ) data->set_addr.fexec = (int) v;
-                }
-            }
-            ImGui::SameLine ();
-            ImGui::TextDisabled ( "(0x0000-0xFFFF)" );
-
-            ImGui::Spacing ();
-            ImGui::Separator ();
-            ImGui::Spacing ();
-
-            if ( ButtonMinWidth ( "OK" ) ) {
-                en_MZDSK_RES r = panel_mrs_set_addr ( config, sf,
-                                                       (uint16_t) data->set_addr.fstrt,
-                                                       (uint16_t) data->set_addr.fexec );
-                if ( r == MZDSK_RES_OK ) {
-                    *is_dirty = true;
-                    panel_mrs_load ( data, detect );
-                } else {
-                    snprintf ( data->error_msg, sizeof ( data->error_msg ),
-                               "%s.%s: %s", sf->name, sf->ext, mzdsk_get_error ( r ) );
-                    data->has_error = true;
-                }
-                ImGui::CloseCurrentPopup ();
-            }
-            ImGui::SameLine ();
-            if ( ButtonMinWidth ( _ ( "Cancel" ) ) ) {
-                ImGui::CloseCurrentPopup ();
-            }
-        } else {
-            ImGui::TextDisabled ( "No file selected." );
-            if ( ButtonMinWidth ( "OK" ) ) ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
-    }
-
-    /* Bulk Get ASK popup (CP/M-style per-file i Apply-to-all akce). */
-    render_bulk_get_ask_popup ( data, config, cfg );
+    /* #23 dotaz bulk Get (Skip / Rename / Overwrite, Apply to all). */
+    st_MRS_GET_CTX gc = { data, config, owner_session_id, check, data->bulk_get.is_mzf, nullptr };
+    const st_PANEL_BULK_GET_SRC src = mrs_get_src ( &gc, cfg );
+    if ( panel_bulk_get_ask ( "mrs_bulk_get_ask", &data->bulk_get.run, &src ) ) mrs_bulk_get_finish ( data );
 }
 
 
@@ -1925,31 +1541,21 @@ static void process_popups ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
 
 extern "C" void panel_mrs_render ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
                                     st_MZDSK_DETECT_RESULT *detect, bool *is_dirty, st_MZDISK_CONFIG *cfg,
-                                    uint64_t owner_session_id )
+                                    uint64_t owner_session_id, bool busy, mzdisk_target_check_cb check )
 {
     if ( !data || !data->is_loaded ) {
         ImGui::TextDisabled ( "%s", _ ( "No MRS directory data." ) );
         return;
     }
 
-    if ( ImGui::BeginTabBar ( "##mrs_tabs" ) ) {
+    st_MRS_DLG_KEYS keys;
+    mrs_dlg_keys_init ( &keys, owner_session_id );
 
-        if ( TabItemWithTooltip ( _ ( "Directory" ) ) ) {
-            render_directory_tab ( data, config, detect, is_dirty, cfg, owner_session_id );
-            ImGui::EndTabItem ();
-        }
+    render_directory_tab ( data, config, detect, is_dirty, cfg, owner_session_id, busy, &keys );
 
-        if ( TabItemWithTooltip ( _ ( "FAT Map" ) ) ) {
-            render_fat_map_tab ( data );
-            ImGui::EndTabItem ();
-        }
-
-        ImGui::EndTabBar ();
-    }
-
-    /* popupy a dialogy jsou na úrovni okna, ne uvnitř tabu */
-    process_popups ( data, config, detect, is_dirty, cfg );
-    process_dialogs ( data, config, detect, is_dirty, cfg );
+    /* popupy a dialogy jsou na úrovni okna, za obsahem */
+    process_popups ( data, config, detect, is_dirty, cfg, &keys, owner_session_id, check );
+    process_dialogs ( data, config, cfg, &keys, owner_session_id, check );
 }
 
 
@@ -1958,284 +1564,79 @@ extern "C" void panel_mrs_render ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *con
  * ========================================================================= */
 
 
-/** @brief Příznak: čekáme na potvrzení Defrag. */
-static bool g_mrs_pending_defrag = false;
-
-/** @brief Příznak: defragmentace právě probíhá. */
-static bool g_mrs_defrag_running = false;
-
-/** @brief Log defragmentace (progress callback). */
-static char g_mrs_defrag_log[4096] = "";
-
-/** @brief Délka textu v defrag logu. */
-static int g_mrs_defrag_log_len = 0;
-
-/* Async infrastruktura pro defrag (audit C-5) - viz analogický komentář
- * v panel_cpm_imgui.cpp. */
-static SDL_Thread *g_mrs_defrag_thread = nullptr;
-static SDL_Mutex *g_mrs_defrag_mutex = nullptr;
-static SDL_AtomicInt g_mrs_defrag_done;
-static en_MZDSK_RES g_mrs_defrag_result = MZDSK_RES_OK;
-
-static struct mrs_defrag_ctx {
-    st_MZDSK_DISC *disc;
-    uint16_t fat_block;
-} g_mrs_defrag_ctx;
-
-/** @brief Příznak: čekáme na potvrzení Format File Area. */
-static bool g_mrs_pending_format = false;
-
-/** @brief Příznak: výsledek maintenance operace. */
-static bool g_mrs_maint_result = false;
-
-/** @brief Zpráva výsledku. */
-static char g_mrs_maint_msg[512] = "";
-
-/** @brief Příznak: výsledek je chyba. */
-static bool g_mrs_maint_is_error = false;
-
-
-/**
- * @brief Callback pro průběh defragmentace - ukládá zprávy do logu.
- *
- * @param message Textová zpráva.
- * @param user_data Nepoužívá se.
- */
-static void mrs_defrag_progress_cb ( const char *message, void *user_data )
+extern "C" bool panel_mrs_maintenance_render ( st_PANEL_MRS_DATA *data,
+                                               st_FSMRS_CONFIG *config,
+                                               st_MZDSK_DETECT_RESULT *detect,
+                                               bool *is_dirty,
+                                               st_MZDISK_BG_JOB *job,
+                                               bool busy )
 {
-    (void) user_data;
-    /* Volán z worker threadu - zápis do logu pod mutexem (audit C-5). */
-    if ( g_mrs_defrag_mutex ) SDL_LockMutex ( g_mrs_defrag_mutex );
-    /* Ochrana proti heap overflow: viz analogický komentář v
-     * panel_cpm_imgui.cpp -> cpm_defrag_progress_cb. */
-    size_t capacity = sizeof ( g_mrs_defrag_log );
-    if ( (size_t) g_mrs_defrag_log_len >= capacity - 1 ) {
-        if ( g_mrs_defrag_mutex ) SDL_UnlockMutex ( g_mrs_defrag_mutex );
-        return;
+    bool start_defrag = false;
+
+    /* Karty pod sebou (koncept d3-maint-v2, buňka C); během úlohy jsou tlačítka
+       zakázaná a výsledek ukazuje jen karta operace `job->op` (K06). */
+
+    /* defragmentace běží jako úloha session, průběh a výsledek v `job`;
+       konfiguraci MRS po konci obnoví nová detekce v reload_panels */
+    if ( panel_maint_card_begin ( "mrs_maint_defrag", _ ( "Defragmentation" ),
+                                  _ ( "Reads all files into memory, formats file area, and writes files sequentially without gaps. System area is preserved." ),
+                                  _L ( "Defragment" ), !busy ) ) {
+        data->dlg.pending_defrag = true;
     }
-    size_t remaining = capacity - (size_t) g_mrs_defrag_log_len;
-    int n = snprintf ( g_mrs_defrag_log + g_mrs_defrag_log_len, remaining, "%s", message );
-    if ( n > 0 ) {
-        if ( (size_t) n >= remaining ) {
-            g_mrs_defrag_log_len = (int) ( capacity - 1 );
-        } else {
-            g_mrs_defrag_log_len += n;
+    panel_maint_job_view ( job, MZDISK_MAINT_OP_DEFRAG, busy, "defrag_log" );
+    panel_maint_card_end ();
+
+    if ( panel_maint_card_begin ( "mrs_maint_format", _ ( "Format (File Area)" ),
+                                  _ ( "Reinitializes FAT and directory. System area (boot + MRS driver) is preserved. All files become inaccessible." ),
+                                  _L ( "Format File Area" ), !busy ) ) {
+        data->dlg.pending_format = true;
+    }
+    panel_maint_job_view ( job, MZDISK_MAINT_OP_FORMAT, busy, "format_log" );
+    panel_maint_card_end ();
+
+    /* ======= Potvrzovací dialogy (stav je v data->dlg, kreslí panel, jehož dlg je vyvolal) ======= */
+
+    /* #30 Defragmentation (buňka A): po potvrzení ji spustí volající jako úlohu session */
+    {
+        st_MZDISK_DLG_CONFIRM c;
+        memset ( &c, 0, sizeof ( c ) );
+        c.title = _ ( "Defragmentation" );
+        c.text = _ ( "This will read all files into memory, format the file area, and write files sequentially without gaps. System area (boot code, MRS driver) will be preserved." );
+        c.warning = _ ( "WARNING: If the process is interrupted, data may be lost!" );
+        c.warning_tone = UI_FOOTER_TONE_ERROR;
+        c.confirm_label = _L ( "Defragment" );
+        c.destructive = true;
+        if ( mzdisk_dlg_confirm ( "mrs_defrag_confirm", &data->dlg.pending_defrag, &c ) == 1 && !busy ) {
+            start_defrag = true;
         }
     }
-    if ( g_mrs_defrag_mutex ) SDL_UnlockMutex ( g_mrs_defrag_mutex );
-}
 
-
-/**
- * @brief Worker thread entry point pro MRS defragmentaci (audit C-5).
- */
-static int mrs_defrag_thread_fn ( void *user_data )
-{
-    (void) user_data;
-    g_mrs_defrag_result = fsmrs_defrag ( g_mrs_defrag_ctx.disc,
-                                           g_mrs_defrag_ctx.fat_block,
-                                           mrs_defrag_progress_cb, nullptr );
-    SDL_SetAtomicInt ( &g_mrs_defrag_done, 1 );
-    return 0;
-}
-
-
-extern "C" void panel_mrs_maintenance_render ( st_PANEL_MRS_DATA *data,
-                                                st_FSMRS_CONFIG *config,
-                                                st_MZDSK_DETECT_RESULT *detect,
-                                                bool *is_dirty )
-{
-    ImVec2 center = ImGui::GetMainViewport ()->GetCenter ();
-
-    ImGui::TextWrapped ( "%s", _ ( "MRS disk maintenance operations." ) );
-    ImGui::Spacing ();
-    ImGui::Separator ();
-    ImGui::Spacing ();
-
-    /* --- Defrag --- */
-    ImGui::Text ( "%s", _ ( "Defragmentation" ) );
-    ImGui::TextWrapped ( "%s", _ ( "Reads all files into memory, formats file area, and writes files sequentially without gaps. System area is preserved." ) );
-    ImGui::Spacing ();
-
-    /* Polling worker threadu (audit C-5). */
-    if ( g_mrs_defrag_running && SDL_GetAtomicInt ( &g_mrs_defrag_done ) ) {
-        if ( g_mrs_defrag_thread ) {
-            SDL_WaitThread ( g_mrs_defrag_thread, nullptr );
-            g_mrs_defrag_thread = nullptr;
-        }
-        g_mrs_defrag_running = false;
-        en_MZDSK_RES res = g_mrs_defrag_result;
-        if ( res == MZDSK_RES_OK ) {
-            fsmrs_init ( config->disc, config->fat_block, config );
-            *is_dirty = true;
-            panel_mrs_load ( data, detect );
-            g_mrs_maint_is_error = false;
-            snprintf ( g_mrs_maint_msg, sizeof ( g_mrs_maint_msg ),
-                       "%s", _ ( "Defragmentation completed successfully." ) );
-        } else {
-            g_mrs_maint_is_error = true;
-            snprintf ( g_mrs_maint_msg, sizeof ( g_mrs_maint_msg ),
-                       "%s: %s", _ ( "Defragmentation failed" ), mzdsk_get_error ( res ) );
-        }
-        g_mrs_maint_result = true;
-    }
-
-    if ( g_mrs_defrag_running ) ImGui::BeginDisabled ();
-    if ( ImGui::Button ( _ ( "Defragment" ) ) ) {
-        g_mrs_pending_defrag = true;
-    }
-    if ( g_mrs_defrag_running ) ImGui::EndDisabled ();
-
-    if ( g_mrs_defrag_running ) {
-        ImGui::SameLine ();
-        ImGui::TextColored ( ImVec4 ( 1.0f, 0.85f, 0.2f, 1.0f ),
-                             "%s", _ ( "Defragmentation in progress..." ) );
-    }
-
-    /* defrag log - čteme pod mutexem. */
-    bool have_mrs_log;
-    if ( g_mrs_defrag_mutex ) SDL_LockMutex ( g_mrs_defrag_mutex );
-    have_mrs_log = ( g_mrs_defrag_log_len > 0 );
-    if ( g_mrs_defrag_mutex ) SDL_UnlockMutex ( g_mrs_defrag_mutex );
-
-    if ( have_mrs_log ) {
-        ImGui::Spacing ();
-        ImGui::BeginChild ( "mrs_defrag_log", ImVec2 ( 0, 150 ), ImGuiChildFlags_Borders );
-        if ( g_mrs_defrag_mutex ) SDL_LockMutex ( g_mrs_defrag_mutex );
-        ImGui::TextUnformatted ( g_mrs_defrag_log );
-        if ( g_mrs_defrag_mutex ) SDL_UnlockMutex ( g_mrs_defrag_mutex );
-        ImGui::SetScrollHereY ( 1.0f );
-        ImGui::EndChild ();
-    }
-
-    ImGui::Spacing ();
-    ImGui::Separator ();
-    ImGui::Spacing ();
-
-    /* --- Format File Area --- */
-    ImGui::Text ( "%s", _ ( "Format (File Area)" ) );
-    ImGui::TextWrapped ( "%s", _ ( "Reinitializes FAT and directory. System area (boot + MRS driver) is preserved. All files become inaccessible." ) );
-    ImGui::Spacing ();
-    if ( ImGui::Button ( _ ( "Format File Area" ) ) ) {
-        g_mrs_pending_format = true;
-    }
-
-    /* ======= Potvrzovací dialogy ======= */
-
-    /* Defrag potvrzení */
-    if ( g_mrs_pending_defrag ) {
-        ImGui::OpenPopup ( "##mrs_defrag_confirm" );
-        g_mrs_pending_defrag = false;
-    }
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##mrs_defrag_confirm", nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        ImGui::Text ( "%s", _ ( "Defragmentation" ) );
-        ImGui::Spacing ();
-        ImGui::TextWrapped ( "%s", _ ( "This will read all files into memory, format the file area, and write files sequentially without gaps. System area (boot code, MRS driver) will be preserved." ) );
-        ImGui::Spacing ();
-        ImGui::TextColored ( ImVec4 ( 1.0f, 0.7f, 0.3f, 1.0f ), "%s",
-                            _ ( "WARNING: If the process is interrupted, data may be lost!" ) );
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        if ( ImGui::Button ( _ ( "Defragment" ), ImVec2 ( 160, 0 ) ) ) {
-            /* Asynchronní defrag (audit C-5). Finalizace v polling bloku
-             * nahoře, zde jen nastavíme state a spustíme worker. */
-            g_mrs_defrag_log[0] = '\0';
-            g_mrs_defrag_log_len = 0;
-            g_mrs_defrag_running = true;
-            g_mrs_defrag_result = MZDSK_RES_OK;
-            SDL_SetAtomicInt ( &g_mrs_defrag_done, 0 );
-
-            if ( !g_mrs_defrag_mutex ) g_mrs_defrag_mutex = SDL_CreateMutex ();
-
-            g_mrs_defrag_ctx.disc = config->disc;
-            g_mrs_defrag_ctx.fat_block = config->fat_block;
-
-            g_mrs_defrag_thread = SDL_CreateThread ( mrs_defrag_thread_fn, "mrs_defrag", nullptr );
-            if ( !g_mrs_defrag_thread ) {
-                /* Fallback na synchronní cestu. */
-                g_mrs_defrag_running = false;
-                g_mrs_defrag_result = fsmrs_defrag ( config->disc, config->fat_block,
-                                                      mrs_defrag_progress_cb, nullptr );
-                SDL_SetAtomicInt ( &g_mrs_defrag_done, 1 );
-            }
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::SameLine ();
-        if ( ImGui::Button ( _ ( "Cancel" ), ImVec2 ( 160, 0 ) ) ) {
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
-    }
-
-    /* Format File Area potvrzení */
-    if ( g_mrs_pending_format ) {
-        ImGui::OpenPopup ( "##mrs_format_confirm" );
-        g_mrs_pending_format = false;
-    }
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##mrs_format_confirm", nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        ImGui::Text ( "%s", _ ( "Format File Area" ) );
-        ImGui::Spacing ();
-        ImGui::TextWrapped ( "%s", _ ( "This will reinitialize the FAT table and directory. All files will become inaccessible. System area (boot code, MRS driver) will be preserved." ) );
-        ImGui::Spacing ();
-        ImGui::TextColored ( ImVec4 ( 1.0f, 0.4f, 0.4f, 1.0f ), "%s",
-                            _ ( "WARNING: This operation cannot be undone!" ) );
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        if ( ButtonMinWidth ( _ ( "Format" ) ) ) {
+    /* #31 Format File Area (buňka A) */
+    {
+        st_MZDISK_DLG_CONFIRM c;
+        memset ( &c, 0, sizeof ( c ) );
+        c.title = _ ( "Format File Area" );
+        c.text = _ ( "This will reinitialize the FAT table and directory. All files will become inaccessible. System area (boot code, MRS driver) will be preserved." );
+        c.warning = _ ( "WARNING: This operation cannot be undone!" );
+        c.warning_tone = UI_FOOTER_TONE_ERROR;
+        c.confirm_label = _L ( "Format" );
+        c.destructive = true;
+        if ( mzdisk_dlg_confirm ( "mrs_format_confirm", &data->dlg.pending_format, &c ) == 1 && !busy ) {
             en_MZDSK_RES res = fsmrs_format_fs ( config->disc, config->fat_block );
+            /* výsledek v kartě a ve stavovém řádku (mzdisk_session_poll_job), K06 */
+            mzdisk_bg_job_set_result ( job, MZDISK_MAINT_OP_FORMAT, res );
+            /* neúspěch označí a obnoví mzdisk_session_poll_job() (obraz mohl být přepsán napůl) */
             if ( res == MZDSK_RES_OK ) {
                 /* reinicializovat config z nové FAT */
                 en_MZDSK_RES init_res = fsmrs_init ( config->disc, config->fat_block, config );
                 (void) init_res;
                 *is_dirty = true;
                 panel_mrs_load ( data, detect );
-                g_mrs_maint_is_error = false;
-                snprintf ( g_mrs_maint_msg, sizeof ( g_mrs_maint_msg ),
-                           "%s", _ ( "File area format completed successfully." ) );
-            } else {
-                g_mrs_maint_is_error = true;
-                snprintf ( g_mrs_maint_msg, sizeof ( g_mrs_maint_msg ),
-                           "%s: %s", _ ( "Format failed" ), mzdsk_get_error ( res ) );
             }
-            g_mrs_maint_result = true;
-            ImGui::CloseCurrentPopup ();
         }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Cancel" ) ) ) {
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
     }
 
-    /* Výsledek operace */
-    if ( g_mrs_maint_result ) {
-        ImGui::OpenPopup ( "##mrs_maint_result" );
-        g_mrs_maint_result = false;
-    }
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##mrs_maint_result", nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        if ( g_mrs_maint_is_error ) {
-            ImGui::TextColored ( ImVec4 ( 1.0f, 0.4f, 0.4f, 1.0f ), "%s", _ ( "Error" ) );
-        } else {
-            ImGui::TextColored ( ImVec4 ( 0.4f, 1.0f, 0.4f, 1.0f ), "%s", _ ( "Success" ) );
-        }
-        ImGui::Spacing ();
-        ImGui::TextUnformatted ( g_mrs_maint_msg );
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-        if ( ButtonMinWidth ( "OK" ) ) {
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
-    }
+    /* modál výsledku #32 zmizel (K06): výsledek je v kartě a ve stavovém řádku */
+    return start_defrag;
 }
+

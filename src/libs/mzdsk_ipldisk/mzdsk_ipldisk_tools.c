@@ -149,7 +149,9 @@ st_FSMZ_DIR_ITEM* fsmz_tool_get_diritem_pointer_and_dir_by_name ( st_MZDSK_DISC 
  *
  * 1. Blok 0: kontrola IPLPRO hlavičky - platná -> IPLPRO, neplatná -> FREE.
  * 2. Bloky v souborové oblasti (farea .. blocks): test bitmapy
- *    DINFO -> USED nebo FREE. Bootstrap bloky mají přednost -> BOOTSTRAP.
+ *    DINFO -> USED nebo FREE; volný blok s číslem blocks (mimo bootstrap)
+ *    -> OVER_FAREA, protože do něj disketový BASIC nezapisuje (měřeno).
+ *    Bootstrap bloky mají přednost -> BOOTSTRAP.
  * 3. Bloky mimo farea ale <= blocks: blok 15 -> META, bloky 16-23 -> DIR,
  *    ostatní jsou FREE, pokud nespadají do bootstrap rozsahu.
  * 4. Bloky za hranicí (> blocks): OVER_FAREA, případně BOOTSTRAP.
@@ -227,6 +229,12 @@ en_MZDSK_RES fsmz_tool_get_block_map ( st_MZDSK_DISC *disc,
                 int is_used = ( dinfo.map [ j / 8 ] >> ( j % 8 ) ) & 1;
                 type = is_used ? FSMZ_BLOCK_USED : FSMZ_BLOCK_FREE;
                 if ( is_used ) farea_used++;
+                /* Blok s číslem blocks BASIC nepoužívá (měřeno v K&P V1.5A i MZ-2Z046):
+                   volný se ukáže jako za hranicí oblasti, obsazený zůstane obsazený. */
+                if ( i == dinfo.blocks && !is_used && !( ( i >= system_start ) && ( i <= system_end ) ) ) {
+                    type = FSMZ_BLOCK_OVER_FAREA;
+                    over_farea++;
+                }
 
                 /* Bootstrap bloky mají přednost */
                 if ( ( i >= system_start ) && ( i <= system_end ) ) {
@@ -426,10 +434,59 @@ en_MZDSK_RES fsmz_tool_format_file_area ( st_MZDSK_DISC *disc ) {
 
 
 /**
+ * @brief Zjistí, zda stará bitmapa DINFO souhlasí s adresářem (pro nápovědu repair).
+ *
+ * Repair se spouští kvůli poškozené bitmapě, proto se stará bitmapa smí brát
+ * jako důkaz volného bloku jen tehdy, když obsahuje všechny bloky, které
+ * adresář jistě zabírá: bootstrap, seznamy čitelných souborů bez platného
+ * tvaru a celý tvar souborů s platným řetězem nebo indexem. Kopie se
+ * zastaralými odkazy na řetěz smazaného originálu tak bitmapu zneplatní
+ * (řetěz originálu BASIC při DELETE uvolnil), stejně jako vynulovaná bitmapa.
+ * Blok mimo bitmapu (před farea nebo za jejím koncem) kontrolu také shodí
+ * (fsmz_dinfo_block_is_set() vrací 0), záměrně: větev bez nápovědy je
+ * konzervativní. Kontrolují se jen jisté bloky; poškození, které vynuluje
+ * právě bity souvislého úseku mimo tvar, kontrolou projde (známé omezení).
+ *
+ * @param db Rozpis z fsmz_dir_blocks_build() bez nápovědy. Nesmí být NULL.
+ * @param old Stará DINFO se stejným farea. Nesmí být NULL.
+ * @return 1 = bitmapa souhlasí, 0 = nesouhlasí.
+ */
+static int fsmz_repair_old_bitmap_consistent ( const st_FSMZ_DIR_BLOCKS *db, const st_FSMZ_DINFO_BLOCK *old ) {
+    for ( uint32_t k = 0; k < db->boot_count; k++ ) {
+        if ( !fsmz_dinfo_block_is_set ( old, (uint16_t) ( db->boot_block + k ) ) ) return 0;
+    }
+    for ( uint16_t i = 0; i < db->items_count; i++ ) {
+        const st_FSMZ_DIR_BLOCKS_ITEM *it = &db->items [ i ];
+        if ( it->state == FSMZ_DIR_BLOCKS_UNREADABLE ) continue;
+        const uint16_t *list = it->shape_valid ? it->shape : it->list;
+        uint16_t count = it->shape_valid ? it->shape_count : it->count;
+        for ( uint16_t k = 0; k < count; k++ ) {
+            if ( !fsmz_dinfo_block_is_set ( old, list [ k ] ) ) return 0;
+        }
+    }
+    return 1;
+}
+
+
+/**
  * @brief Opraví DINFO blok přepočítáním bitmapy a počítadel.
  *
  * Projde celý adresář a bootstrap, přepočítá bitmapu souborové oblasti
- * a čítač obsazených bloků. Pole @c farea a @c blocks přepíše hodnotami
+ * a čítač obsazených bloků (used = farea + počet obsazených bitů bitmapy).
+ * Bloky souborů určí rozpis fsmz_dir_blocks_build(): řetěz u ftype 03h,
+ * index a úseky u ftype 04h, jinak souvislý úsek. Stará bitmapa (při
+ * stejném farea a jen když obsahuje všechny bloky, které adresář jistě
+ * zabírá) je nápovědou: soubor s platným řetězem nebo indexem
+ * obsadí celý tvar a z bloků svého souvislého úseku ty, které stará
+ * bitmapa měla obsazené (bez platné nápovědy všechny); přepnutý soubor
+ * se zastaralými odkazy obsadí souvislý úsek. Když některý datový blok
+ * nejde přečíst, zůstanou obsazené i všechny bity staré bitmapy. Dřívější
+ * souvislý výpočet u souborů 03h a 04h uvolňoval konce řetězů a úseky,
+ * které pak přepsal další zápis (bug 2026-12-11-002). Bloky mimo bitmapu
+ * a za polem blocks se přeskočí (dřív se pro block před farea a pro
+ * bootstrap u konce FAREA zapisovalo mimo bitmapu). Po nesouhlasné bitmapě
+ * zůstanou souvislé úseky souborů s platným tvarem obsazené i při dalších
+ * opravách (místo navíc, ne ztráta dat). Pole @c farea a @c blocks přepíše hodnotami
  * odvozenými z geometrie disku - starý obsah se nepoužívá, takže repair
  * opraví i DINFO poškozený náhodnými daty. Opravenou DINFO zapíše
  * zpět na disk.
@@ -447,8 +504,8 @@ en_MZDSK_RES fsmz_tool_repair_dinfo ( st_MZDSK_DISC *disc,
     en_MZDSK_RES err;
     st_FSMZ_DINFO_BLOCK dinfo;
     st_FSMZ_IPLPRO_BLOCK iplpro;
-    st_FSMZ_DIR dir;
-    st_FSMZ_DIR_ITEM *diritem;
+    st_FSMZ_DINFO_BLOCK old_dinfo;
+    st_FSMZ_DIR_BLOCKS db;
 
     if ( DSK_TOOLS_IDENTFORMAT_MZBASIC != disc->format ) {
         return MZDSK_RES_FORMAT_ERROR;
@@ -470,35 +527,70 @@ en_MZDSK_RES fsmz_tool_repair_dinfo ( st_MZDSK_DISC *disc,
     if ( EXIT_SUCCESS == fsmz_tool_test_iplpro_header ( &iplpro ) ) {
         dinfo.volume_number = FSMZ_DINFO_MASTER;
         if ( iplpro.block >= dinfo.farea ) {
-            uint16_t count_blocks = fsmz_blocks_from_size ( iplpro.fsize );
-            dinfo.used += count_blocks;
-            fsmz_update_farea_bitmap ( (uint8_t *) &dinfo.map,
-                                        FSMZ_DINFO_BITMAP_SET,
-                                        iplpro.block - dinfo.farea,
-                                        count_blocks );
+            /* po blocích s mezí bitmapy (dřív hromadné značení přeteklo za map[]
+               u bootstrapu na konci FAREA); used se spočítá z bitmapy na konci */
+            uint32_t count_blocks = fsmz_blocks_from_size ( iplpro.fsize );
+            for ( uint32_t k = 0; k < count_blocks && (uint32_t) iplpro.block + k < FSMZ_BLOCK_NUMBERS; k++ ) {
+                uint16_t b = (uint16_t) ( iplpro.block + k );
+                fsmz_update_dinfo_blocks_list ( &dinfo, FSMZ_DINFO_BITMAP_SET, &b, 1 );
+            }
         }
     } else {
         dinfo.volume_number = FSMZ_DINFO_SLAVE;
     }
 
-    err = fsmz_open_dir ( disc, &dir );
+    /* Bloky souborů podle rozpisu (řetěz 03h, index 04h, jinak souvisle).
+       Stará bitmapa (při stejném farea) slouží jako nápověda, jen když souhlasí
+       s adresářem (fsmz_repair_old_bitmap_consistent): soubor s platným řetězem
+       nebo indexem pak obsadí celý tvar a z bloků souvislého úseku jen ty,
+       které stará bitmapa měla obsazené; jinak celý souvislý úsek. Nejde-li
+       některý soubor přečíst, zůstanou obsazené všechny bity staré bitmapy
+       (při stejném farea). used = farea + počet obsazených bitů. */
+    int old_ok = ( fsmz_read_dinfo ( disc, &old_dinfo ) == MZDSK_RES_OK && old_dinfo.farea == dinfo.farea );
+    err = fsmz_dir_blocks_build ( disc, fsmz_dir_items, dinfo.farea, dinfo.blocks, NULL, &db );
     if ( err ) return err;
-
-    while ( 1 ) {
-        diritem = fsmz_read_dir ( disc, &dir, fsmz_dir_items, &err );
-        if ( err ) break;
-
-        /* ignorujeme smazané položky */
-        if ( diritem->ftype ) {
-            uint16_t count_blocks = fsmz_blocks_from_size ( diritem->fsize );
-            dinfo.used += count_blocks;
-            fsmz_update_farea_bitmap ( (uint8_t *) &dinfo.map,
-                                        FSMZ_DINFO_BITMAP_SET,
-                                        diritem->block - dinfo.farea,
-                                        count_blocks );
+    int old_valid = old_ok && fsmz_repair_old_bitmap_consistent ( &db, &old_dinfo );
+    if ( old_valid ) {
+        fsmz_dir_blocks_free ( &db );
+        err = fsmz_dir_blocks_build ( disc, fsmz_dir_items, dinfo.farea, dinfo.blocks, &old_dinfo, &db );
+        if ( err ) return err;
+    }
+    for ( uint16_t i = 0; i < db.items_count; i++ ) {
+        const st_FSMZ_DIR_BLOCKS_ITEM *it = &db.items [ i ];
+        if ( !it->shape_valid ) {
+            fsmz_update_dinfo_blocks_list ( &dinfo, FSMZ_DINFO_BITMAP_SET, it->list, it->count );
+            continue;
+        }
+        /* tvar: celý; u přepnutého (zastaralé odkazy) jen bity staré bitmapy.
+           Souvislý úsek přepnutého souboru je ve staré bitmapě vždy celý
+           (podmínka DEMOTED), níže se proto označí celý. */
+        for ( uint16_t k = 0; k < it->shape_count; k++ ) {
+            uint16_t b = it->shape [ k ];
+            if ( it->state == FSMZ_DIR_BLOCKS_DEMOTED && !fsmz_dinfo_block_is_set ( &old_dinfo, b ) ) continue;
+            fsmz_update_dinfo_blocks_list ( &dinfo, FSMZ_DINFO_BITMAP_SET, &b, 1 );
+        }
+        /* souvislý úsek: jen bity staré bitmapy, bez ní celý */
+        uint32_t n = fsmz_blocks_from_size ( it->fsize );
+        for ( uint32_t k = 0; k < n && (uint32_t) it->block + k < FSMZ_BLOCK_NUMBERS; k++ ) {
+            uint16_t b = (uint16_t) ( it->block + k );
+            if ( old_valid && !fsmz_dinfo_block_is_set ( &old_dinfo, b ) ) continue;
+            fsmz_update_dinfo_blocks_list ( &dinfo, FSMZ_DINFO_BITMAP_SET, &b, 1 );
         }
     }
-    if ( err != MZDSK_RES_FILE_NOT_FOUND ) return err;
+    if ( db.unreadable_count && old_ok ) {
+        for ( int i = 0; i < FSMZ_FAREA_BITMAP_SIZE; i++ ) dinfo.map [ i ] |= old_dinfo.map [ i ];
+    }
+    fsmz_dir_blocks_free ( &db );
+
+    /* used = farea + obsazené bity (bity za dinfo.blocks se nepočítají ani nenastavují) */
+    dinfo.used = dinfo.farea;
+    for ( uint32_t rel = 0; rel < FSMZ_FAREA_BITMAP_SIZE * 8; rel++ ) {
+        if ( (uint32_t) dinfo.farea + rel > dinfo.blocks ) {
+            dinfo.map [ rel / 8 ] &= (uint8_t) ~( 1u << ( rel % 8 ) );
+            continue;
+        }
+        if ( ( dinfo.map [ rel / 8 ] >> ( rel % 8 ) ) & 1 ) dinfo.used++;
+    }
 
     return fsmz_write_dinfo ( disc, &dinfo );
 }
@@ -630,58 +722,21 @@ static st_HANDLER* defrag_create_mem_mzf ( st_MZDSK_DISC *disc, st_MZF_HEADER *m
 
 
 /**
- * @brief Zapíše soubor na zformátovaný disk bez kontroly unikátnosti jména.
+ * @brief Soubor načtený do paměti pro defragmentaci.
  *
- * Najde volné souvislé místo, zapíše data, vytvoří položku adresáře
- * na zadané pozici a aktualizuje DINFO bitmapu. Na rozdíl od fsmz_write_file()
- * nekontroluje, zda jméno souboru již existuje - to je v kontextu defragmentace
- * zbytečné, protože disk byl právě naformátován.
- *
- * @param[in] disc            Otevřený disk v FSMZ formátu (RW). Nesmí být NULL.
- * @param[in] ftype           Souborový typ.
- * @param[in] mz_fname        Jméno souboru v Sharp MZ ASCII. Nesmí být NULL.
- * @param[in] fsize           Velikost souboru v bajtech.
- * @param[in] fstrt           Startovací adresa v paměti Z80.
- * @param[in] fexec           Spouštěcí adresa v paměti Z80.
- * @param[in] locked          Příznak uzamčení souboru.
- * @param[in] src             Zdrojový buffer s daty souboru. Nesmí být NULL.
- * @param[in] dir_position    Pozice v adresáři (1-based).
- * @param[in] fsmz_dir_items  Maximální počet položek adresáře (63 nebo 127).
- *
- * @return MZDSK_RES_OK při úspěchu, jinak chybový kód.
- *
- * @pre Disk musí být v FSMZ formátu se zformátovaným prázdným adresářem.
+ * @invariant data má size bajtů (NULL při size 0); layout je rozložení,
+ *            ve kterém se soubor četl a znovu zapíše (fsmz_dir_blocks_data_layout()).
  */
-static en_MZDSK_RES defrag_write_file ( st_MZDSK_DISC *disc, uint8_t ftype, uint8_t *mz_fname,
-                                         uint16_t fsize, uint16_t fstrt, uint16_t fexec, uint8_t locked,
-                                         void *src, uint8_t dir_position, uint8_t fsmz_dir_items ) {
-
-    en_MZDSK_RES err;
-    uint16_t start_block = 0;
-    uint16_t num_blocks = fsmz_blocks_from_size ( fsize );
-
-    err = fsmz_check_free_blocks ( disc, num_blocks, &start_block );
-    if ( err ) return err;
-
-    err = fsmz_write_blocks ( disc, start_block, fsize, src );
-    if ( err ) return err;
-
-    /* Připravíme položku adresáře */
-    st_FSMZ_DIR_ITEM diritem;
-    memset ( &diritem, 0x00, sizeof ( diritem ) );
-    diritem.ftype = ftype;
-    memcpy ( diritem.fname, mz_fname, FSMZ_FNAME_LENGTH );
-    diritem.locked = locked;
-    diritem.fsize = fsize;
-    diritem.fstrt = fstrt;
-    diritem.fexec = fexec;
-    diritem.block = start_block;
-
-    err = fsmz_save_diritem_to_position ( disc, &diritem, dir_position, fsmz_dir_items );
-    if ( err ) return err;
-
-    return fsmz_update_dinfo_farea_bitmap ( disc, FSMZ_DINFO_BITMAP_SET, start_block, num_blocks );
-}
+typedef struct st_DEFRAG_FILE {
+    uint8_t ftype;                              /**< Typ souboru */
+    uint8_t fname [ FSMZ_FNAME_LENGTH ];        /**< Jméno v Sharp MZ ASCII */
+    uint8_t locked;                             /**< Příznak uzamčení */
+    uint16_t fstrt;                             /**< Startovací adresa */
+    uint16_t fexec;                             /**< Spouštěcí adresa */
+    en_FSMZ_FILE_LAYOUT layout;                 /**< Rozložení dat */
+    uint8_t *data;                              /**< Data souboru (heap, vlastní defrag) */
+    uint32_t size;                              /**< Délka dat v bajtech */
+} st_DEFRAG_FILE;
 
 
 /**
@@ -689,7 +744,14 @@ static en_MZDSK_RES defrag_write_file ( st_MZDSK_DISC *disc, uint8_t ftype, uint
  *
  * Načte všechny soubory (a volitelně bootstrap) z FSMZ disku do paměti,
  * provede rychlý formát a znovu zapíše vše sekvenčně od začátku
- * souborové oblasti bez mezer.
+ * souborové oblasti bez mezer. Soubory se čtou a zapisují podle rozpisu
+ * fsmz_dir_blocks_build() (fsmz_dir_blocks_data_layout()): datový soubor
+ * BASICu 03h zůstane řetězem a 04h indexem s úseky, odkazy a položky
+ * indexu se přepočítají na nové bloky; soubor přepnutý na souvislý úsek
+ * a soubor s neplatným tvarem se přesunou souvisle beze změny obsahu.
+ * Dřív se přesouvaly souvisle všechny soubory a řetězy a indexy se
+ * rozbily (bug 2026-12-11-002). Nečitelný datový blok kteréhokoli souboru
+ * defrag zastaví před formátem s chybou čtení.
  *
  * @param[in] disc           Otevřený disk v FSMZ formátu (RW). Nesmí být NULL.
  * @param[in] fsmz_dir_items Maximální počet položek adresáře (63 nebo 127).
@@ -733,19 +795,11 @@ en_MZDSK_RES fsmz_tool_defrag ( st_MZDSK_DISC *disc,
     en_MZDSK_RES err;
     st_FSMZ_DINFO_BLOCK dinfo;
     st_FSMZ_IPLPRO_BLOCK iplpro;
-    st_MZF_HEADER *mzfhdr = NULL;
     st_HANDLER *iplpro_handler = NULL;
-    st_HANDLER **file_handler = malloc ( sizeof ( void* ) * fsmz_dir_items );
-    uint8_t *mz_fname = malloc ( sizeof ( uint8_t ) * FSMZ_FNAME_LENGTH * fsmz_dir_items );
-    uint8_t *file_locked = malloc ( sizeof ( uint8_t ) * fsmz_dir_items );
+    st_DEFRAG_FILE *files = calloc ( fsmz_dir_items ? fsmz_dir_items : 1, sizeof ( st_DEFRAG_FILE ) );
     int files_count = 0;
 
-    if ( !file_handler || !mz_fname || !file_locked ) {
-        free ( file_handler );
-        free ( mz_fname );
-        free ( file_locked );
-        return MZDSK_RES_UNKNOWN_ERROR;
-    }
+    if ( !files ) return MZDSK_RES_UNKNOWN_ERROR;
 
     err = fsmz_read_dinfo ( disc, &dinfo );
     if ( !err ) {
@@ -772,41 +826,45 @@ en_MZDSK_RES fsmz_tool_defrag ( st_MZDSK_DISC *disc,
             }
         }
 
+        /* Soubory podle rozpisu: řetěz 03h a index 04h se čtou po blocích
+           tvaru a znovu zapíší ve stejném rozložení (odkazy a index se
+           přepočítají), ostatní souvisle; nečitelný soubor defrag zastaví
+           před formátem (bug 2026-12-11-002). */
         if ( !err ) {
-            int i;
-            for ( i = 0; i < fsmz_dir_items; i++ ) {
-                st_FSMZ_DIR_ITEM *diritem = fsmz_tool_get_diritem_pointer_and_dir_by_id ( disc, i, NULL, fsmz_dir_items, &err );
-                if ( err != MZDSK_RES_FILE_NOT_FOUND ) {
-                    if ( err ) break;
+            st_FSMZ_DIR_BLOCKS db;
+            const en_MZDSK_RES build_err = fsmz_dir_blocks_build ( disc, fsmz_dir_items, dinfo.farea,
+                                                                   fsmz_last_usable_block ( disc, &dinfo ), &dinfo, &db );
+            err = build_err;
+            for ( uint16_t i = 0; !err && i < db.items_count; i++ ) {
+                const st_FSMZ_DIR_BLOCKS_ITEM *it = &db.items [ i ];
+                st_DEFRAG_FILE *f = &files [ files_count ];
 
-                    if ( !diritem->ftype ) continue;
+                st_FSMZ_DIR_ITEM *diritem = fsmz_tool_get_diritem_pointer_and_dir_by_id (
+                    disc, (uint8_t) ( it->position - 1 ), NULL, fsmz_dir_items, &err );
+                if ( err ) break;
+                f->ftype = diritem->ftype;
+                memcpy ( f->fname, diritem->fname, FSMZ_FNAME_LENGTH );
+                f->locked = diritem->locked;
+                f->fstrt = diritem->fstrt;
+                f->fexec = diritem->fexec;
 
-                    mzfhdr = mzf_tools_create_mzfhdr ( diritem->ftype, diritem->fsize, diritem->fstrt, diritem->fexec, ( uint8_t* ) &diritem->fname, FSMZ_FNAME_LENGTH - 1, NULL );
-                    if ( !mzfhdr ) {
+                f->layout = fsmz_dir_blocks_data_layout ( it );
+                f->size = fsmz_file_data_size ( f->layout, it->fsize );
+                if ( f->size ) {
+                    f->data = malloc ( f->size );
+                    if ( !f->data ) {
                         err = MZDSK_RES_UNKNOWN_ERROR;
                         break;
                     }
-
-                    /* Načteme všechny soubory - formát je vymaže */
-                    memcpy ( &mz_fname[( files_count * FSMZ_FNAME_LENGTH )], diritem->fname, FSMZ_FNAME_LENGTH );
-                    file_locked[files_count] = diritem->locked;
-                    file_handler[files_count] = defrag_create_mem_mzf ( disc, mzfhdr, diritem->block, &err );
-                    if ( !file_handler[files_count] ) {
-                        free ( mzfhdr );
-                        mzfhdr = NULL;
-                        break;
-                    }
-                    files_count++;
-
-                    free ( mzfhdr );
-                    mzfhdr = NULL;
-                    if ( err ) break;
                 }
+                files_count++;
+                uint32_t got = 0;
+                err = fsmz_read_file_data ( disc, it, f->data, f->size, &got, NULL );
             }
+            if ( build_err == MZDSK_RES_OK ) fsmz_dir_blocks_free ( &db );
         }
     }
 
-    if ( mzfhdr != NULL ) free ( mzfhdr );
 
     /* Máme načteno - provedeme formát a znovu zapíšeme vše sekvenčně.
      * Místo mazání po jednom a přepisování provedeme čistý formát
@@ -881,33 +939,11 @@ en_MZDSK_RES fsmz_tool_defrag ( st_MZDSK_DISC *disc,
 
             if ( progress_cb && files_count > 0 ) progress_cb ( "Defrag: writing files\n", cb_data );
 
-            int i;
-            for ( i = 0; i < files_count; i++ ) {
-
-                st_MZF_HEADER file_mzfhdr;
-                if ( EXIT_SUCCESS != mzf_read_header ( file_handler[i], &file_mzfhdr ) ) {
-                    err = MZDSK_RES_UNKNOWN_ERROR;
-                } else {
-
-                    /* Alokovat přesně tolik, kolik je potřeba (fsize je uint16_t).
-                     * Audit H-14 - dřívější malloc(0xffff) plýtval pamětí. */
-                    uint8_t *data = malloc ( file_mzfhdr.fsize );
-                    if ( !data ) {
-                        err = MZDSK_RES_UNKNOWN_ERROR;
-                    } else {
-                        if ( EXIT_SUCCESS != mzf_read_body ( file_handler[i], data, file_mzfhdr.fsize ) ) {
-                            err = MZDSK_RES_UNKNOWN_ERROR;
-                        } else {
-                            /* dir pozice: 1-based (0 je rezervovaná), soubory začínají od 1 */
-                            uint8_t dir_pos = (uint8_t) ( i + 1 );
-                            err = defrag_write_file ( disc, file_mzfhdr.ftype, MZF_UINT8_FNAME ( file_mzfhdr.fname ),
-                                                      file_mzfhdr.fsize, file_mzfhdr.fstrt, file_mzfhdr.fexec,
-                                                      file_locked[i], data, dir_pos, fsmz_dir_items );
-                        }
-                        free ( data );
-                    }
-                }
-
+            for ( int i = 0; i < files_count; i++ ) {
+                const st_DEFRAG_FILE *f = &files [ i ];
+                /* dir pozice: 1-based (0 je rezervovaná), soubory začínají od 1 */
+                err = fsmz_write_file_ex ( disc, f->ftype, f->layout, f->fname, f->fstrt, f->fexec,
+                                           f->locked, f->data, f->size, (uint8_t) ( i + 1 ), fsmz_dir_items );
                 if ( err ) break;
             }
         }
@@ -918,15 +954,8 @@ en_MZDSK_RES fsmz_tool_defrag ( st_MZDSK_DISC *disc,
         free ( iplpro_handler );
     }
 
-    int i;
-    for ( i = 0; i < files_count; i++ ) {
-        generic_driver_close ( file_handler[i] );
-        free ( file_handler[i] );
-    }
-
-    free ( file_handler );
-    free ( mz_fname );
-    free ( file_locked );
+    for ( int i = 0; i < files_count; i++ ) free ( files [ i ].data );
+    free ( files );
 
     return err;
 }

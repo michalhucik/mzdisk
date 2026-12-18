@@ -1,6 +1,6 @@
 # mzdsk-info - DSK Disk Image Inspector
 
-Tool version: 1.4.6. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
+Tool version: 1.6.1. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
 
 > **Disclaimer:** Always work on a copy of your DSK image, never on the
 > original. The author provides no warranty and accepts no liability for
@@ -11,12 +11,19 @@ Displays detailed information about Sharp MZ DSK disk images in the Extended
 CPC DSK format. The tool is read-only and does not modify the image. It
 automatically identifies the disk format (MZ-BASIC, CP/M SD, CP/M HD, MRS,
 boot-only) and shows geometry, track layout, sector map with filesystem
-auto-detection (FSMZ, CP/M SD/HD/SD2S/HD2S, MRS), boot sector contents,
+auto-detection (FSMZ, CP/M SD/HD/SD2S/HD2S, Sharp P-CP/M80, MRS), boot sector contents,
 and raw sector or FSMZ block data.
 
 Without any subcommand, displays basic image information including format
 identification, geometry (tracks, sides, sectors, sector size), and track
 layout rules.
+
+**Quick Disk:** a file that is a Quick Disk image (QDF or MZQ, recognised by `mzdsk_qd_probe()`) is
+not opened as a DSK. Without a command the tool prints a short summary (format, file size, number
+of files, status `clean` or the number of finding kinds and a pointer to `mzdsk-qd`) and exits with 0;
+the summary honours `-o json|csv`. The other commands (`--map`, `--boot`, `--sector`, `--block`)
+fail for a Quick Disk (use `mzdsk-qd`). A file with the `.mzq` or `.qdf` extension that is not a
+Quick Disk fails with exit status 1.
 
 ## Usage
 
@@ -37,7 +44,7 @@ mzdsk-info --lib-versions
 | Command | Description |
 |---------|-------------|
 | *(none)* | Show disk geometry, format and FSMZ info |
-| `--map` | Show disk usage map with filesystem auto-detection (FSMZ, CP/M SD/HD/SD2S/HD2S, MRS) |
+| `--map` | Show disk usage map with filesystem auto-detection (FSMZ, CP/M SD/HD/SD2S/HD2S, Sharp P-CP/M80, MRS) |
 | `--boot` | Show bootstrap (IPLPRO) info |
 | `--sector T S` | Hexdump of sector at track T, sector ID S (see note below) |
 | `--block N` | Hexdump of FSMZ block N |
@@ -93,9 +100,13 @@ By default, conversion is applied automatically based on context.
 
 **--inv / --noinv** - controls data inversion when reading sectors. The FSMZ
 filesystem (MZ-BASIC) stores data with bitwise inversion (XOR 0xFF) on tracks
-with 16 sectors of 256 bytes. By default, inversion is applied automatically
-based on detected track geometry. Use `--inv` to force inversion on all
-sectors, or `--noinv` to read raw uninverted data.
+with 16 sectors of 256 bytes, MRS and Sharp P-CP/M80 10x512B disks on the
+whole disk. By default, `--sector` inverts according to the recognized
+filesystem (16x256 B tracks always, all tracks on MRS and P-CP/M80 10x512B)
+and shows the data as the computer sees them; without a recognized
+filesystem only the track geometry decides. Use `--inv` to force inversion
+on all sectors, or `--noinv` to read the raw data on the disk. The dump
+header says `inverted`, `normal`, `forced INVERTED` or `forced NOT inverted`.
 
 **--sector T S** - displays a hex dump (16 bytes per line with offset, hex
 values, and ASCII) of the sector identified by absolute track number T and
@@ -116,9 +127,12 @@ mapping is based on the FSMZ filesystem layout.
 
 ### Disk Usage Map (--map)
 
-- Filesystem auto-detection (FSMZ, CP/M SD/HD/SD2S/HD2S, MRS)
+- Filesystem auto-detection (FSMZ, CP/M SD/HD/SD2S/HD2S, Sharp P-CP/M80, MRS)
 - Block numbers with usage indicators
 - Summary: total blocks, used blocks, free blocks
+- FSMZ: a free block numbered `blocks` (DINFO) is shown as over the file area,
+  because the disk BASIC never writes to it; `Free` in the disk info is
+  `blocks - used`, as in BASIC `DIR`
 
 ### Boot Sector (--boot)
 

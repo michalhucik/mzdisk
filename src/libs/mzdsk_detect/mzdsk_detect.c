@@ -74,10 +74,12 @@ int mzdsk_detect_is_plausible_cpm_entry ( const st_MZDSK_CPM_DIRENTRY *entry ) {
  *
  * Inicializuje DPB podle presetu, načte surový adresář a ověří,
  * že všechny položky projdou validací
- * mzdsk_detect_is_plausible_cpm_entry().
+ * mzdsk_detect_is_plausible_cpm_entry(). U presetu s invertovanými daty
+ * (PCPM80_10) navíc musí být aspoň jedna položka volný slot (E5h) nebo
+ * user 0-15, jinak by neinvertovaná výplň E5h (po inverzi user 1Ah) prošla.
  *
  * @param[in]  disc    Ukazatel na otevřený disk. Nesmí být NULL.
- * @param[in]  format  CP/M preset (SD/HD).
+ * @param[in]  format  CP/M preset (SD/HD/PCPM80/PCPM80_10).
  * @param[out] dpb_out Ukazatel, kam se při úspěchu uloží DPB.
  *                     Nesmí být NULL.
  *
@@ -103,14 +105,20 @@ int mzdsk_detect_try_cpm_preset ( st_MZDSK_DISC *disc,
         return 0;
     }
 
+    int cpm_slots = 0;
     for ( int i = 0; i < count; i++ ) {
         if ( !mzdsk_detect_is_plausible_cpm_entry ( &entries[i] ) ) {
             free ( entries );
             return 0;
         }
+        if ( entries[i].user == MZDSK_CPM_DELETED_ENTRY || entries[i].user <= 15 ) cpm_slots++;
     }
-
     free ( entries );
+
+    /* invertovaný preset: neinvertovaná výplň E5h dá po inverzi samé user 1Ah, které
+       pravidla položek připustí; bez jediného volného slotu nebo user 0-15 to není adresář */
+    if ( dpb.inverted && cpm_slots == 0 ) return 0;
+
     *dpb_out = dpb;
     return 1;
 }
@@ -120,7 +128,8 @@ int mzdsk_detect_try_cpm_preset ( st_MZDSK_DISC *disc,
  * @brief Zkusí auto-detekovat CP/M formát podle geometrie disku.
  *
  * Vybere kandidátní presety podle počtu sektorů na stopu
- * (9 -> SD, 18 -> HD) a postupně je zkouší validovat.
+ * (9 -> SD, 18 -> HD; geometrie Sharp P-CP/M80 -> PCPM80, její varianta
+ * 10x512 -> PCPM80_10) a postupně je zkouší validovat.
  *
  * @param[in]  disc       Ukazatel na otevřený disk. Nesmí být NULL.
  * @param[out] format_out Detekovaný preset (platný jen při návratové hodnotě 1).
@@ -131,6 +140,24 @@ int mzdsk_detect_try_cpm_preset ( st_MZDSK_DISC *disc,
 int mzdsk_detect_cpm_format ( st_MZDSK_DISC *disc,
                                en_MZDSK_CPM_FORMAT *format_out,
                                st_MZDSK_CPM_DPB *dpb_out ) {
+
+    /* Sharp P-CP/M80: geometrii pozná knihovna CP/M, ověří se jen adresář */
+    if ( mzdsk_cpm_is_pcpm80_geometry ( disc ) ) {
+        if ( mzdsk_detect_try_cpm_preset ( disc, MZDSK_CPM_FORMAT_PCPM80, dpb_out ) ) {
+            *format_out = MZDSK_CPM_FORMAT_PCPM80;
+            return 1;
+        }
+        return 0;
+    }
+
+    /* Sharp P-CP/M80 10x512 (sds400): invertovaný adresář na válci 1 */
+    if ( mzdsk_cpm_is_pcpm80_10_geometry ( disc ) ) {
+        if ( mzdsk_detect_try_cpm_preset ( disc, MZDSK_CPM_FORMAT_PCPM80_10, dpb_out ) ) {
+            *format_out = MZDSK_CPM_FORMAT_PCPM80_10;
+            return 1;
+        }
+        return 0;
+    }
 
     /* Najdeme první datové track rule (9x512 nebo 18x512) */
     st_DSK_TOOLS_TRACK_RULE_INFO *data_rule = NULL;
@@ -173,8 +200,12 @@ int mzdsk_detect_cpm_format ( st_MZDSK_DISC *disc,
  * 2. Pokud má disk CP/M-like geometrii (9x512 nebo 18x512),
  *    zkusí MRS FAT probe (blok 36). Pokud projde, vrátí
  *    MZDSK_FS_MRS s inicializovanou mrs_config.
- * 3. Zkusí CP/M presety (SD/HD) a validuje adresář. Pokud
+ * 3. Zkusí CP/M presety (SD/HD, P-CP/M80 podle geometrie) a validuje adresář. Pokud
  *    projde, vrátí MZDSK_FS_CPM s DPB a formátem.
+ *    Geometrie Sharp P-CP/M80 (40x2, 8x512, mzdsk_cpm_is_pcpm80_geometry())
+ *    zkusí preset PCPM80 bez MRS probe, geometrie 40x2 10x512
+ *    (mzdsk_cpm_is_pcpm80_10_geometry()) preset PCPM80_10; bez platného
+ *    adresáře BOOT_ONLY.
  * 4. Pokud má disk alespoň FSMZ boot track, vrátí
  *    MZDSK_FS_BOOT_ONLY.
  * 5. Jinak vrátí MZDSK_FS_UNKNOWN.
@@ -228,6 +259,17 @@ en_MZDSK_RES mzdsk_detect_filesystem ( st_MZDSK_DISC *disc,
         return MZDSK_RES_OK;
     }
 
+    /* Krok 3b: Sharp P-CP/M80 (identformat MZBOOT: data 8x512 nebo 10x512 nejsou SD ani HD);
+       MRS na této geometrii neexistuje, FAT probe se nezkouší */
+    if ( mzdsk_cpm_is_pcpm80_geometry ( disc ) || mzdsk_cpm_is_pcpm80_10_geometry ( disc ) ) {
+        if ( mzdsk_detect_cpm_format ( disc, &result->cpm_format, &result->cpm_dpb ) ) {
+            result->type = MZDSK_FS_CPM;
+            return MZDSK_RES_OK;
+        }
+        result->type = MZDSK_FS_BOOT_ONLY;
+        return MZDSK_RES_OK;
+    }
+
     /* Jen FSMZ boot track (MZBOOT identformat) */
     if ( disc->tracks_rules->mzboot_track ) {
         result->type = MZDSK_FS_BOOT_ONLY;
@@ -235,6 +277,28 @@ en_MZDSK_RES mzdsk_detect_filesystem ( st_MZDSK_DISC *disc,
     }
 
     return MZDSK_RES_OK;
+}
+
+
+/* dokumentace v mzdsk_detect.h */
+bool mzdsk_detect_all_tracks_inverted ( const st_MZDSK_DETECT_RESULT *result ) {
+    if ( result == NULL ) return false;
+    if ( result->type == MZDSK_FS_MRS ) return true;
+    if ( result->type == MZDSK_FS_CPM && result->cpm_dpb.inverted ) return true;
+    return false;
+}
+
+
+/* dokumentace v mzdsk_detect.h */
+bool mzdsk_detect_track_inverted ( const st_MZDSK_DISC *disc, const st_MZDSK_DETECT_RESULT *result,
+                                   uint16_t track ) {
+    if ( disc == NULL || disc->tracks_rules == NULL ) return false;
+    /* dsk_tools_get_rule_for_track() vrací poslední pravidlo i za koncem obrazu */
+    if ( track >= disc->tracks_rules->total_tracks || track > 0xFF ) return false;
+    const st_DSK_TOOLS_TRACK_RULE_INFO *rule = dsk_tools_get_rule_for_track ( disc->tracks_rules, (uint8_t) track );
+    if ( rule == NULL ) return false;
+    if ( rule->sectors == 16 && rule->ssize == DSK_SECTOR_SIZE_256 ) return true;
+    return mzdsk_detect_all_tracks_inverted ( result );
 }
 
 

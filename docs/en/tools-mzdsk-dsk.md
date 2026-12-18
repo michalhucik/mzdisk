@@ -1,6 +1,6 @@
 # mzdsk-dsk - DSK Container Diagnostics and Editing
 
-Tool version: 1.6.0. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
+Tool version: 1.7.1. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
 
 > **Disclaimer:** Always work on a copy of your DSK image, never on the
 > original. The author provides no warranty and accepts no liability for
@@ -18,9 +18,16 @@ verify image consistency.
 
 **Atomic writes:** Write operations (`repair`, `edit-header`, `edit-track`)
 are atomic - the entire DSK image is loaded into memory, operations run in
-RAM, and the result is flushed back in a single write only after successful
-completion. If an operation fails midway, the original file is left
-unchanged. Keeping backups for critical data is still recommended -
+RAM, and the result is saved back only after
+successful completion. If an operation fails midway, the original file is
+left unchanged. Saving takes two steps: first a complete rescue copy
+`<name>.rescue-YYYYMMDD-HHMMSS.<ext>` is written next to the image, only then
+is the original overwritten (and truncated to the image length at the end);
+after success the copy is deleted. The image is therefore written twice and
+the volume needs free space for its second copy. When saving fails, the tool
+exits with an error and prints the path of the copy holding the modified
+image, which stays on disk; if creating the copy already fails, the original
+is left unchanged. Keeping backups for critical data is still recommended -
 completed changes are irreversible.
 
 **Protection against invalid input:** The tool validates the DSK
@@ -182,6 +189,10 @@ mzdsk-dsk <image.dsk> check
   library older than 3.4.0 (`mzdsk-create` and geometry changes in
   `mzdsk-raw`). The mzdisk tools read them fine, but programs that rely
   on the length field may see the sectors as empty.
+- `TRUNCATED` - the file ends inside the last track found, part of its
+  data is missing. If whole tracks are missing, `BAD_TRACKCOUNT` is
+  reported and the first missing track has `READ_ERROR`; it is not
+  included in "Actual tracks".
 
 **Fatal errors** (automatic repair is not possible):
 - `BAD_FILEINFO` - invalid file_info identifier
@@ -189,7 +200,17 @@ mzdsk-dsk <image.dsk> check
 - `BAD_SIDE_NUM` - wrong side number in track header
 - `BAD_SECTORS` - invalid sector count
 - `BAD_SSIZE` - invalid encoded sector size
-- `DATA_UNREADABLE` - sector data cannot be read
+- `DATA_UNREADABLE` - sector data cannot be read (repairable in an image
+  with `TRUNCATED`)
+- `SECTOR_SIZES` - the sum of the sector sizes does not match the space
+  the track takes in the image. The sectors of such a track would be read
+  and written at wrong places; `repair` leaves it alone. Padding after
+  the last sector is not an error if the sector data lengths agree.
+- `TRACKS_FOLLOW` - another track header lies in the file behind the last
+  usable track: a track in the middle is damaged, or the track count in
+  the image header is lower than the real one. `repair` would end the
+  image here and drop the valid tracks, so it leaves the file alone.
+- a file without a single track
 
 **Informational flags** (not classified as errors - `check` returns 0):
 - `ODD_DOUBLE` - 2-sided image has an odd track count (unusual geometry)
@@ -199,7 +220,11 @@ mzdsk-dsk <image.dsk> check
 Per-track flag levels (printed in the "Track issues" section for damaged tracks):
 `NO_TRACKINFO` (missing Track-Info identifier), `READ_ERROR` (track data read failure),
 `BAD_TRACK_NUM`, `BAD_SIDE_NUM`, `BAD_SECTORS`, `BAD_SSIZE`, `BAD_TSIZE`,
-`DATA_UNREADABLE`, `ZERO_DATALEN`.
+`DATA_UNREADABLE`, `ZERO_DATALEN`, `SECTOR_SIZES`.
+
+The other tools and the GUI refuse to open a truncated image with
+a missing track header. If only data of the last track are missing, the
+image opens and reading the missing sectors returns an error.
 
 ### Example
 
@@ -250,7 +275,8 @@ Result: repairable errors found
 Performs diagnostics and then repairs all repairable errors:
 
 - **BAD_TRACKCOUNT** - wrong track count in the DSK header
-- **BAD_TSIZE** - wrong tsize value for one or more tracks
+- **BAD_TSIZE** - wrong tsize value for one or more tracks; the size of
+  a track is the sum of its sector sizes, which may differ
 - **TRAILING_DATA** - data beyond the last track; the file is truncated
   to `expected_image_size` (header + sum of actual tsize values of all
   tracks)
@@ -258,6 +284,12 @@ Performs diagnostics and then repairs all repairable errors:
   set to the size given by the encoded sector size (128/256/512/1024 B).
   Sector data, sector IDs, FDC statuses and non-zero lengths are left
   untouched.
+- **TRUNCATED** - missing data of the last track; filled with the filler
+  byte from the track header. If the second side of the last track is
+  missing in a double-sided image, an empty one is added so that the data
+  of the first side are kept. The original content of the missing data
+  cannot be recovered; a warning says how many bytes were filled and
+  with what.
 
 Fatal errors (wrong track/side numbers in track headers, invalid
 sectors, file smaller than header) cannot be repaired automatically.
@@ -267,7 +299,8 @@ mzdsk-dsk <image.dsk> repair
 ```
 
 Returns exit code 0 if the image is repaired or was already OK,
-1 if non-repairable errors remain.
+1 if non-repairable errors remain. With a non-repairable error the file
+is not changed, even if it also has repairable errors.
 
 **Cascaded repairs:** some errors are only revealed after another is
 fixed (typically `TRAILING_DATA` only surfaces after `BAD_TRACKCOUNT`

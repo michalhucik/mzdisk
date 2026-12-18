@@ -136,6 +136,8 @@
 //// PLACES FEATURES : BOOKMARKS /////
 //////////////////////////////////////
 
+/* uživatelské záložky: skupina Bookmarks je editovatelná, ve výchozím stavu sbalená */
+#define USE_PLACES_BOOKMARKS
 #define PLACES_BOOKMARK_DEFAULT_OPEPEND false
 #define placesBookmarksGroupName ICON_IGFD_BOOKMARK " Bookmarks"
 #define placesBookmarksDisplayOrder 0

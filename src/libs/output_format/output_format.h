@@ -29,7 +29,7 @@
 
 
 /** @brief Verze knihovny output_format. */
-#define OUTPUT_FORMAT_VERSION "1.1.1"
+#define OUTPUT_FORMAT_VERSION "1.1.2"
 
 
 /**
@@ -111,7 +111,8 @@ extern void outfmt_doc_end ( st_OUTFMT_CTX *ctx );
 /**
  * @brief Vypíše klíč-hodnota pár (řetězec) na kořenové úrovni.
  *
- * Pro JSON: "key": "value" (s JSON escapováním).
+ * Pro JSON: "key": "value" (s JSON escapováním; platné UTF-8 beze změny,
+ * ostatní bajty mimo tisknutelné ASCII jako \\u00XX).
  * Pro CSV: řádek "key,value" (s RFC 4180 escapováním); při prvním volání
  * se automaticky vypíše hlavička "key,value".
  * Pro TEXT je NOP.

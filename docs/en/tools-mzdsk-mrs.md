@@ -1,6 +1,6 @@
 # mzdsk-mrs - MRS Filesystem Tool
 
-Tool version: 2.12.1. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
+Tool version: 2.12.3. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
 
 > **Disclaimer:** Always work on a copy of your DSK image, never on the
 > original. The author provides no warranty and accepts no liability for
@@ -20,8 +20,15 @@ has its own FAT (1 byte per allocation block) and a 6-sector directory
 **Atomic writes:** Write operations (`put`, `era`, `ren`, `set-addr`,
 `init`, `defrag`, `put-block`) are atomic - the entire DSK image is loaded
 into memory,
-operations run in RAM, and the result is flushed back in a single write only
-after successful completion. If an operation fails midway, the original file
+operations run in RAM, and the result is saved back only after
+successful completion. If an operation fails midway, the original file is
+left unchanged. Saving takes two steps: first a complete rescue copy
+`<name>.rescue-YYYYMMDD-HHMMSS.<ext>` is written next to the image, only then
+is the original overwritten (and truncated to the image length at the end);
+after success the copy is deleted. The image is therefore written twice and
+the volume needs free space for its second copy. When saving fails, the tool
+exits with an error and prints the path of the copy holding the modified
+image, which stays on disk; if creating the copy already fails, the original
 is left unchanged. Keeping backups for critical data is still recommended -
 completed changes are irreversible.
 
@@ -95,7 +102,8 @@ to track 4, sector 1). For non-standard layouts this can be overridden.
 **--overwrite** - By default `get` and `get-block` refuse to write to
 an output file that already exists on the host (error
 `Output file '...' already exists. Use --overwrite to replace it.`,
-exit code 1). The `--overwrite` option allows the file to be replaced.
+exit code 1). The `--overwrite` option allows the file to be replaced,
+except for the disk image being read.
 It does not apply to `get --all`, where name collisions are handled by
 `--on-duplicate`.
 
@@ -374,7 +382,7 @@ mzdsk-mrs disk.dsk get --all --mzf <dir>
 | Option | Values | Default | Description |
 |--------|--------|---------|-------------|
 | `--mzf` | - | - | Export as MZF (128 B header + data) |
-| `--on-duplicate` | rename/overwrite/skip | rename | Duplicate file handling |
+| `--on-duplicate` | rename/overwrite/skip | rename | Duplicate file handling; `overwrite` never replaces the disk image being read |
 | `--ftype HH` | 0x00-0xFF | 0x01 | MZF file type (only with --mzf) |
 | `--exec-addr N` | 0x0000-0xFFFF | from dir | Override exec address (only with --mzf) |
 | `--strt-addr N` | 0x0000-0xFFFF | from dir | Override start address (only with --mzf) |
@@ -667,7 +675,8 @@ mzdsk-mrs disk.dsk era --id 1
 Renames a file on the MRS disk. Checks that the new name does not
 already exist. If the new name includes an extension (dot), the
 extension is also changed. Without an extension, only the filename
-part changes, the extension remains unchanged.
+part changes, the extension remains unchanged. Control characters and
+`< > , ; : = ? * [ ] | /` in the new name are rejected.
 
 ```
 mzdsk-mrs disk.dsk ren <name[.ext]> <new[.ext]>

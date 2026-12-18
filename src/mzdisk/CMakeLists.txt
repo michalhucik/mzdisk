@@ -26,9 +26,19 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/..)
 # Cesta k předkompilovaným mzdsk .a souborům
 set(MZDSK_LIBS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../build-libs)
 
+# Linker macOS (ld64) volby --start-group/--end-group nezná; statické
+# knihovny prochází opakovaně sám, takže se na Apple platformě vynechávají.
+if(APPLE)
+    set(MZDSK_LINK_GROUP_START "")
+    set(MZDSK_LINK_GROUP_END "")
+else()
+    set(MZDSK_LINK_GROUP_START "-Wl,--start-group")
+    set(MZDSK_LINK_GROUP_END "-Wl,--end-group")
+endif()
+
 # Všechny mzdsk knihovny jako link group (řeší vzájemné závislosti statických .a)
 set(MZDSK_ALL_LIBS
-    -Wl,--start-group
+    ${MZDSK_LINK_GROUP_START}
     ${MZDSK_LIBS_DIR}/libmzdsk_detect.a
     ${MZDSK_LIBS_DIR}/libmzdsk_cpm.a
     ${MZDSK_LIBS_DIR}/libmzdsk_mrs.a
@@ -38,11 +48,13 @@ set(MZDSK_ALL_LIBS
     ${MZDSK_LIBS_DIR}/libmzdsk_tools.a
     ${MZDSK_LIBS_DIR}/liboutput_format.a
     ${MZDSK_LIBS_DIR}/libdsk.a
+    ${MZDSK_LIBS_DIR}/libmzdsk_qd.a
+    ${MZDSK_LIBS_DIR}/libqd.a
     ${MZDSK_LIBS_DIR}/libmzf.a
     ${MZDSK_LIBS_DIR}/libendianity.a
     ${MZDSK_LIBS_DIR}/libsharpmz_ascii.a
     ${MZDSK_LIBS_DIR}/libgeneric_driver.a
-    -Wl,--end-group
+    ${MZDSK_LINK_GROUP_END}
 )
 
 # Binárka přímo do kořene build adresáře
@@ -53,9 +65,31 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 find_package(SDL3 REQUIRED)
 find_package(OpenGL REQUIRED)
 
-find_library(INTL_LIBRARY intl)
+if(APPLE)
+    # macOS: libintl v systému není, bere se z gettextu (např. Homebrew,
+    # keg-only - cestu předat přes CMAKE_PREFIX_PATH) včetně hlavičky.
+    find_package(Intl REQUIRED)
+    include_directories(${Intl_INCLUDE_DIRS})
+    set(INTL_LIBRARY ${Intl_LIBRARIES})
+    # OpenGL je na macOS označené jako zastaralé, varování by zakryla ostatní.
+    add_compile_definitions(GL_SILENCE_DEPRECATION)
+else()
+    find_library(INTL_LIBRARY intl)
+endif()
 if(NOT INTL_LIBRARY)
-    message(WARNING "libintl not found, i18n will not work")
+    # V glibc (Linux) je gettext přímo v libc a samostatná libintl tam není
+    # potřeba; varovat jen tam, kde gettext chybí úplně. Zkouší se překlad
+    # i slinkování skutečného volání: GNU libintl.h může gettext definovat
+    # jako makro (libintl_gettext) a pouhá kontrola symbolu by pak prošla
+    # bez knihovny.
+    include(CheckCSourceCompiles)
+    check_c_source_compiles("
+#include <libintl.h>
+int main ( void ) { return gettext ( \"\" ) == 0; }
+" MZDISK_GETTEXT_IN_LIBC)
+    if(NOT MZDISK_GETTEXT_IN_LIBC)
+        message(WARNING "libintl not found, i18n will not work")
+    endif()
     set(INTL_LIBRARY "")
 endif()
 
@@ -78,6 +112,14 @@ target_include_directories(imgui PUBLIC
 )
 target_link_libraries(imgui PUBLIC SDL3::SDL3 OpenGL::GL)
 target_compile_options(imgui PRIVATE -w)
+
+# Sonda UI pro externí harness (devtools/gui-harness/): zvláštní build `make gui-probe`
+# do build-gui-probe/. Zapne háčky ImGui Test Engine (bez knihovny Test Engine)
+# a přidá src/mzdisk/ui_probe.cpp. Produkční build (výchozí OFF) se nemění.
+option(MZDSK_UI_PROBE "Build with UI probe for the GUI test harness" OFF)
+if(MZDSK_UI_PROBE)
+    target_compile_definitions(imgui PUBLIC IMGUI_ENABLE_TEST_ENGINE MZDSK_UI_PROBE)
+endif()
 
 # --- ImGuiFileDialog (statická knihovna) ---
 
@@ -114,14 +156,41 @@ endif()
 
 add_executable(mzdisk
     main.c
+    launch.c
+    instance_link.c
+    shot_mode.c
+    app_frame.c
+    app_frame_imgui.cpp
+    help_keys.c
+    x11_support.c
+    x11_support_imgui.cpp
     ${MZDISK_RC}
     disk_session.c
+    bg_job.c
     panels/panel_info.c
     panels/panel_info_imgui.cpp
+    panels/panel_qd_info.c
+    panels/panel_qd_info_imgui.cpp
+    panels/panel_qd.c
+    panels/panel_qd_imgui.cpp
+    panels/panel_qd_maint.c
+    panels/panel_qd_maint_imgui.cpp
+    panels/panel_qd_track.c
+    panels/panel_qd_track_imgui.cpp
+    panels/panel_qd_hex.c
+    panels/panel_qd_hex_imgui.cpp
+    panels/mzname_display_imgui.cpp
     panels/panel_map.c
     panels/panel_map_imgui.cpp
+    panels/cpm_names.c
     panels/panel_hexdump.c
+    panels/hex_keys_imgui.cpp
     panels/panel_hexdump_imgui.cpp
+    panels/panel_dir.c
+    panels/panel_bulk_get.c
+    panels/panel_bulk_get_imgui.cpp
+    panels/panel_dir_imgui.cpp
+    panels/panel_maint_imgui.cpp
     panels/panel_fsmz.c
     panels/panel_fsmz_imgui.cpp
     panels/panel_cpm.c
@@ -139,12 +208,34 @@ add_executable(mzdisk
     panels/panel_settings.c
     panels/panel_settings_imgui.cpp
     config.c
+    dir_memory.c
+    config_paths.c
+    fs_utf8.c
+    dialogs.c
+    dialogs_imgui.cpp
+    file_dialogs_imgui.cpp
+    save_flow_imgui.cpp
+    file_places_imgui.cpp
     dragdrop.c
+    dnd_plan.c
     texture_utils.cpp
     app_imgui.cpp
     libs/mzglyphs/mzglyphs.c
     libs/mz_vcode/mz_vcode.c
+    libs/uikit/ui_scale.cpp
+    libs/uikit/ui_theme.cpp
+    libs/uikit/ui_fonts.cpp
+    libs/uikit/ui_font_loader.cpp
+    libs/uikit/ui_utf8.cpp
+    libs/uikit/ui_window.cpp
+    libs/uikit/ui_form.cpp
+    libs/uikit/ui_widgets.cpp
+    libs/uikit/ui_table_tool.cpp
 )
+
+if(MZDSK_UI_PROBE)
+    target_sources(mzdisk PRIVATE ui_probe.cpp)
+endif()
 
 target_include_directories(mzdisk PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}

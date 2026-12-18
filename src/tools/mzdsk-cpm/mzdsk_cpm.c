@@ -21,7 +21,7 @@
  * - format           - inicializace prázdného adresáře
  *
  * Globální volby:
- * - --format sd|hd   - formát disku (výchozí: autodetekce)
+ * - --format sd|hd|pcpm80|pcpm80-10 - formát disku (výchozí: autodetekce)
  * - --user N         - uživatelské číslo (0-15, výchozí: 0 pro file operace, všichni pro dir)
  * - --ro             - vynucený read-only režim
  * - --output FMT     - výstupní formát: text (výchozí), json, csv
@@ -80,10 +80,11 @@
 #include "libs/generic_driver/memory_driver.h"
 #include "libs/dsk/dsk_tools.h"
 #include "tools/common/mzdisk_cli_version.h"
+#include "tools/common/mzdisk_cli_save.h"
 
 
 /** @brief Verze nástroje mzdsk-cpm. */
-#define MZDSK_CPM_TOOL_VERSION "1.19.1"
+#define MZDSK_CPM_TOOL_VERSION "1.21.1"
 
 
 /**
@@ -93,6 +94,9 @@
  * S `--overwrite` = 1: dovoluje přepis. Settuje se z getopt v main().
  */
 static int g_allow_overwrite = 0;
+
+/** @brief Cesta k otevřenému obrazu, kterou export nesmí přepsat (NULL před otevřením; řetězec z argv, nevlastní se). */
+static const char *g_image_path = NULL;
 
 
 /**
@@ -134,6 +138,7 @@ static int confirm_destructive_op ( const char *op_name ) {
  */
 static int check_output_overwrite ( const char *path ) {
     if ( path == NULL || path[0] == '\0' ) return EXIT_SUCCESS;
+    if ( !mzdisk_cli_check_not_source ( g_image_path, path ) ) return EXIT_FAILURE;
     if ( g_allow_overwrite ) return EXIT_SUCCESS;
     if ( access ( path, F_OK ) == 0 ) {
         fprintf ( stderr,
@@ -330,6 +335,32 @@ static void format_attributes ( uint8_t attrs, char *buf, size_t buf_size ) {
 
 
 /**
+ * @brief Převede hodnotu volby --format na CP/M formát.
+ *
+ * Přijímá sd, hd, pcpm80 a pcpm80-10 (malými i velkými písmeny, jak je
+ * zavedeno u sd a hd).
+ *
+ * @param[in]  arg Hodnota volby. Nesmí být NULL.
+ * @param[out] out Výstup: formát; při chybě nezměněn.
+ * @return 0 při úspěchu, -1 pro neznámou hodnotu.
+ */
+static int parse_cpm_format ( const char *arg, en_MZDSK_CPM_FORMAT *out ) {
+    if ( strcmp ( arg, "sd" ) == 0 || strcmp ( arg, "SD" ) == 0 ) {
+        *out = MZDSK_CPM_FORMAT_SD;
+    } else if ( strcmp ( arg, "hd" ) == 0 || strcmp ( arg, "HD" ) == 0 ) {
+        *out = MZDSK_CPM_FORMAT_HD;
+    } else if ( strcmp ( arg, "pcpm80" ) == 0 || strcmp ( arg, "PCPM80" ) == 0 ) {
+        *out = MZDSK_CPM_FORMAT_PCPM80;
+    } else if ( strcmp ( arg, "pcpm80-10" ) == 0 || strcmp ( arg, "PCPM80-10" ) == 0 ) {
+        *out = MZDSK_CPM_FORMAT_PCPM80_10;
+    } else {
+        return -1;
+    }
+    return 0;
+}
+
+
+/**
  * @brief Zobrazí informace o CP/M disku.
  *
  * Vypíše detekovaný formát, parametry DPB a volné místo.
@@ -345,8 +376,10 @@ static en_MZDSK_RES cmd_disc_info ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB 
 
     const char *fmt_name;
     switch ( cpm_format ) {
-        case MZDSK_CPM_FORMAT_HD: fmt_name = "HD (18x512B, Lucky-Soft)"; break;
-        default:                  fmt_name = "SD (9x512B, Lamac)"; break;
+        case MZDSK_CPM_FORMAT_HD:     fmt_name = "HD (18x512B, Lucky-Soft)"; break;
+        case MZDSK_CPM_FORMAT_PCPM80: fmt_name = "P-CP/M80 (8x512B, 40x2 tracks, Sharp)"; break;
+        case MZDSK_CPM_FORMAT_PCPM80_10: fmt_name = "P-CP/M80 (10x512B, inverted, 40x2 tracks, Sharp)"; break;
+        default:                      fmt_name = "SD (9x512B, Lamac)"; break;
     }
 
     printf ( "\nCP/M Disk info:\n" );
@@ -912,10 +945,10 @@ static en_MZDSK_RES cmd_get ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *dpb,
     }
 
     size_t written = fwrite ( buffer, 1, bytes_read, fp );
-    fclose ( fp );
+    const int closed = fclose ( fp );  /* plný svazek se může ohlásit až tady */
     free ( buffer );
 
-    if ( written != bytes_read ) {
+    if ( closed != 0 || written != bytes_read ) {
         fprintf ( stderr, "Error: Write error to '%s'\n", output_path );
         return MZDSK_RES_DSK_ERROR;
     }
@@ -1142,10 +1175,10 @@ static en_MZDSK_RES cmd_get_mzf ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *d
     }
 
     size_t written = fwrite ( mzf_data, 1, mzf_size, fp );
-    fclose ( fp );
+    const int closed = fclose ( fp );  /* plný svazek se může ohlásit až tady */
     free ( mzf_data );
 
-    if ( written != mzf_size ) {
+    if ( closed != 0 || written != mzf_size ) {
         fprintf ( stderr, "Error: Write error to '%s'\n", output_path );
         return MZDSK_RES_DSK_ERROR;
     }
@@ -1433,6 +1466,10 @@ static en_MZDSK_RES cmd_get_all ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *d
             skipped++;
             continue;
         }
+        if ( !mzdisk_cli_check_not_source ( g_image_path, path_buf ) ) {
+            errors++;
+            continue;
+        }
 
         /* Detekce přejmenování - porovnáme s originální cestou */
         char orig_path[MAX_PATH_LEN];
@@ -1537,10 +1574,10 @@ static en_MZDSK_RES cmd_get_all ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *d
             }
 
             size_t written = fwrite ( mzf_data, 1, mzf_size, fp );
-            fclose ( fp );
+            const int closed = fclose ( fp );  /* plný svazek se může ohlásit až tady */
             free ( mzf_data );
 
-            if ( written != mzf_size ) {
+            if ( closed != 0 || written != mzf_size ) {
                 fprintf ( stderr, "Error: Write error to '%s'\n", path_buf );
                 errors++;
                 continue;
@@ -1560,9 +1597,9 @@ static en_MZDSK_RES cmd_get_all ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *d
             }
 
             size_t written = fwrite ( buffer, 1, bytes_read, fp );
-            fclose ( fp );
+            const int closed = fclose ( fp );  /* plný svazek se může ohlásit až tady */
 
-            if ( written != bytes_read ) {
+            if ( closed != 0 || written != bytes_read ) {
                 fprintf ( stderr, "Error: Write error to '%s'\n", path_buf );
                 errors++;
                 continue;
@@ -2180,7 +2217,9 @@ static en_MZDSK_RES cmd_defrag ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *dp
  *
  * Vypíše všechny parametry Disk Parameter Block včetně odvozených
  * hodnot. Slouží k ověření konfigurace při experimentování s
- * nestandardními formáty.
+ * nestandardními formáty. Nelineární pořadí stop (P-CP/M80) vypíše
+ * v textu zvláštním řádkem, JSON/CSV má vždy klíč track_order
+ * ("linear" nebo "side1-reversed").
  *
  * @param dpb Disk Parameter Block.
  * @param source Textový popis zdroje konfigurace (preset/custom).
@@ -2203,6 +2242,16 @@ static en_MZDSK_RES cmd_dpb ( const st_MZDSK_CPM_DPB *dpb, const char *source,
         printf ( "  AL1  = 0x%02X    Directory allocation byte 1\n", dpb->al1 );
         printf ( "  CKS  = %-5d   Check vector size\n", dpb->cks );
         printf ( "  OFF  = %-5d   Reserved tracks\n", dpb->off );
+        if ( dpb->side_map == MZDSK_CPM_SIDE_MAP_SIDE1_REVERSED ) {
+            printf ( "  Track order = side 0 cyl 0-%d, then side 1 cyl %d-0\n",
+                     dpb->map_cylinders - 1, dpb->map_cylinders - 1 );
+        } else if ( dpb->side_map == MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST ) {
+            printf ( "  Track order = cylinder per track: side 1 sectors 1-%d, then side 0 sectors %d-%d\n",
+                     dpb->spt / 8, dpb->spt / 8 + 1, dpb->spt / 4 );
+        }
+        if ( dpb->inverted ) {
+            printf ( "  Data        = inverted (XOR 0xFF)\n" );
+        }
 
         printf ( "\n  Derived:\n" );
         printf ( "  Block size  = %d B\n", dpb->block_size );
@@ -2229,6 +2278,10 @@ static en_MZDSK_RES cmd_dpb ( const st_MZDSK_CPM_DPB *dpb, const char *source,
         outfmt_kv_int ( &ctx, "cks", dpb->cks );
         outfmt_kv_int ( &ctx, "off", dpb->off );
         outfmt_kv_int ( &ctx, "block_size", dpb->block_size );
+        outfmt_kv_str ( &ctx, "track_order",
+                        dpb->side_map == MZDSK_CPM_SIDE_MAP_SIDE1_REVERSED ? "side1-reversed"
+                        : dpb->side_map == MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST ? "cylinder-side1-first" : "linear" );
+        outfmt_kv_str ( &ctx, "data", dpb->inverted ? "inverted" : "normal" );
         outfmt_kv_uint ( &ctx, "total_bytes", (unsigned long) ( (uint32_t) ( dpb->dsm + 1 ) * dpb->block_size ) );
         outfmt_doc_end ( &ctx );
     }
@@ -2342,38 +2395,42 @@ static en_MZDSK_RES cmd_get_block ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB 
 
     printf ( "\nExtract %u B from CP/M block %u into file: %s\n\n", (unsigned) size, block, out_file );
 
-    FILE *fh = fopen ( out_file, "wb" );
-    if ( fh == NULL ) {
-        fprintf ( stderr, "Error: Could not open file '%s': %s\n", out_file, strerror ( errno ) );
+    /* Nejdřív se přečte všechno, soubor se otevře až potom: chyba čtení nesmí zničit existující soubor
+     * (bug 2026-12-17-022). */
+    const size_t total = size;
+    uint8_t *out = malloc ( total );
+    if ( out == NULL ) {
+        fprintf ( stderr, "Error: Out of memory\n" );
         return MZDSK_RES_UNKNOWN_ERROR;
     }
 
     while ( size > 0 ) {
         uint16_t chunk = ( size > dpb->block_size ) ? dpb->block_size : (uint16_t) size;
-        uint8_t *buf = (uint8_t *) malloc ( dpb->block_size );
-        if ( buf == NULL ) { fclose ( fh ); return MZDSK_RES_UNKNOWN_ERROR; }
-
-        en_MZDSK_RES res = mzdsk_cpm_read_block ( disc, dpb, block, buf, chunk );
-        if ( res != MZDSK_RES_OK ) { free ( buf ); fclose ( fh ); return res; }
-
-        if ( fwrite ( buf, 1, chunk, fh ) != chunk ) {
-            fprintf ( stderr, "Error: Could not write to file: %s\n", strerror ( errno ) );
-            free ( buf ); fclose ( fh );
-            return MZDSK_RES_UNKNOWN_ERROR;
-        }
+        en_MZDSK_RES res = mzdsk_cpm_read_block ( disc, dpb, block, out + total - size, chunk );
+        if ( res != MZDSK_RES_OK ) { free ( out ); return res; }
 
         uint8_t tr, sec;
         uint16_t off;
         mzdsk_cpm_block_to_physical ( dpb, block, &tr, &sec, &off );
         printf ( "  Block %u (track %u, sector %u): %u B\n", block, tr, sec, chunk );
 
-        free ( buf );
         block++;
         size -= chunk;
     }
 
+    FILE *fh = fopen ( out_file, "wb" );
+    if ( fh == NULL ) {
+        fprintf ( stderr, "Error: Could not open file '%s': %s\n", out_file, strerror ( errno ) );
+        free ( out );
+        return MZDSK_RES_UNKNOWN_ERROR;
+    }
+    const size_t written = fwrite ( out, 1, total, fh );
+    free ( out );
+    if ( fclose ( fh ) != 0 || written != total ) {
+        fprintf ( stderr, "Error: Could not write to file: %s\n", strerror ( errno ) );
+        return MZDSK_RES_UNKNOWN_ERROR;
+    }
     printf ( "\nDone.\n\n" );
-    fclose ( fh );
     return MZDSK_RES_OK;
 }
 
@@ -2454,7 +2511,7 @@ static void print_usage ( FILE *out ) {
     fprintf ( out, "mzdsk-cpm " MZDSK_CPM_TOOL_VERSION " - CP/M filesystem management tool\n\n" );
     fprintf ( out, "Usage: mzdsk-cpm [options] <dsk_file> <command> [args...]\n\n" );
     fprintf ( out, "Global options:\n" );
-    fprintf ( out, "  --format sd|hd       Set CP/M format (default: autodetect)\n" );
+    fprintf ( out, "  --format sd|hd|pcpm80|pcpm80-10  Set CP/M format (default: autodetect)\n" );
     fprintf ( out, "  --user N         Set user number 0-15 (default: 0; dir: all if omitted)\n" );
     fprintf ( out, "  --ro             Forced read-only mode\n" );
     fprintf ( out, "  --force          Operate on a disk that is not detected as CP/M\n" );
@@ -2768,17 +2825,12 @@ int main ( int argc, char *argv[] ) {
                 g_assume_yes = 1;
                 break;
 
-            case 'f': /* --format sd|hd */
-                if ( strcmp ( optarg, "sd" ) == 0 || strcmp ( optarg, "SD" ) == 0 ) {
-                    forced_format = MZDSK_CPM_FORMAT_SD;
-                    format_forced = 1;
-                } else if ( strcmp ( optarg, "hd" ) == 0 || strcmp ( optarg, "HD" ) == 0 ) {
-                    forced_format = MZDSK_CPM_FORMAT_HD;
-                    format_forced = 1;
-                } else {
-                    fprintf ( stderr, "Error: Unknown format '%s' (use sd or hd)\n", optarg );
+            case 'f': /* --format sd|hd|pcpm80|pcpm80-10 */
+                if ( parse_cpm_format ( optarg, &forced_format ) != 0 ) {
+                    fprintf ( stderr, "Error: Unknown format '%s' (use sd, hd, pcpm80 or pcpm80-10)\n", optarg );
                     return EXIT_FAILURE;
                 }
+                format_forced = 1;
                 break;
 
             case 'o': /* --output FMT, -o FMT */
@@ -2877,14 +2929,11 @@ int main ( int argc, char *argv[] ) {
             case 'O': g_allow_overwrite = 1; break;  /* audit M-16 */
             case 'y': g_assume_yes = 1; break;       /* audit M-17 */
             case 'f':
-                if ( strcmp ( optarg, "sd" ) == 0 || strcmp ( optarg, "SD" ) == 0 ) {
-                    forced_format = MZDSK_CPM_FORMAT_SD; format_forced = 1;
-                } else if ( strcmp ( optarg, "hd" ) == 0 || strcmp ( optarg, "HD" ) == 0 ) {
-                    forced_format = MZDSK_CPM_FORMAT_HD; format_forced = 1;
-                } else {
-                    fprintf ( stderr, "Error: Unknown format '%s' (use sd or hd)\n", optarg );
+                if ( parse_cpm_format ( optarg, &forced_format ) != 0 ) {
+                    fprintf ( stderr, "Error: Unknown format '%s' (use sd, hd, pcpm80 or pcpm80-10)\n", optarg );
                     return EXIT_FAILURE;
                 }
+                format_forced = 1;
                 break;
             case 'o':
                 if ( outfmt_parse ( optarg, &output_format ) != 0 ) {
@@ -2957,6 +3006,7 @@ int main ( int argc, char *argv[] ) {
     /* Otevření DSK souboru */
     st_MZDSK_DISC disc;
     en_MZDSK_RES err;
+    g_image_path = dsk_filename;
 
     if ( is_write_op ) {
         err = mzdsk_disc_open_memory ( &disc, dsk_filename, FILE_DRIVER_OPMODE_RW );
@@ -3030,6 +3080,17 @@ int main ( int argc, char *argv[] ) {
         dpb.blm = (uint8_t) ( ( 1u << dpb.bsh ) - 1 );
         dpb.block_size = (uint16_t) ( 128u << dpb.bsh );
         dpb.cks = ( dpb.drm + 1 ) / 4;
+
+        /* Válcové pořadí stop (P-CP/M80 10x512) dělí SPT na dvě strany po celých
+           sektorech; nevyhovující vlastní DPB by tiše adresoval špatné sektory.
+           Ostatní formáty vlastní DPB nevalidují (dosavadní chování). */
+        if ( dpb.side_map == MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST
+             && mzdsk_cpm_validate_dpb ( &dpb ) != MZDSK_RES_OK ) {
+            fprintf ( stderr, "Error: Custom DPB is not valid for the pcpm80-10 format"
+                              " (SPT must be a non-zero multiple of 8)\n" );
+            mzdsk_disc_close ( &disc );
+            return EXIT_FAILURE;
+        }
     }
 
     /* Textový popis zdroje konfigurace */
@@ -3038,8 +3099,10 @@ int main ( int argc, char *argv[] ) {
         dpb_source = "custom";
     } else if ( format_forced ) {
         switch ( cpm_format ) {
-            case MZDSK_CPM_FORMAT_HD: dpb_source = "HD preset"; break;
-            default:                  dpb_source = "SD preset"; break;
+            case MZDSK_CPM_FORMAT_HD:     dpb_source = "HD preset"; break;
+            case MZDSK_CPM_FORMAT_PCPM80: dpb_source = "P-CP/M80 preset"; break;
+            case MZDSK_CPM_FORMAT_PCPM80_10: dpb_source = "P-CP/M80 10x512 preset"; break;
+            default:                      dpb_source = "SD preset"; break;
         }
     } else {
         dpb_source = "autodetected";
@@ -3634,7 +3697,7 @@ int main ( int argc, char *argv[] ) {
     if ( is_write_op && err == MZDSK_RES_OK ) {
         en_MZDSK_RES save_err = mzdsk_disc_save ( &disc );
         if ( save_err != MZDSK_RES_OK ) {
-            fprintf ( stderr, "Error: Could not save DSK file: %s\n", mzdsk_get_error ( save_err ) );
+            mzdisk_cli_report_save_error ( &disc, save_err );
             mzdsk_disc_close ( &disc );
             return EXIT_FAILURE;
         }

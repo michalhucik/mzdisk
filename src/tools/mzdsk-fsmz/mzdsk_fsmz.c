@@ -78,14 +78,18 @@
 static en_MZF_NAME_ENCODING g_name_encoding = MZF_NAME_ASCII_EU;
 #include "libs/dsk/dsk_tools.h"
 #include "tools/common/mzdisk_cli_version.h"
+#include "tools/common/mzdisk_cli_save.h"
 
 
 /** @brief Verze nástroje mzdsk-fsmz. */
-#define MZDSK_FSMZ_VERSION "1.14.3"
+#define MZDSK_FSMZ_VERSION "1.15.3"
 
 
 /** @brief Globální flag `--overwrite` (audit M-16). */
 static int g_allow_overwrite = 0;
+
+/** @brief Cesta k otevřenému obrazu, kterou export nesmí přepsat (NULL před otevřením; řetězec z argv, nevlastní se). */
+static const char *g_image_path = NULL;
 
 
 /** @brief Globální flag `--yes` (audit M-17). */
@@ -142,6 +146,7 @@ static int warn_fname_truncation ( const char *filename ) {
  */
 static int check_output_overwrite ( const char *path ) {
     if ( path == NULL || path[0] == '\0' ) return EXIT_SUCCESS;
+    if ( !mzdisk_cli_check_not_source ( g_image_path, path ) ) return EXIT_FAILURE;
     if ( g_allow_overwrite ) return EXIT_SUCCESS;
     if ( access ( path, F_OK ) == 0 ) {
         fprintf ( stderr,
@@ -249,14 +254,71 @@ static void print_filename ( const uint8_t *fname ) {
 
 
 /**
+ * @brief Počty bloků souborů adresáře podle skutečného rozložení, indexované pozicí.
+ *
+ * Velikost pole na pozice 0 až 255. Pozice (ID + 1) souboru, který čte
+ * fsmz_dir_blocks_data_layout() jako řetěz nebo index, dostane počet bloků
+ * tvaru (03h: bloky řetězu, 04h: index + 16 bloků na úsek); souvisle čtené
+ * soubory a pozice, které rozpis nezná, mají 0 a počet se pak bere
+ * z velikosti (block_count_for()).
+ */
+typedef struct st_DIR_BLOCK_COUNTS {
+    uint16_t count [ 256 ];     /**< Počet bloků tvaru podle pozice, 0 = podle velikosti */
+} st_DIR_BLOCK_COUNTS;
+
+
+/**
+ * @brief Naplní počty bloků souborů z rozpisu fsmz_dir_blocks_build() s bitmapou z disku.
+ *
+ * Volá se před čtením adresáře, protože rozpis přepisuje disc->cache.
+ * Když rozpis selže (DINFO, paměť), zůstanou všechny počty 0 a výpis
+ * použije velikost jako dřív.
+ *
+ * @param disc Otevřený disk. Nesmí být NULL.
+ * @param fsmz_dir_items Maximální počet položek adresáře.
+ * @param[out] bc Výsledné počty. Nesmí být NULL.
+ */
+static void dir_block_counts_load ( st_MZDSK_DISC *disc, uint8_t fsmz_dir_items, st_DIR_BLOCK_COUNTS *bc ) {
+    st_FSMZ_DINFO_BLOCK dinfo;
+    st_FSMZ_DIR_BLOCKS db;
+
+    memset ( bc, 0, sizeof ( *bc ) );
+    if ( fsmz_read_dinfo ( disc, &dinfo ) != MZDSK_RES_OK ) return;
+    if ( fsmz_dir_blocks_build ( disc, fsmz_dir_items, dinfo.farea, fsmz_last_usable_block ( disc, &dinfo ),
+                                 &dinfo, &db ) != MZDSK_RES_OK ) return;
+    for ( uint16_t i = 0; i < db.items_count; i++ ) {
+        const st_FSMZ_DIR_BLOCKS_ITEM *it = &db.items [ i ];
+        if ( fsmz_dir_blocks_data_layout ( it ) != FSMZ_FILE_LAYOUT_CONTIGUOUS ) bc->count [ it->position ] = it->shape_count;
+    }
+    fsmz_dir_blocks_free ( &db );
+}
+
+
+/**
+ * @brief Počet bloků souboru pro výpis.
+ *
+ * @param bc Počty z dir_block_counts_load(). Nesmí být NULL.
+ * @param position Pozice položky v adresáři (ID + 1).
+ * @param fsize Pole fsize položky.
+ * @return Počet bloků tvaru, nebo fsmz_blocks_from_size(fsize) u souvisle čteného souboru.
+ */
+static uint16_t block_count_for ( const st_DIR_BLOCK_COUNTS *bc, uint8_t position, uint16_t fsize ) {
+    return bc->count [ position ] ? bc->count [ position ] : fsmz_blocks_from_size ( fsize );
+}
+
+
+/**
  * @brief Vytiskne detailní informace o položce adresáře.
  *
  * Výpis zahrnuje jméno (v uvozovkách), typ, příznak uzamčení,
  * startovací/spouštěcí adresu, velikost v bajtech/kB a počet bloků.
+ * U souboru 04h je pole fsize počet záznamů, ne bajty: místo velikosti
+ * se vypíše "N records".
  *
  * @param diritem Ukazatel na položku adresáře. Nesmí být NULL.
+ * @param block_count Počet bloků souboru (block_count_for()).
  */
-static void print_diritem ( st_FSMZ_DIR_ITEM *diritem ) {
+static void print_diritem ( st_FSMZ_DIR_ITEM *diritem, uint16_t block_count ) {
     printf ( "\"" );
     print_filename ( diritem->fname );
     printf ( "\"\n" );
@@ -265,14 +327,17 @@ static void print_diritem ( st_FSMZ_DIR_ITEM *diritem ) {
 
     printf ( "\tblock = %d, size = ", diritem->block );
 
-    if ( diritem->fsize < 1024 ) {
+    if ( diritem->ftype == FSMZ_FTYPE_BRD ) {
+        /* 04h: fsize je nejvyšší číslo záznamu (32 B), ne délka v bajtech */
+        printf ( "%d records", diritem->fsize );
+    } else if ( diritem->fsize < 1024 ) {
         printf ( "%d B", diritem->fsize );
     } else {
         float realsize = (float) diritem->fsize / 1024;
         printf ( "%0.2f kB ", realsize );
     }
 
-    printf ( " ( %d blocks )\n\n", fsmz_blocks_from_size ( diritem->fsize ) );
+    printf ( " ( %d blocks )\n\n", block_count );
 }
 
 
@@ -377,8 +442,10 @@ static void print_mzfhdr ( st_MZF_HEADER *mzfhdr ) {
 /**
  * @brief Zobrazí informace o FSMZ disku (celková/obsazená/volná kapacita).
  *
- * Přečte DINFO blok z disku a zobrazí statistiky v blocích a kB.
- * Funkce se volá automaticky pro každý textový subkomand jako hlavička
+ * Přečte DINFO blok z disku a zobrazí statistiky v blocích a kB:
+ * Total = blocks + 1 (fyzicky), Used = čítač used, Free = blocks - used
+ * (fsmz_dinfo_free_blocks(), jako DIR v disketovém BASICu, který blok
+ * s číslem blocks nepoužívá). Funkce se volá automaticky pro každý textový subkomand jako hlavička
  * výstupu.
  *
  * Pokud disk není v plném FSMZ formátu (např. CP/M, MRS, nebo jen boot
@@ -412,8 +479,9 @@ static en_MZDSK_RES cmd_print_disc_info ( st_MZDSK_DISC *disc ) {
     if ( dinfo.used > dinfo.blocks + 1 ) {
         printf ( "\tFree: 0 blocks ( 0 kB ) - disk is too small for FSMZ metadata (%d blocks needed)\n", dinfo.used );
     } else {
-        printf ( "\tFree: %d blocks ( %d kB )\n", ( dinfo.blocks + 1 - dinfo.used ),
-                 (int) ( fsmz_size_from_blocks ( dinfo.blocks + 1 - dinfo.used ) / 1024 ) );
+        /* jako DIR v BASICu: blok s číslem blocks se nepoužívá (fsmz_dinfo_free_blocks()) */
+        printf ( "\tFree: %d blocks ( %d kB )\n", fsmz_dinfo_free_blocks ( &dinfo ),
+                 (int) ( fsmz_size_from_blocks ( fsmz_dinfo_free_blocks ( &dinfo ) ) / 1024 ) );
     }
     printf ( "\n" );
     return MZDSK_RES_OK;
@@ -477,8 +545,16 @@ static en_MZDSK_RES cmd_print_dir ( st_MZDSK_DISC *disc, en_PRINTDIR_MODE pdir_m
         outfmt_array_begin ( &ctx, "files" );
     }
 
+    /* počty bloků podle rozložení (03h řetěz, 04h index) - před čtením adresáře, rozpis přepisuje cache */
+    st_DIR_BLOCK_COUNTS *bc = malloc ( sizeof ( *bc ) );
+    if ( !bc ) return MZDSK_RES_UNKNOWN_ERROR;
+    dir_block_counts_load ( disc, fsmz_dir_items, bc );
+
     err = fsmz_open_dir ( disc, &dir );
-    if ( err ) return err;
+    if ( err ) {
+        free ( bc );
+        return err;
+    }
 
     while ( 1 ) {
         diritem = fsmz_read_dir ( disc, &dir, fsmz_dir_items, &err );
@@ -494,7 +570,7 @@ static en_MZDSK_RES cmd_print_dir ( st_MZDSK_DISC *disc, en_PRINTDIR_MODE pdir_m
         if ( show ) {
             if ( output_format == OUTFMT_TEXT ) {
                 printf ( "id = %d - ", item_id );
-                print_diritem ( diritem );
+                print_diritem ( diritem, block_count_for ( bc, (uint8_t) ( item_id + 1 ), diritem->fsize ) );
             } else {
                 char name_str[MZF_FNAME_UTF8_BUF_SIZE];
                 fsmz_fname_to_str ( diritem->fname, name_str, sizeof ( name_str ) );
@@ -508,13 +584,14 @@ static en_MZDSK_RES cmd_print_dir ( st_MZDSK_DISC *disc, en_PRINTDIR_MODE pdir_m
                 outfmt_field_uint ( &ctx, "size", (unsigned long) diritem->fsize );
                 outfmt_field_hex16 ( &ctx, "exec", diritem->fexec );
                 outfmt_field_int ( &ctx, "block", diritem->block );
-                outfmt_field_int ( &ctx, "block_count", fsmz_blocks_from_size ( diritem->fsize ) );
+                outfmt_field_int ( &ctx, "block_count", block_count_for ( bc, (uint8_t) ( item_id + 1 ), diritem->fsize ) );
                 outfmt_item_end ( &ctx );
             }
             found_items++;
         }
         item_id++;
     }
+    free ( bc );
     if ( MZDSK_RES_IS_FATAL ( err ) ) return err;
 
     if ( output_format == OUTFMT_TEXT ) {
@@ -574,6 +651,11 @@ static en_MZDSK_RES cmd_print_fileinfo ( st_MZDSK_DISC *disc, char *filename, ui
         }
     }
 
+    /* počty bloků podle rozložení - před vyhledáním, rozpis přepisuje cache */
+    st_DIR_BLOCK_COUNTS *bc = malloc ( sizeof ( *bc ) );
+    if ( !bc ) return MZDSK_RES_UNKNOWN_ERROR;
+    dir_block_counts_load ( disc, fsmz_dir_items, bc );
+
     if ( filename != NULL ) {
         st_FSMZ_DIR dir_cache;
         diritem = fsmz_tool_get_diritem_pointer_and_dir_by_name ( disc, filename, &dir_cache, fsmz_dir_items, &err );
@@ -585,12 +667,16 @@ static en_MZDSK_RES cmd_print_fileinfo ( st_MZDSK_DISC *disc, char *filename, ui
         diritem = fsmz_tool_get_diritem_pointer_and_dir_by_id ( disc, item_id, NULL, fsmz_dir_items, &err );
     }
 
+    const uint16_t block_count = ( diritem != NULL )
+                                 ? block_count_for ( bc, (uint8_t) ( item_id + 1 ), diritem->fsize ) : 0;
+    free ( bc );
+
     if ( MZDSK_RES_IS_FATAL ( err ) ) return err;
 
     if ( diritem != NULL && diritem->ftype != 0x00 ) {
         if ( output_format == OUTFMT_TEXT ) {
             printf ( "OK\n\n" );
-            print_diritem ( diritem );
+            print_diritem ( diritem, block_count );
         } else {
             /* Buffer musí pokrýt i UTF-8 režim (audit M-30):
              * FSMZ_FNAME_LENGTH + 1 = 18 B stačí jen pro ASCII.
@@ -620,7 +706,7 @@ static en_MZDSK_RES cmd_print_fileinfo ( st_MZDSK_DISC *disc, char *filename, ui
             outfmt_field_uint ( &ctx, "size", (unsigned long) diritem->fsize );
             outfmt_field_hex16 ( &ctx, "exec", diritem->fexec );
             outfmt_field_int ( &ctx, "block", diritem->block );
-            outfmt_field_int ( &ctx, "block_count", fsmz_blocks_from_size ( diritem->fsize ) );
+            outfmt_field_int ( &ctx, "block_count", block_count );
             outfmt_item_end ( &ctx );
             outfmt_array_end ( &ctx );
 
@@ -760,6 +846,99 @@ static en_MZDSK_RES save_mzf_from_block ( st_MZDSK_DISC *disc, st_MZF_HEADER *mz
 
 
 /**
+ * @brief Uloží soubor adresáře jako MZF; data čte podle rozložení souboru.
+ *
+ * Data přečte fsmz_read_file_by_position(): datový soubor BASICu 03h po
+ * řetězu bez odkazů (oříznutý na fsize), 04h jako záznamy 1 až fsize po
+ * 32 B, ostatní souvisle. MZF hlavička nese typ, jméno a adresy z adresáře
+ * a délku přečtených dat (u 04h tedy počet záznamů x 32, ne fsize
+ * adresáře). Soubor 03h nebo 04h, který rozpis čte souvisle (neplatný
+ * řetěz či index, nebo souvislá kopie se zastaralými odkazy), se uloží
+ * souvisle jako dřív a vypíše se varování.
+ *
+ * @param disc Ukazatel na otevřený disk. Nesmí být NULL.
+ * @param diritem Položka adresáře (zkopíruje se před čtením dat, ukazatel do
+ *                disc->cache potom přestane platit). Nesmí být NULL.
+ * @param position Pozice položky v adresáři (ID + 1).
+ * @param mzf_filename Cesta k výstupnímu MZF souboru.
+ * @param fsmz_dir_items Maximální počet položek adresáře.
+ *
+ * @return MZDSK_RES_OK; MZDSK_RES_FORMAT_ERROR (chyba už vypsaná: data
+ *         se nevejdou do MZF, chyba čtení dat, nebo selhal zápis výstupu);
+ *         MZDSK_RES_UNKNOWN_ERROR při nedostatku paměti nebo vnitřní
+ *         nekonzistenci rozpisu (nevypsaná, doplní ji main).
+ */
+static en_MZDSK_RES save_mzf_from_position ( st_MZDSK_DISC *disc, const st_FSMZ_DIR_ITEM *diritem,
+                                             uint8_t position, char *mzf_filename, uint8_t fsmz_dir_items ) {
+
+    st_FSMZ_DIR_ITEM d;
+    memcpy ( &d, diritem, sizeof ( d ) );
+
+    uint8_t *body = malloc ( MZF_MAX_BODY_SIZE );
+    if ( !body ) return MZDSK_RES_UNKNOWN_ERROR;
+
+    uint32_t size = 0;
+    en_FSMZ_FILE_LAYOUT layout = FSMZ_FILE_LAYOUT_CONTIGUOUS;
+    en_MZDSK_RES err = fsmz_read_file_by_position ( disc, fsmz_dir_items, position, body, MZF_MAX_BODY_SIZE, &size, &layout );
+    if ( err == MZDSK_RES_BUFFER_SMALL ) {
+        fprintf ( stderr, "Error: file data (%lu bytes) do not fit into an MZF body (max %u bytes)\n",
+                  (unsigned long) size, (unsigned) MZF_MAX_BODY_SIZE );
+        free ( body );
+        return MZDSK_RES_FORMAT_ERROR;
+    }
+    if ( err == MZDSK_RES_UNKNOWN_ERROR ) {
+        free ( body );
+        return err;
+    }
+    if ( err ) {
+        fprintf ( stderr, "Error: cannot read file data from disk: %s\n", mzdsk_get_error ( err ) );
+        free ( body );
+        return MZDSK_RES_FORMAT_ERROR;
+    }
+    if ( layout == FSMZ_FILE_LAYOUT_CONTIGUOUS && ( d.ftype == FSMZ_FTYPE_BSD || d.ftype == FSMZ_FTYPE_BRD ) ) {
+        /* neplatný tvar nebo kopie se zastaralým řetězem (FSMZ_DIR_BLOCKS_DEMOTED) */
+        fprintf ( stderr, "Warning: BASIC data file is not read as a %s (no usable one), exported as contiguous blocks\n",
+                  ( d.ftype == FSMZ_FTYPE_BSD ) ? "block chain" : "record index" );
+    }
+
+    st_MZF_HEADER *mzfhdr = mzf_tools_create_mzfhdr ( d.ftype, (uint16_t) size, d.fstrt, d.fexec,
+                                                       ( uint8_t* ) &d.fname, FSMZ_FNAME_LENGTH - 1, NULL );
+    if ( !mzfhdr ) {
+        free ( body );
+        return MZDSK_RES_UNKNOWN_ERROR;
+    }
+
+    printf ( "Write file '" );
+    print_filename ( MZF_UINT8_FNAME ( mzfhdr->fname ) );
+    printf ( "' into %s\n\n", mzf_filename );
+
+    st_HANDLER *handler = generic_driver_open_memory ( NULL, &g_memory_driver_realloc, 1 );
+    if ( !handler ) {
+        fprintf ( stderr, "Error: cannot allocate in-memory MZF buffer\n" );
+        free ( mzfhdr );
+        free ( body );
+        return MZDSK_RES_UNKNOWN_ERROR;
+    }
+    handler->spec.memspec.swelling_enabled = 1;
+
+    err = MZDSK_RES_OK;
+    if ( EXIT_SUCCESS != mzf_write_header ( handler, mzfhdr ) || EXIT_FAILURE == mzf_write_body ( handler, body, (uint16_t) size ) ) {
+        fprintf ( stderr, "Error: cannot build MZF file in memory\n" );
+        err = MZDSK_RES_UNKNOWN_ERROR;
+    } else if ( EXIT_SUCCESS != generic_driver_save_memory ( handler, mzf_filename ) ) {
+        fprintf ( stderr, "Error: cannot write output file '%s': %s\n", mzf_filename, strerror ( errno ) );
+        err = MZDSK_RES_FORMAT_ERROR;
+    }
+
+    generic_driver_close ( handler );
+    free ( handler );
+    free ( mzfhdr );
+    free ( body );
+    return err;
+}
+
+
+/**
  * @brief Extrahuje soubor z FSMZ do MZF podle jména nebo ID.
  *
  * Vyhledá soubor v adresáři, vytvoří MZF hlavičku a uloží
@@ -792,12 +971,17 @@ static en_MZDSK_RES cmd_get_mzf ( st_MZDSK_DISC *disc, char *filename, uint8_t i
     }
 
     en_MZDSK_RES err;
+    st_FSMZ_DIR dir;
+    uint8_t position;
     if ( filename != NULL ) {
         printf ( "\nFSMZ Get file name: %s - ", filename );
-        diritem = fsmz_tool_get_diritem_pointer_and_dir_by_name ( disc, filename, NULL, fsmz_dir_items, &err );
+        diritem = fsmz_tool_get_diritem_pointer_and_dir_by_name ( disc, filename, &dir, fsmz_dir_items, &err );
+        /* fsmz_read_dir() pozici po vrácení položky inkrementuje */
+        position = (uint8_t) ( dir.position - 1 );
     } else {
         printf ( "\nFSMZ Get file ID: %d - ", item_id );
         diritem = fsmz_tool_get_diritem_pointer_and_dir_by_id ( disc, item_id, NULL, fsmz_dir_items, &err );
+        position = (uint8_t) ( item_id + 1 );
     }
 
     if ( err ) {
@@ -807,12 +991,7 @@ static en_MZDSK_RES cmd_get_mzf ( st_MZDSK_DISC *disc, char *filename, uint8_t i
 
     printf ( "FOUND\n\n" );
 
-    st_MZF_HEADER *mzfhdr = mzf_tools_create_mzfhdr ( diritem->ftype, diritem->fsize, diritem->fstrt, diritem->fexec, ( uint8_t* ) &diritem->fname, FSMZ_FNAME_LENGTH - 1, NULL );
-    if ( !mzfhdr ) return MZDSK_RES_UNKNOWN_ERROR;
-
-    err = save_mzf_from_block ( disc, mzfhdr, diritem->block, mzf_filename );
-    free ( mzfhdr );
-    return err;
+    return save_mzf_from_position ( disc, diritem, position, mzf_filename, fsmz_dir_items );
 }
 
 
@@ -892,7 +1071,12 @@ static int build_mzf_output_path ( char *path_buf, size_t path_buf_size,
  * @param fsmz_dir_items Maximální počet položek adresáře.
  * @param dup_mode Strategie řešení duplicit.
  *
- * @return MZDSK_RES_OK při úspěchu, jinak chybový kód.
+ * Soubor, který nejde exportovat (nečitelný blok, soubor 04h nad 65535 B
+ * dat, chyba zápisu výstupu), se po vypsání chyby přeskočí a export
+ * pokračuje; v souhrnu se počítá jako failed.
+ *
+ * @return MZDSK_RES_OK při úspěchu; MZDSK_RES_FORMAT_ERROR (chyby už
+ *         vypsané), když aspoň jeden soubor selhal; jinak chybový kód.
  *
  * @pre Disk musí být v plném FSMZ formátu.
  *
@@ -918,6 +1102,7 @@ static en_MZDSK_RES cmd_get_all ( st_MZDSK_DISC *disc, char *dirpath,
     int extracted = 0;
     int skipped = 0;
     int renamed = 0;
+    int failed = 0;
 
     int i;
     for ( i = 0; i < fsmz_dir_items; i++ ) {
@@ -968,6 +1153,11 @@ static en_MZDSK_RES cmd_get_all ( st_MZDSK_DISC *disc, char *dirpath,
                     skipped++;
                     continue;
                 }
+                if ( !mzdisk_cli_check_not_source ( g_image_path, mzf_filename ) ) {
+                    free ( mzfhdr );
+                    failed++;
+                    continue;
+                }
 
                 /* Detekce přejmenování - pokud finální cesta neodpovídá
                    původnímu <dir>/<ascii_fname>.mzf, soubor byl renamován. */
@@ -976,8 +1166,14 @@ static en_MZDSK_RES cmd_get_all ( st_MZDSK_DISC *disc, char *dirpath,
                            dirpath, ascii_fname );
                 int was_renamed = ( strcmp ( mzf_filename, orig_path ) != 0 );
 
-                err = save_mzf_from_block ( disc, mzfhdr, diritem->block, mzf_filename );
                 free ( mzfhdr );
+                /* diritem po get_diritem_pointer_and_dir_by_id stále ukazuje do cache */
+                err = save_mzf_from_position ( disc, diritem, (uint8_t) ( i + 1 ), mzf_filename, fsmz_dir_items );
+                if ( err == MZDSK_RES_FORMAT_ERROR ) {
+                    /* chyba už vypsaná (nečitelný soubor, data nad 65535 B, zápis); další soubory pokračují */
+                    failed++;
+                    continue;
+                }
                 if ( err ) return err;
 
                 extracted++;
@@ -986,9 +1182,9 @@ static en_MZDSK_RES cmd_get_all ( st_MZDSK_DISC *disc, char *dirpath,
         }
     }
 
-    printf ( "\nExtracted: %d files (renamed: %d, skipped: %d)\n",
-             extracted, renamed, skipped );
-    return MZDSK_RES_OK;
+    printf ( "\nExtracted: %d files (renamed: %d, skipped: %d, failed: %d)\n",
+             extracted, renamed, skipped, failed );
+    return failed ? MZDSK_RES_FORMAT_ERROR : MZDSK_RES_OK;
 }
 
 
@@ -1054,9 +1250,10 @@ static en_MZDSK_RES cmd_put_mzf ( st_MZDSK_DISC *disc, char *mzf_filename, uint8
 
     generic_driver_set_handler_readonly_status ( handler, 1 );
 
-    /* Validace MZF formátu před čtením - odmítne příliš malé soubory,
-       neplatnou hlavičku (chybí fname terminátor) a velikostní nesoulad
-       (fsize v hlavičce > zbytek souboru). BUG 7: dříve se debug hlášky
+    /* Validace MZF formátu před čtením - odmítne příliš malé soubory
+       a velikostní nesoulad (fsize v hlavičce > zbytek souboru). Soubor bez
+       terminátoru jména 0Dh neodmítne: mzf_read_header() ho při čtení
+       hlavičky vždy doplní. BUG 7: dříve se debug hlášky
        vypisovaly až po `print_mzfhdr`, což ukazovalo uživateli nesmyslné
        hodnoty parsované z random dat. */
     en_MZF_ERROR vres = mzf_file_validate ( handler );
@@ -1097,6 +1294,14 @@ static en_MZDSK_RES cmd_put_mzf ( st_MZDSK_DISC *disc, char *mzf_filename, uint8
 
     generic_driver_close ( handler );
     free ( handler );
+
+    /* 04h: tělo MZF jsou záznamy po 32 B (konvence get), fsize adresáře = jejich počet */
+    if ( mzfhdr.ftype == FSMZ_FTYPE_BRD && ( mzfhdr.fsize % FSMZ_RECORD_SIZE ) ) {
+        fprintf ( stderr, "Error: BASIC random access file (type 04) must contain whole %d-byte records "
+                  "(MZF body is %u bytes)\n", FSMZ_RECORD_SIZE, (unsigned) mzfhdr.fsize );
+        free ( data );
+        return MZDSK_RES_FORMAT_ERROR;
+    }
 
     err = fsmz_write_file ( disc, mzfhdr.ftype, MZF_UINT8_FNAME ( mzfhdr.fname ), mzfhdr.fsize, mzfhdr.fstrt, mzfhdr.fexec, data, fsmz_dir_items );
     free ( data );
@@ -1638,7 +1843,7 @@ static en_MZDSK_RES cmd_boot_info ( st_MZDSK_DISC *disc, en_OUTFMT output_format
  * @param has_fstrt Pokud 1, fstrt se má upravit.
  * @param fexec Nová exec address (platí pokud has_fexec == 1).
  * @param has_fexec Pokud 1, fexec se má upravit.
- * @param ftype Nový typ (platí pokud has_ftype == 1; 0x01-0xFF).
+ * @param ftype Nový typ (platí pokud has_ftype == 1; jen 0x03, jiný ROM nezavede).
  * @param has_ftype Pokud 1, ftype se má upravit.
  *
  * @return MZDSK_RES_OK při úspěchu, MZDSK_RES_FORMAT_ERROR pokud
@@ -1693,7 +1898,8 @@ static en_MZDSK_RES cmd_boot_set_header ( st_MZDSK_DISC *disc,
  * @brief Extrahuje bootstrap (IPLPRO) z disku do MZF souboru.
  *
  * Přečte IPLPRO hlavičku, ověří její platnost, vytvoří MZF hlavičku
- * a uloží bootstrap jako MZF soubor.
+ * a uloží bootstrap jako MZF soubor. Existující soubor přepíše jen s `--overwrite`,
+ * čtený obraz nikdy (check_output_overwrite()).
  *
  * @param disc Ukazatel na otevřený disk. Nesmí být NULL.
  * @param mzf_filename Cesta k výstupnímu MZF souboru.
@@ -1706,6 +1912,8 @@ static en_MZDSK_RES cmd_boot_get ( st_MZDSK_DISC *disc, char *mzf_filename ) {
 
     st_FSMZ_IPLPRO_BLOCK iplpro;
     en_MZDSK_RES err;
+
+    if ( check_output_overwrite ( mzf_filename ) != EXIT_SUCCESS ) return MZDSK_RES_FORMAT_ERROR;
 
     if ( 1 != disc->tracks_rules->mzboot_track ) {
         printf ( "\nError: This disk is not in FSMZ bootable format\n" );
@@ -2211,9 +2419,12 @@ static en_MZDSK_RES cmd_get_block ( st_MZDSK_DISC *disc, uint16_t block,
 
     printf ( "\nExtract %u B from FSMZ block %u into file: %s\n\n", (unsigned) size, block, out_file );
 
-    FILE *fh = fopen ( out_file, "wb" );
-    if ( fh == NULL ) {
-        fprintf ( stderr, "Error: Could not open file '%s': %s\n", out_file, strerror ( errno ) );
+    /* Nejdřív se přečte všechno, soubor se otevře až potom: chyba čtení nesmí zničit existující soubor
+     * (bug 2026-12-17-022). */
+    const size_t total = size;
+    uint8_t *out = malloc ( total );
+    if ( out == NULL ) {
+        fprintf ( stderr, "Error: Out of memory\n" );
         return MZDSK_RES_FORMAT_ERROR;
     }
 
@@ -2228,7 +2439,7 @@ static en_MZDSK_RES cmd_get_block ( st_MZDSK_DISC *disc, uint16_t block,
 
         en_MZDSK_RES err = fsmz_read_blocks ( disc, block++, sizeof ( dma ), dma );
         if ( err != MZDSK_RES_OK ) {
-            fclose ( fh );
+            free ( out );
             return err;
         }
 
@@ -2237,17 +2448,24 @@ static en_MZDSK_RES cmd_get_block ( st_MZDSK_DISC *disc, uint16_t block,
             mzdsk_invert_data ( dma, sizeof ( dma ) );
         }
 
-        if ( fwrite ( dma, 1, length, fh ) != length ) {
-            fprintf ( stderr, "Error: Could not write to file: %s\n", strerror ( errno ) );
-            fclose ( fh );
-            return MZDSK_RES_FORMAT_ERROR;
-        }
+        memcpy ( out + total - size, dma, length );
 
         size -= length;
     }
 
+    FILE *fh = fopen ( out_file, "wb" );
+    if ( fh == NULL ) {
+        fprintf ( stderr, "Error: Could not open file '%s': %s\n", out_file, strerror ( errno ) );
+        free ( out );
+        return MZDSK_RES_FORMAT_ERROR;
+    }
+    const size_t written = fwrite ( out, 1, total, fh );
+    free ( out );
+    if ( fclose ( fh ) != 0 || written != total ) {
+        fprintf ( stderr, "Error: Could not write to file: %s\n", strerror ( errno ) );
+        return MZDSK_RES_FORMAT_ERROR;
+    }
     printf ( "\nDone.\n\n" );
-    fclose ( fh );
     return MZDSK_RES_OK;
 }
 
@@ -2411,7 +2629,7 @@ static void print_usage ( FILE *out ) {
     fprintf ( out, "Global options:\n" );
     fprintf ( out, "  --ipldisk        Use IPLDISK extended directory (127 items instead of 63)\n" );
     fprintf ( out, "  --ro             Forced read-only mode\n" );
-    fprintf ( out, "  --overwrite      Allow 'get'/'get-block' to overwrite an existing output file\n" );
+    fprintf ( out, "  --overwrite      Allow 'get'/'get-block'/'boot get' to overwrite an existing output file\n" );
     fprintf ( out, "                   (default: refuse to overwrite)\n" );
     fprintf ( out, "  --yes, -y        Skip interactive confirmation prompt for 'format'/'defrag';\n" );
     fprintf ( out, "                   non-TTY (pipes, scripts) is always silent\n" );
@@ -2452,7 +2670,7 @@ static void print_usage ( FILE *out ) {
     fprintf ( out, "    --force        Ignore lock flag\n\n" );
     fprintf ( out, "Bootstrap operations:\n" );
     fprintf ( out, "  boot                         Show bootstrap info (with type classification)\n" );
-    fprintf ( out, "  boot [--fstrt HEX] [--fexec HEX] [--ftype HEX] [--name NAME]\n" );
+    fprintf ( out, "  boot [--fstrt HEX] [--fexec HEX] [--ftype 03] [--name NAME]\n" );
     fprintf ( out, "                               Update bootstrap header fields and show info\n" );
     fprintf ( out, "  boot put <mzf>               Install normal bootstrap\n" );
     fprintf ( out, "  boot get <mzf>               Extract bootstrap to MZF\n" );
@@ -2854,6 +3072,7 @@ int main ( int argc, char *argv[] ) {
     /* Otevření DSK souboru */
     st_MZDSK_DISC disc;
     en_MZDSK_RES err;
+    g_image_path = dsk_filename;
 
     if ( is_write_op ) {
         err = mzdsk_disc_open_memory ( &disc, dsk_filename, FILE_DRIVER_OPMODE_RW );
@@ -3425,8 +3644,8 @@ int main ( int argc, char *argv[] ) {
                         break;
                     }
                     case 't': {
-                        if ( parse_hex_byte ( optarg, &b_ftype ) != EXIT_SUCCESS || b_ftype == 0x00 ) {
-                            fprintf ( stderr, "Error: Invalid --ftype value '%s' (expected 0x01-0xFF)\n", optarg );
+                        if ( parse_hex_byte ( optarg, &b_ftype ) != EXIT_SUCCESS || b_ftype != 0x03 ) {
+                            fprintf ( stderr, "Error: Invalid --ftype value '%s' (the ROM boots only type 0x03)\n", optarg );
                             mzdsk_disc_close ( &disc );
                             return EXIT_FAILURE;
                         }
@@ -3751,7 +3970,7 @@ int main ( int argc, char *argv[] ) {
     if ( is_write_op && err == MZDSK_RES_OK ) {
         en_MZDSK_RES save_err = mzdsk_disc_save ( &disc );
         if ( save_err != MZDSK_RES_OK ) {
-            fprintf ( stderr, "Error: Could not save DSK file: %s\n", mzdsk_get_error ( save_err ) );
+            mzdisk_cli_report_save_error ( &disc, save_err );
             mzdsk_disc_close ( &disc );
             return EXIT_FAILURE;
         }

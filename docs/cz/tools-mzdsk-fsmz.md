@@ -1,6 +1,6 @@
 # mzdsk-fsmz - Práce s FSMZ souborovým systémem (MZ-BASIC)
 
-Verze nástroje: 1.14.3. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
+Verze nástroje: 1.15.3. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
 
 > **Upozornění:** Vždy pracujte s kopií DSK obrazu, ne s originálem.
 > Autor projektu neposkytuje žádné záruky a neodpovídá za ztráty ani
@@ -22,8 +22,15 @@ bloky 16-23 = adresář (63 položek), od bloku 48 = souborová data.
 `set`, `format`, `repair`, `defrag`, `put-block`, `boot put/clear/bottom/mini/over`,
 `boot` s `--fstrt`/`--fexec`/`--ftype`/`--name`)
 pracují atomicky - celý DSK obraz se načte do paměti, operace se provedou
-v RAM a výsledek se zapíše zpět jediným voláním až po úspěšném dokončení.
-Pokud operace selže uprostřed, původní soubor zůstává nezměněn. I tak
+v RAM a výsledek se zapíše zpět až po úspěšném
+dokončení. Pokud operace selže uprostřed, původní soubor zůstává nezměněn.
+Uložení probíhá ve dvou krocích: nejdřív vznikne vedle obrazu úplná
+obnovovací kopie `<jméno>.rescue-YYYYMMDD-HHMMSS.<přípona>`, teprve potom se
+přepíše originál (na konci se zkrátí na délku obrazu) a po úspěchu se kopie
+smaže. Obraz se tak zapisuje dvakrát a na svazku musí být volné místo na jeho
+druhou kopii. Když uložení selže, nástroj skončí chybou a vypíše cestu ke
+kopii s upraveným obrazem, která na disku zůstane; selže-li už vytvoření
+kopie, originál zůstane beze změny. I tak
 doporučujeme pro kritická data udržovat zálohy - dokončené změny jsou
 nevratné.
 
@@ -63,7 +70,7 @@ Volby mohou být před DSK souborem i mezi DSK souborem a příkazem.
 | `set <název> [--fstrt HEX] [--fexec HEX] [--ftype HEX]` | Aktualizovat STRT/EXEC/ftype existujícího souboru podle názvu |
 | `set --id N [--fstrt HEX] [--fexec HEX] [--ftype HEX]` | Aktualizovat STRT/EXEC/ftype existujícího souboru podle ID |
 | `boot` | Zobrazit informace o bootstrapu (včetně klasifikace typu) |
-| `boot [--fstrt HEX] [--fexec HEX] [--ftype HEX] [--name NAME]` | Aktualizovat pole bootstrap hlavičky a zobrazit info |
+| `boot [--fstrt HEX] [--fexec HEX] [--ftype 03] [--name NAME]` | Aktualizovat pole bootstrap hlavičky a zobrazit info; typ smí být jen 03 |
 | `boot put <mzf>` | Nainstalovat normální bootstrap z MZF |
 | `boot get <mzf>` | Extrahovat bootstrap do MZF |
 | `boot clear` | Vymazat bootstrap |
@@ -84,7 +91,7 @@ Volby mohou být před DSK souborem i mezi DSK souborem a příkazem.
 |-------|---------|---------|-------|
 | `--ipldisk` | - | - | Použít rozšířený adresář IPLDISK (127 položek místo 63) |
 | `--ro` | - | - | Otevřít obraz pouze pro čtení |
-| `--overwrite` | - | - | Povolit příkazům `get` a `get-block` přepsat existující výstupní soubor |
+| `--overwrite` | - | - | Povolit příkazům `get`, `get-block` a `boot get` přepsat existující výstupní soubor |
 | `--yes`, `-y` | - | - | Přeskočit interaktivní potvrzení u příkazů `format` a `defrag` |
 | `--output FMT` | text\|json\|csv | text | Výstupní formát (text, json, csv) |
 | `-o FMT` | text\|json\|csv | text | Zkratka pro --output |
@@ -134,11 +141,12 @@ Dostupné režimy:
 Nastaví konverzi Sharp MZ znakové sady v ASCII sloupci hexdumpu. Význam
 režimů je shodný s volbou --charset, viz výše.
 
-**--overwrite** - Příkazy `get` a `get-block` standardně odmítnou zapsat
+**--overwrite** - Příkazy `get`, `get-block` a `boot get` standardně odmítnou zapsat
 do výstupního souboru, který na hostiteli už existuje (chyba
 `Output file '...' already exists. Use --overwrite to replace it.`,
-návratový kód 1). Volba `--overwrite` přepis povolí. Netýká se
-`get --all`, kde kolize jmen řeší `--on-duplicate`.
+návratový kód 1). Volba `--overwrite` přepis povolí, ne však přepis
+obrazu, ze kterého se čte. Netýká se `get --all`, kde kolize jmen řeší
+`--on-duplicate`.
 
 **--yes**, **-y** - Příkazy `format` a `defrag` se před provedením zeptají
 na potvrzení (`Are you sure? [y/N]`), pokud je standardní vstup terminál.
@@ -165,6 +173,11 @@ mzdsk-fsmz [volby] <obraz.dsk> dir [--type T]
 Nepovinný filtr `--type T` zobrazí pouze soubory s daným ftype
 (hex hodnota, např. 01 pro OBJ).
 
+Počet bloků ve výpisu `dir` a `file` (text i `block_count` v JSON/CSV)
+odpovídá skutečnému rozložení: u souboru 03h bloky řetězu, u 04h indexový
+blok a 16 bloků na úsek. U souboru 04h je velikost počet záznamů, textový
+výpis ji uvádí jako "N records".
+
 ### Příklad
 
 ```bash
@@ -178,7 +191,7 @@ Výstup:
 FSMZ Disk info:
 	Total disk size: 2048 blocks ( 512 kB )
 	Used: 123 blocks ( 30 kB )
-	Free: 1925 blocks ( 481 kB )
+	Free: 1924 blocks ( 481 kB )
 
 
 FSMZ Read directory items:
@@ -194,6 +207,10 @@ id = 1 - "ZAPIS DAT"
 
 COUNT ITEMS: 2
 ```
+
+`Free` je `blocks - used` z DINFO, stejně jako `DIR` v disketovém BASICu:
+blok s číslem `blocks` (u disku 2 x 80 stop blok 2047) BASIC nepoužívá,
+proto se nepočítá. O tom, zda se soubor vejde, rozhoduje bitmapa, ne `used`.
 
 Typ souboru se vypisuje jako číselná hodnota `ftype` (např. `0x03`),
 ne jako zkratka. Význam hodnot viz [chtype](#chtype---změna-typu-souboru).
@@ -242,6 +259,22 @@ mzdsk-fsmz [volby] <obraz.dsk> get --id N <mzf>
 
 Výstupní MZF soubor je povinný argument.
 
+Data se čtou podle skutečného rozložení souboru (stejně jako u `era`):
+
+- soubor typu 03h (BSD) po řetězu bloků; tělo MZF obsahuje jen data
+  (254 B z každého bloku, bez odkazů v bajtech 254-255), `fsize` je
+  délka dat,
+- soubor typu 04h (BRD) jako záznamy 1 až N po 32 B podle indexu
+  (N = `fsize` v adresáři); tělo MZF má N x 32 B a `fsize` v hlavičce
+  MZF je tato délka, ne počet záznamů. Nezapsané záznamy jsou vyplněné
+  mezerami (0x20). Soubor s víc než 2047 záznamy se do MZF nevejde
+  (nejvýš 65535 B) a `get` skončí chybou,
+- ostatní typy jako souvislý úsek od prvního bloku.
+
+Když soubor 03h nebo 04h nemá použitelný řetěz nebo index (např. ho
+vložila starší verze nástroje souvisle, nebo je to souvislá kopie se
+zastaralými odkazy), exportuje se souvislý úsek a vypíše se varování. Když nejde přečíst některý blok souboru, `get` skončí chybou.
+
 ### Příklady
 
 ```bash
@@ -265,7 +298,7 @@ mzdsk-fsmz [volby] <obraz.dsk> get --all <adresář> [--on-duplicate MODE]
 
 | Volba | Výchozí | Popis |
 |-------|---------|-------|
-| `--on-duplicate MODE` | rename | Chování při duplicitním názvu výstupního souboru: `rename` (přidá `~2`, `~3`, ... před `.mzf`), `overwrite` (přepíše), `skip` (přeskočí s varováním na stderr). |
+| `--on-duplicate MODE` | rename | Chování při duplicitním názvu výstupního souboru: `rename` (přidá `~2`, `~3`, ... před `.mzf`), `overwrite` (přepíše, ne však obraz, ze kterého se čte), `skip` (přeskočí s varováním na stderr). |
 
 FSMZ filesystém povoluje dva soubory se stejným názvem v adresáři (viz
 např. `refdata/dsk/basic.dsk`). Bez explicitní strategie by se duplicitní
@@ -281,7 +314,10 @@ mzdsk-fsmz disk.dsk get --all export/ --on-duplicate overwrite
 ```
 
 Na stdout se po skončení vypíše statistika: počet extrahovaných,
-přejmenovaných a přeskočených souborů.
+přejmenovaných, přeskočených a neúspěšných souborů. Soubor, který nejde
+exportovat (nečitelný blok, soubor 04h nad 65535 B dat, chyba zápisu),
+se po vypsání chyby vynechá a export pokračuje; když aspoň jeden selhal,
+příkaz skončí s exit kódem != 0.
 
 ---
 
@@ -289,7 +325,19 @@ přejmenovaných a přeskočených souborů.
 
 Importuje MZF soubor (128 B hlavička + data) na FSMZ disketu.
 Název a metadata souboru (typ, load adresa, exec adresa) se přebírají
-z MZF hlavičky. Soubor je uložen jako souvislá sekvence alokačních bloků.
+z MZF hlavičky. Rozložení na disku určuje typ souboru, stejně jako
+u disketového BASICu:
+
+- typ 03h (BSD) jako řetěz bloků: každý blok nese 254 B dat a v bajtech
+  254-255 odkaz na další blok (0 = konec), bloky se berou jako první
+  volné (řetěz přeskakuje díry); souboru s daty na násobek 254 B patří
+  ještě jeden prázdný blok,
+- typ 04h (BRD) jako indexový blok (první volný) a úseky po 16 souvislých
+  blocích pro každých 128 záznamů; tělo MZF musí být násobek 32 B (záznamy
+  po 32 B, konvence `get`), do adresáře se zapíše počet záznamů. Když
+  chybí 16 souvislých volných bloků pro úsek, `put` skončí chybou
+  nedostatku místa,
+- ostatní typy jako souvislá sekvence alokačních bloků.
 
 ```
 mzdsk-fsmz [volby] <obraz.dsk> put <mzf>
@@ -301,10 +349,13 @@ Před zápisem se provede validace MZF souboru:
 
 - Minimální velikost 128 B (velikost MZF hlavičky). Menší soubor je
   odmítnut s hláškou "too small to be an MZF file".
-- Kontrola terminátoru jména (0x0D) v poli fname.
+- Terminátor jména (0x0D) na konci pole fname se nekontroluje: když v souboru
+  chybí, nástroj ho při čtení hlavičky doplní.
 - Shoda `fsize` v hlavičce s dostupnou velikostí dat (hlavička + tělo
   musí být <= velikost souboru). Jinak "File size does not match
   fsize field".
+- U typu 04h musí být `fsize` násobek 32 B. Jinak "BASIC random access
+  file (type 04) must contain whole 32-byte records".
 
 Při neúspěchu validace operace končí s exit kódem != 0 a disk zůstává
 nedotčen.
@@ -320,8 +371,18 @@ mzdsk-fsmz disk.dsk put game.mzf
 
 ## era - Smazání souboru
 
-Smaže soubor z diskety. Nastaví ftype na 0 v adresáři a uvolní
-alokační bloky v DINFO bitmapě.
+Smaže soubor z diskety. Nastaví ftype na 0 v adresáři, uvolní
+alokační bloky v DINFO bitmapě a sníží čítač `used` o jejich počet.
+Datové soubory BASICu se uvolňují podle svého skutečného rozložení:
+soubor typu 03h (BSD) po řetězu bloků s odkazy, soubor typu 04h (BRD)
+indexový blok a všechny jeho úseky po 16 blocích. Když řetěz nebo index
+neodpovídá tvaru, který zapisuje disketový BASIC (např. soubor 03h
+vložený starší verzí nástroje souvisle bez odkazů), nebo když jeho bloky zabírá jiný
+soubor, uvolní se souvislý úsek podle velikosti jako u ostatních
+souborů. Blok, který patří i jinému souboru nebo bootstrapu, se
+neuvolní nikdy. Když nejde přečíst některý soubor typu 03h nebo 04h
+(jiný i mazaný), položka se smaže, ale bloky zůstanou obsazené (o místo
+lze přijít, o data ne).
 
 Pokud má soubor nastavený příznak `locked`, operace standardně
 selže s chybou "File is locked". Pro smazání uzamčeného souboru
@@ -466,7 +527,7 @@ Zobrazí nebo nastaví obsah boot sektoru (IPLPRO blok 0) a DINFO bloku (blok 15
 | Podpříkaz | Popis |
 |-----------|-------|
 | `boot` | Zobrazit informace o bootstrapu (včetně klasifikace typu) |
-| `boot [--fstrt HEX] [--fexec HEX] [--ftype HEX] [--name NAME]` | Aktualizovat pole bootstrap hlavičky a zobrazit info |
+| `boot [--fstrt HEX] [--fexec HEX] [--ftype 03] [--name NAME]` | Aktualizovat pole bootstrap hlavičky a zobrazit info; typ smí být jen 03 |
 | `boot put <mzf>` | Nainstalovat normální bootstrap z MZF |
 | `boot get <mzf>` | Extrahovat bootstrap do MZF |
 | `boot clear` | Vymazat bootstrap |
@@ -477,7 +538,7 @@ Zobrazí nebo nastaví obsah boot sektoru (IPLPRO blok 0) a DINFO bloku (blok 15
 
 ```
 mzdsk-fsmz [volby] <obraz.dsk> boot
-mzdsk-fsmz [volby] <obraz.dsk> boot [--fstrt HEX] [--fexec HEX] [--ftype HEX] [--name NAME]
+mzdsk-fsmz [volby] <obraz.dsk> boot [--fstrt HEX] [--fexec HEX] [--ftype 03] [--name NAME]
 mzdsk-fsmz [volby] <obraz.dsk> boot put <mzf>
 mzdsk-fsmz [volby] <obraz.dsk> boot get <mzf>
 mzdsk-fsmz [volby] <obraz.dsk> boot clear
@@ -520,7 +581,7 @@ analogicky k příkazu `set` pro soubory v adresáři.
 |-------|-------|
 | `--fstrt HEX` | Nová startovací adresa Z80 (0x0000-0xFFFF) |
 | `--fexec HEX` | Nová spouštěcí adresa Z80 (0x0000-0xFFFF) |
-| `--ftype HEX` | Nový typ bootstrapu (0x01-0xFF; 0x00 není povoleno) |
+| `--ftype HEX` | Typ bootstrapu; povolený je jen `03`, jiný ROM nezavede |
 | `--name NAME` | Nové jméno bootstrapu (max 12 znaků, ASCII) |
 
 Alespoň jedna volba musí být zadaná; jinak příkaz jen zobrazí info.
@@ -610,7 +671,16 @@ Opraví DINFO blok jeho kompletní reinicializací:
 - `blocks` (celkový počet bloků na disku) se spočítá z geometrie
   DSK obrazu,
 - alokační bitmapa i čítač `used` se zrekonstruují z aktuálního obsahu
-  adresáře a případného bootstrapu.
+  adresáře a případného bootstrapu; `used` = `farea` + počet obsazených
+  bloků v bitmapě. Datové soubory BASICu (typ 03h a 04h) se započítají
+  podle skutečného rozložení stejně jako u `era`. Původní bitmapa
+  slouží jako nápověda: soubor s platným řetězem nebo indexem obsadí
+  celý řetěz a z bloků svého souvislého úseku podle velikosti ty, které
+  byly obsazené už předtím. Když původní bitmapa nesouhlasí s adresářem
+  (chybí v ní bloky, které soubory jistě zabírají, např. po vynulování),
+  obsadí se souvislý úsek celý. Když
+  nějaký datový blok nejde přečíst, zůstanou obsazené všechny bloky
+  z původní bitmapy.
 
 Po `repair` je DINFO konzistentní s DSK geometrií i tehdy, když byl
 celý DINFO blok přepsán náhodnými daty.
@@ -632,6 +702,13 @@ mzdsk-fsmz disk.dsk repair
 Defragmentuje souborovou oblast - přesune soubory tak, aby
 zabíraly souvislý prostor bez mezer. Zvýší úspěšnost zápisu
 nových souborů na fragmentovaný disk.
+
+Datové soubory BASICu si zachovají rozložení: soubor 03h zůstane
+řetězem a soubor 04h indexem s úseky, odkazy a položky indexu se
+přepočítají na nové bloky. Soubor 03h nebo 04h bez platného řetězu
+nebo indexu se přesune souvisle beze změny obsahu. Když nejde přečíst
+některý datový blok, `defrag` skončí chybou ještě před formátem a disk
+zůstane beze změny.
 
 ```
 mzdsk-fsmz [volby] <obraz.dsk> defrag

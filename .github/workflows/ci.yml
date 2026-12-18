@@ -1,16 +1,23 @@
 # ===========================================================================
 #  mzdisk - průběžná integrace (GitHub Actions)
 #
-#  Spouští se při push a pull requestu do větve main veřejného zrcadla
-#  a ručně (workflow_dispatch).
+#  Spouští se při push a pull requestu do větve main veřejného zrcadla,
+#  při push do větve ci/* (zkouška před změnou main) a ručně
+#  (workflow_dispatch).
 #
 #  Úlohy:
-#    linux   - Ubuntu: knihovny, CLI nástroje, všechny testy (C + CLI).
-#              GUI se zde nesestavuje (vyžaduje SDL3).
-#    macos   - macOS: knihovny, CLI nástroje, všechny testy (C + CLI).
-#              GUI se zde nesestavuje. libintl (pro GUI testy) a GNU
+#    linux   - Ubuntu: knihovny, CLI nástroje, GUI, všechny testy (C + CLI)
+#              a spuštění GUI: snímek prázdného okna, diskety a Quick Disku
+#              v režimu --shot-* pod virtuálním X serverem. SDL3 se staví ze
+#              zdrojů (v Ubuntu 24.04 není jako balík) a ukládá do cache
+#              podle verze.
+#    macos   - macOS: knihovny, CLI nástroje, GUI, všechny testy (C + CLI).
+#              GUI se jen přeloží, nespouští se. SDL3, libintl a GNU
 #              coreutils (sha1sum, stat -c v CLI testech) jsou z Homebrew.
-#    windows - MSYS2 UCRT64: knihovny, CLI nástroje, všechny testy a GUI.
+#    windows - MSYS2 UCRT64: knihovny, CLI nástroje, všechny testy, GUI
+#              a portable balík GUI (kontrola, že obsahuje příručku GUI
+#              docs/{cz,en}/gui-mzdisk.md a .html se snímky img/*.png;
+#              HTML vyrábí cíl docs-html, proto python-markdown).
 #              Balíčky vim (xxd) a diffutils (cmp) potřebují CLI testy.
 #
 #  Build i testy jdou výhradně přes cíle kořenového Makefile, aby CI
@@ -21,7 +28,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'ci/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -36,8 +43,11 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux (libs, CLI, tests)
+    name: Linux (libs, CLI, GUI, tests)
     runs-on: ubuntu-latest
+    env:
+      SDL_TAG: release-3.4.22
+      SDL_PREFIX: ${{ github.workspace }}/.deps
     steps:
       - name: Check out sources
         uses: actions/checkout@v5
@@ -45,7 +55,38 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake gettext
+          # Balíky od libx11-dev dál jsou pro překlad SDL3 (X11 a Wayland),
+          # xvfb a libgl1-mesa-dri pro spuštění GUI bez obrazovky.
+          sudo apt-get install -y build-essential cmake gettext git \
+            libgl-dev libegl-dev libx11-dev libxext-dev libxrandr-dev \
+            libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols \
+            xvfb xauth libgl1-mesa-dri
+
+      - name: Cache SDL3
+        id: sdl-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.SDL_PREFIX }}
+          key: linux-sdl3-${{ runner.os }}-${{ runner.arch }}-${{ env.SDL_TAG }}
+
+      - name: Build SDL3 from source
+        # Zdroje a build jsou mimo pracovní adresář, do cache jde jen instalace.
+        if: steps.sdl-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$SDL_TAG" https://github.com/libsdl-org/SDL.git "$RUNNER_TEMP/SDL"
+          cmake -S "$RUNNER_TEMP/SDL" -B "$RUNNER_TEMP/SDL-build" \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST_LIBRARY=OFF \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$SDL_PREFIX" \
+            -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build "$RUNNER_TEMP/SDL-build" -j"$(nproc)"
+          cmake --install "$RUNNER_TEMP/SDL-build"
+
+      - name: Set SDL3 paths
+        # CMake (find_package) a za běhu loader; platí pro všechny další kroky.
+        run: |
+          echo "CMAKE_PREFIX_PATH=$SDL_PREFIX" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$SDL_PREFIX/lib" >> "$GITHUB_ENV"
 
       - name: Build libraries
         run: make libs
@@ -53,24 +94,55 @@ jobs:
       - name: Build CLI tools
         run: make cli
 
+      - name: Build GUI
+        # GUI před testy: `make gui` vyrobí .mo v locale/, bez nich testy
+        # přeskočí jazykové části.
+        run: make gui
+
       - name: Run tests
         # Výstup testů se ukládá do test.log; při selhání z něj další krok
         # udělá anotace (jsou vidět i bez přihlášení, na rozdíl od logu).
+        # -k: CLI testy běží, i když C testy selžou.
         run: |
           set -o pipefail
-          make test 2>&1 | tee test.log
+          make -k test 2>&1 | tee test.log
 
       - name: Report test failures
         if: failure()
         run: |
           [ -f test.log ] || exit 0
           # GitHub zobrazí nejvýše 10 anotací na krok a úroveň.
-          grep -n -E 'FAIL|[Ee]rror|\*\*\*|not found|No such file|undefined|Undefined' test.log \
-            | head -n 9 | while IFS= read -r line; do echo "::error::${line}"; done
+          # Řádky prošlých testů končí " OK"; "error" mívají jen ve jméně.
+          grep -n -E 'FAIL|error:|\*\*\*|not found|No such file|undefined|Undefined' test.log \
+            | grep -v -E ' OK$|:FAIL$' | head -n 9 | while IFS= read -r line; do echo "::error::${line}"; done
           tail -n 9 test.log | while IFS= read -r line; do echo "::warning::tail: ${line}"; done
 
+      - name: Start the GUI under a virtual X server
+        # Režim snímků vykreslí okno, uloží PNG a skončí; nesahá na nastavení
+        # uživatele. Chybějící nebo prázdný snímek = chyba.
+        run: |
+          build-cli/mzdsk-create smoke.dsk --format-basic 80
+          build-cli/mzdsk-qd smoke.qdf create
+          shot() {
+            local out="$1"; shift
+            xvfb-run -a -s "-screen 0 1600x1000x24" build-gui/mzdisk "$@" --shot-out "$out"
+            test -s "$out" || { echo "::error::GUI did not save $out"; exit 1; }
+            file "$out" | grep -q 'PNG image data' || { echo "::error::$out is not a PNG"; exit 1; }
+          }
+          shot smoke-empty.png --shot-size 1280x800
+          shot smoke-dsk.png --shot-open smoke.dsk --shot-tab info
+          shot smoke-qd.png --shot-open smoke.qdf --shot-tab track
+
+      - name: Keep the GUI screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: gui-linux
+          path: smoke-*.png
+          if-no-files-found: ignore
+
   macos:
-    name: macOS (libs, CLI, tests)
+    name: macOS (libs, CLI, GUI, tests)
     runs-on: macos-latest
     steps:
       - name: Check out sources
@@ -78,7 +150,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          brew install cmake gettext coreutils
+          brew install cmake gettext coreutils sdl3
           # gettext je keg-only: CMake (FindIntl) ho najde přes CMAKE_PREFIX_PATH.
           echo "CMAKE_PREFIX_PATH=$(brew --prefix gettext)" >> "$GITHUB_ENV"
           # GNU coreutils bez prefixu "g" (sha1sum, stat -c, nproc) pro CLI testy.
@@ -90,24 +162,31 @@ jobs:
       - name: Build CLI tools
         run: make cli
 
+      - name: Build GUI
+        # GUI před testy: `make gui` vyrobí .mo v locale/, bez nich testy
+        # přeskočí jazykové části.
+        run: make gui
+
       - name: Run tests
         # Výstup testů se ukládá do test.log; při selhání z něj další krok
         # udělá anotace (jsou vidět i bez přihlášení, na rozdíl od logu).
+        # -k: CLI testy běží, i když C testy selžou.
         run: |
           set -o pipefail
-          make test 2>&1 | tee test.log
+          make -k test 2>&1 | tee test.log
 
       - name: Report test failures
         if: failure()
         run: |
           [ -f test.log ] || exit 0
           # GitHub zobrazí nejvýše 10 anotací na krok a úroveň.
-          grep -n -E 'FAIL|[Ee]rror|\*\*\*|not found|No such file|undefined|Undefined' test.log \
-            | head -n 9 | while IFS= read -r line; do echo "::error::${line}"; done
+          # Řádky prošlých testů končí " OK"; "error" mívají jen ve jméně.
+          grep -n -E 'FAIL|error:|\*\*\*|not found|No such file|undefined|Undefined' test.log \
+            | grep -v -E ' OK$|:FAIL$' | head -n 9 | while IFS= read -r line; do echo "::error::${line}"; done
           tail -n 9 test.log | while IFS= read -r line; do echo "::warning::tail: ${line}"; done
 
   windows:
-    name: Windows MSYS2 UCRT64 (libs, CLI, tests, GUI)
+    name: Windows MSYS2 UCRT64 (libs, CLI, GUI, tests, portable GUI)
     runs-on: windows-latest
     defaults:
       run:
@@ -128,6 +207,7 @@ jobs:
             mingw-w64-ucrt-x86_64-gettext-runtime
             mingw-w64-ucrt-x86_64-gettext-tools
             mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-python-markdown
             vim
             diffutils
 
@@ -137,21 +217,40 @@ jobs:
       - name: Build CLI tools
         run: make cli
 
+      - name: Build GUI
+        # GUI před testy: `make gui` vyrobí .mo v locale/, bez nich testy
+        # přeskočí jazykové části (Boot Sector, Hexdump, last_op).
+        run: make gui
+
       - name: Run tests
         # Výstup testů se ukládá do test.log; při selhání z něj další krok
         # udělá anotace (jsou vidět i bez přihlášení, na rozdíl od logu).
+        # -k: CLI testy běží, i když C testy selžou.
         run: |
           set -o pipefail
-          make test 2>&1 | tee test.log
+          make -k test 2>&1 | tee test.log
 
       - name: Report test failures
         if: failure()
         run: |
           [ -f test.log ] || exit 0
           # GitHub zobrazí nejvýše 10 anotací na krok a úroveň.
-          grep -n -E 'FAIL|[Ee]rror|\*\*\*|not found|No such file|undefined|Undefined' test.log \
-            | head -n 9 | while IFS= read -r line; do echo "::error::${line}"; done
+          # Řádky prošlých testů končí " OK"; "error" mívají jen ve jméně.
+          grep -n -E 'FAIL|error:|\*\*\*|not found|No such file|undefined|Undefined' test.log \
+            | grep -v -E ' OK$|:FAIL$' | head -n 9 | while IFS= read -r line; do echo "::error::${line}"; done
           tail -n 9 test.log | while IFS= read -r line; do echo "::warning::tail: ${line}"; done
 
-      - name: Build GUI
-        run: make gui
+      - name: Build portable GUI
+        # Balík musí obsahovat příručku GUI i se snímky; nullglob zajistí,
+        # že prázdný glob dá prázdné pole a kontrola selže.
+        run: |
+          make portable-gui
+          shopt -s nullglob
+          md=(portable/mzdisk-gui-*/docs/en/gui-mzdisk.md)
+          png=(portable/mzdisk-gui-*/docs/en/img/*.png)
+          html=(portable/mzdisk-gui-*/docs/cz/gui-mzdisk.html portable/mzdisk-gui-*/docs/en/gui-mzdisk.html)
+          test ${#md[@]} -eq 1 || { echo "::error::GUI manual missing in portable-gui"; exit 1; }
+          test ${#html[@]} -eq 2 || { echo "::error::HTML GUI manual missing in portable-gui"; exit 1; }
+          test ${#png[@]} -gt 0 || { echo "::error::GUI manual images missing in portable-gui"; exit 1; }
+          test -f "${md[0]}"
+          ls "${png[@]}"

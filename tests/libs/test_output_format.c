@@ -215,6 +215,69 @@ static int test_json_hex_bool ( void )
 }
 
 
+/** @brief Hodnota, kterou vypíše cb_json_value(). */
+static const char *g_json_value = "";
+
+static void cb_json_value ( st_OUTFMT_CTX *ctx )
+{
+    outfmt_kv_str ( ctx, "v", g_json_value );
+}
+
+/**
+ * @brief Vypíše hodnotu jako JSON a porovná ji s očekávaným tvarem.
+ *
+ * @param value Vypisovaný řetězec.
+ * @param expected Očekávaný obsah mezi uvozovkami.
+ * @return 1 = hodnota je ve výstupu přesně v tomto tvaru, jinak 0.
+ */
+static int json_value_is ( const char *value, const char *expected )
+{
+    st_OUTFMT_CTX ctx;
+    outfmt_init ( &ctx, OUTFMT_JSON );
+    g_json_value = value;
+
+    char buf[512];
+    capture_output ( buf, sizeof ( buf ), &ctx, cb_json_value );
+
+    char want[512];
+    snprintf ( want, sizeof ( want ), "\"v\": \"%s\"", expected );
+    if ( strstr ( buf, want ) != NULL ) return 1;
+    printf ( "    got: %s, want: %s\n", buf, want );
+    return 0;
+}
+
+/** @brief Platné UTF-8 (2, 3 a 4 bajty včetně krajních hodnot) se vypíše beze změny. */
+static int test_json_utf8_valid ( void )
+{
+    TEST_ASSERT ( json_value_is ( "X\xC3\xA4Y", "X\xC3\xA4Y" ), "2 bytes inside ASCII" );
+    TEST_ASSERT ( json_value_is ( "\xC2\x80\xDF\xBF", "\xC2\x80\xDF\xBF" ), "U+0080 and U+07FF" );
+    TEST_ASSERT ( json_value_is ( "\xE0\xA0\x80\xEF\xBF\xBF", "\xE0\xA0\x80\xEF\xBF\xBF" ), "U+0800 and U+FFFF" );
+    TEST_ASSERT ( json_value_is ( "\xED\x9F\xBF\xEE\x80\x80", "\xED\x9F\xBF\xEE\x80\x80" ), "around surrogates" );
+    TEST_ASSERT ( json_value_is ( "\xF0\x90\x80\x80\xF4\x8F\xBF\xBF", "\xF0\x90\x80\x80\xF4\x8F\xBF\xBF" ),
+                  "U+10000 and U+10FFFF" );
+    TEST_ASSERT ( json_value_is ( "\"\xC3\xA4\\\n", "\\\"\xC3\xA4\\\\\\n" ), "escapes around a sequence" );
+    return 0;
+}
+
+/** @brief Neplatné a useknuté sekvence se vypíšou po bajtech jako \\u00XX. */
+static int test_json_utf8_invalid ( void )
+{
+    TEST_ASSERT ( json_value_is ( "\x80\xBF", "\\u0080\\u00bf" ), "lone continuation bytes" );
+    TEST_ASSERT ( json_value_is ( "\xC0\xAF\xC1\xBF", "\\u00c0\\u00af\\u00c1\\u00bf" ), "overlong 2 bytes" );
+    TEST_ASSERT ( json_value_is ( "\xE0\x9F\xBF", "\\u00e0\\u009f\\u00bf" ), "overlong 3 bytes" );
+    TEST_ASSERT ( json_value_is ( "\xF0\x8F\xBF\xBF", "\\u00f0\\u008f\\u00bf\\u00bf" ), "overlong 4 bytes" );
+    TEST_ASSERT ( json_value_is ( "\xED\xA0\x80\xED\xBF\xBF", "\\u00ed\\u00a0\\u0080\\u00ed\\u00bf\\u00bf" ), "surrogates" );
+    TEST_ASSERT ( json_value_is ( "\xF4\x90\x80\x80", "\\u00f4\\u0090\\u0080\\u0080" ), "above U+10FFFF" );
+    TEST_ASSERT ( json_value_is ( "\xF5\xFF", "\\u00f5\\u00ff" ), "bytes never used in UTF-8" );
+    TEST_ASSERT ( json_value_is ( "A\xC3", "A\\u00c3" ), "truncated 2 bytes at the end" );
+    TEST_ASSERT ( json_value_is ( "A\xE2\x82", "A\\u00e2\\u0082" ), "truncated 3 bytes at the end" );
+    TEST_ASSERT ( json_value_is ( "A\xF0\x9F\x98", "A\\u00f0\\u009f\\u0098" ), "truncated 4 bytes at the end" );
+    TEST_ASSERT ( json_value_is ( "\xE2\x82" "B\xC3\xA4", "\\u00e2\\u0082" "B\xC3\xA4" ), "valid text after a broken sequence" );
+    TEST_ASSERT ( json_value_is ( "\x01\x7F", "\\u0001\\u007f" ), "control characters" );
+    return 0;
+}
+
+
 /* ===================================================================
  *  Testy CSV výstupu
  * =================================================================== */
@@ -296,6 +359,8 @@ int main ( void )
     RUN_TEST ( test_json_kv_int );
     RUN_TEST ( test_json_array );
     RUN_TEST ( test_json_hex_bool );
+    RUN_TEST ( test_json_utf8_valid );
+    RUN_TEST ( test_json_utf8_invalid );
     RUN_TEST ( test_csv_header_fields );
     RUN_TEST ( test_text_nop );
 

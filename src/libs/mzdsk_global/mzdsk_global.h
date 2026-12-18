@@ -32,6 +32,7 @@
 extern "C" {
 #endif
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -136,12 +137,29 @@ extern "C" {
      *
      * Životní cyklus:
      * 1. Inicializace přes mzdsk_disc_open()
-     * 2. Čtení/zápis sektorů přes mzdsk_disc_read_sector()/mzdsk_disc_write_sector()
+     * 2. Čtení/zápis sektorů přes mzdsk_disc_read_sector_sized()/mzdsk_disc_write_sector_sized()
      * 3. Uvolnění přes mzdsk_disc_close()
      *
      * @invariant Po úspěšném mzdsk_disc_open() jsou handler, tracks_rules
      *            a cache vždy nenulové.
      * @invariant Po mzdsk_disc_close() jsou všechny členy vynulované.
+     * @invariant `rescue.path != NULL` právě tehdy, když se vede úplná
+     *            obnovovací kopie z některého neúspěšného mzdsk_disc_save() do
+     *            souboru `rescue_target`; pak je `rescue_target != NULL` a
+     *            obsahuje cestu souboru, ke kterému kopie patří (může se lišit
+     *            od `filename`, pokud ho volající mezitím změnil -
+     *            mzdsk_disc_save() to před dalším uložením ošetří). Obraz
+     *            z posledního uložení kopie obsahuje jen po selhání ve fázi
+     *            ORIG_* (mzdsk_disc_rescue_is_current()); po selhání ve fázi
+     *            RESCUE_* zůstává vedená starší kopie z dřívějšího pokusu (bez
+     *            pozdějších změn obrazu).
+     * @invariant `save_error[0] != '\0'` právě tehdy, když poslední volání
+     *            mzdsk_disc_save() vrátilo MZDSK_RES_DSK_ERROR (do dalšího
+     *            volání mzdsk_disc_save() nebo mzdsk_disc_close()).
+     *
+     * Vlastnictví: `rescue.path` a `rescue_target` vlastní struktura a uvolní je
+     * mzdsk_disc_close(); soubor kopie na disku se při zavření nemaže. Strukturu
+     * se nesmí kopírovat přiřazením (dvojí uvolnění).
      */
     typedef struct st_MZDSK_DISC {
         st_HANDLER *handler;                        /**< Handler pro I/O operace nad DSK souborem (vlastněný strukturou) */
@@ -151,6 +169,9 @@ extern "C" {
         mzdsk_sector_info_cb_t sector_info_cb;      /**< Callback pro zjištění typu média sektoru */
         void *sector_info_cb_data;                  /**< Uživatelská data pro sector_info_cb */
         char *filename;                             /**< Jméno DSK souboru pro paměťový režim (nevlastněné) */
+        st_GENERIC_DRIVER_RESCUE rescue;            /**< Obnovovací kopie a výsledek posledního mzdsk_disc_save() (path vlastní generic_driver) */
+        char *rescue_target;                        /**< Cesta souboru, ke kterému patří `rescue` (strdup, vlastněná strukturou), NULL = žádná kopie */
+        char save_error[192];                       /**< Anglický popis posledního selhání uložení (fáze + errno), prázdný řetězec = bez selhání */
     } st_MZDSK_DISC;
 
 
@@ -203,13 +224,99 @@ extern "C" {
     extern en_MZDSK_RES mzdsk_disc_open_memory ( st_MZDSK_DISC *disc, char *filename, en_FILE_DRIVER_OPEN_MODE open_mode );
 
     /**
-     * @brief Uloží paměťový obraz disku zpět do souboru.
+     * @brief Udělá disk z obrazu DSK, který už je v paměti (nový obraz před prvním uložením).
+     *
+     * Dokončí to, co mzdsk_disc_open_memory() dělá po načtení souboru: ověří DSK, zjistí pravidla stop a formát.
+     *
+     * @param disc Ukazatel na strukturu disku; přepíše se.
+     * @param handler Otevřený paměťový handler s obrazem, alokovaný přes malloc() nebo generic_driver_open_memory ( NULL, ... ).
+     * @param filename Cesta, kam obraz uloží mzdsk_disc_save(); musí přežít celou dobu životnosti disku.
+     *                 Soubor nemusí existovat a funkce s ním nepracuje.
+     * @param open_mode Režim otevření.
+     * @return MZDSK_RES_OK při úspěchu, jinak chybový kód.
+     * @post Handler vlastní disk (uvolní ho mzdsk_disc_close()); při neúspěchu je disc vynulovaný a handler uvolněný.
+     */
+    extern en_MZDSK_RES mzdsk_disc_attach_memory ( st_MZDSK_DISC *disc, st_HANDLER *handler, char *filename, en_FILE_DRIVER_OPEN_MODE open_mode );
+
+    /**
+     * @brief Uloží paměťový obraz disku zpět do souboru (přes obnovovací kopii).
+     *
+     * Používá generic_driver_save_memory_safe(): nejdřív vedle souboru vznikne
+     * úplná obnovovací kopie obrazu (`<jméno>.rescue-YYYYMMDD-HHMMSS.<přípona>`),
+     * teprve potom se přepíše originál (bez zkrácení při otevření, na konci se
+     * zkrátí na délku obrazu). Chybějící soubor se vytvoří
+     * (GENERIC_DRIVER_SAVE_CREATE_MISSING). Úspěch = kopie se smaže.
+     *
+     * Liší-li se `disc->filename` od cesty, ke které patří dosavadní kopie
+     * (Save As po neúspěšném uložení), kopie se přestane vést
+     * (generic_driver_rescue_forget(); soubor zůstane na disku) a nové uložení
+     * ji nepoužije ani nesmaže. Opakované neúspěšné uložení téhož obrazu do
+     * téhož souboru použije shodnou kopii znovu (nemnoží je).
      *
      * @param disc Ukazatel na otevřený disk (paměťový handler).
-     * @return MZDSK_RES_OK při úspěchu, jinak chybový kód.
-     * @pre Disk musí být otevřen přes mzdsk_disc_open_memory().
+     * @return MZDSK_RES_OK při úspěchu; MZDSK_RES_WRITE_PROTECTED pro disk v RO
+     *         režimu; MZDSK_RES_DSK_ERROR při selhání zápisu (detail:
+     *         mzdsk_disc_save_error_detail(), kopie: mzdsk_disc_rescue_path());
+     *         MZDSK_RES_UNKNOWN_ERROR pro neplatný disk nebo chybějící filename.
+     * @pre Disk musí být otevřen přes mzdsk_disc_open_memory() nebo mzdsk_disc_attach_memory().
+     * @post Detail chyby (mzdsk_disc_save_error_detail()) je po každém návratu
+     *       s platným `disc` prázdný, kromě MZDSK_RES_DSK_ERROR.
+     * @post Při MZDSK_RES_OK jsou `rescue.path`, `rescue_target` NULL. Při
+     *       MZDSK_RES_DSK_ERROR je originál buď beze změny (selhala kopie,
+     *       fáze RESCUE_*; vedená zůstává jen případná starší kopie
+     *       z dřívějšího pokusu), nebo neúplný (fáze ORIG_*); v druhém případě
+     *       je úplná kopie obrazu na disku a vede ji `disc->rescue`
+     *       (mzdsk_disc_rescue_is_current() vrací true). Výjimka: selže-li
+     *       alokace `rescue_target`, kopie na disku zůstane, ale přestane se
+     *       vést (mzdsk_disc_rescue_path() vrací NULL).
+     * @note Náhradní adresář kopie se zatím nepoužívá (fallback_dir = NULL).
      */
     extern en_MZDSK_RES mzdsk_disc_save ( st_MZDSK_DISC *disc );
+
+    /**
+     * @brief Cesta k vedené obnovovací kopii z neúspěšného uložení.
+     *
+     * Kopie nemusí obsahovat obraz z posledního uložení: selhalo-li poslední
+     * uložení už při vytváření kopie (fáze RESCUE_*), vrací se cesta starší
+     * kopie z dřívějšího neúspěšného pokusu (bez pozdějších změn). Rozliší to
+     * mzdsk_disc_rescue_is_current().
+     *
+     * @param disc Disk (může být NULL).
+     * @return Cesta (UTF-8) k úplné kopii obrazu, NULL = žádná kopie. Řetězec
+     *         vlastní disk a platí do dalšího mzdsk_disc_save() nebo
+     *         mzdsk_disc_close().
+     */
+    extern const char* mzdsk_disc_rescue_path ( const st_MZDSK_DISC *disc );
+
+    /**
+     * @brief Zjistí, zda vedená obnovovací kopie obsahuje obraz z posledního uložení.
+     *
+     * Platí právě tehdy, když se kopie vede (mzdsk_disc_rescue_path() != NULL)
+     * a poslední zápis přes generic_driver_save_memory_safe() selhal až při
+     * přepisu originálu (fáze ORIG_OPEN až ORIG_CLOSE) - pak je kopie bajtově
+     * shodná s obrazem, který se ukládal. False s vedenou kopií znamená
+     * starší kopii z dřívějšího neúspěšného uložení (poslední selhalo ve fázi
+     * RESCUE_*); úpravy od té doby v ní nejsou.
+     *
+     * @param disc Disk (může být NULL).
+     * @return true = kopie existuje a odpovídá obrazu z posledního uložení;
+     *         false = žádná kopie, nebo jde o starší kopii.
+     * @pre Smysl má po návratu MZDSK_RES_DSK_ERROR z mzdsk_disc_save();
+     *      MZDSK_RES_WRITE_PROTECTED a MZDSK_RES_UNKNOWN_ERROR stav kopie
+     *      nemění (výsledek pak popisuje dřívější uložení).
+     */
+    extern bool mzdsk_disc_rescue_is_current ( const st_MZDSK_DISC *disc );
+
+    /**
+     * @brief Anglický popis posledního selhání uložení (fáze a errno).
+     * @param disc Disk (může být NULL).
+     * @return Text typu "writing the image file: No space left on device",
+     *         NULL = poslední volání mzdsk_disc_save() nevrátilo
+     *         MZDSK_RES_DSK_ERROR (nebo žádné neproběhlo). Buffer je součástí
+     *         disku (žádný sdílený statický stav, bezpečné pro více disků);
+     *         platí do dalšího mzdsk_disc_save() nebo mzdsk_disc_close().
+     */
+    extern const char* mzdsk_disc_save_error_detail ( const st_MZDSK_DISC *disc );
 
     /**
      * @brief Zavře otevřený DSK diskový obraz a uvolní všechny zdroje.
@@ -218,7 +325,9 @@ extern "C" {
      * 1. Uvolní pravidla stop (dsk_tools_destroy_track_rules)
      * 2. Uvolní cache buffer
      * 3. Zavře handler (generic_driver_close) a uvolní ho
-     * 4. Vynuluje celou strukturu disc
+     * 4. Přestane vést obnovovací kopii a uvolní `rescue_target` (soubor kopie
+     *    zůstane na disku jako zachráněná data)
+     * 5. Vynuluje celou strukturu disc
      *
      * @param disc Ukazatel na strukturu disku. Může být NULL (NOP).
      *             Po návratu jsou všechny členy vynulované.
@@ -235,47 +344,43 @@ extern "C" {
      * =================================================================== */
 
     /**
-     * @brief Přečte sektor z DSK obrazu s automatickou detekcí inverze.
+     * @brief Přečte sektor o dané velikosti s automatickou detekcí inverze.
      *
-     * Přečte data sektoru do interního cache bufferu disc->cache.
-     * Pokud sector_info_cb indikuje invertovaná data (FSMZ formát),
-     * automaticky provede bitovou inverzi (XOR 0xFF) nad přečtenými daty.
+     * Sektor jiné velikosti (cizí souborový systém, poškozený obraz) je chyba a buffer se nezmění, takže čtení nikdy
+     * nepřeteče (bug 2026-12-17-013). Data, která podle sector_info_cb leží na médiu invertovaná, převede XOR 0xFF.
      *
-     * @param disc Ukazatel na otevřený disk. Nesmí být NULL.
-     * @param track Absolutní číslo stopy.
+     * @param disc   Otevřený disk. Nesmí být NULL.
+     * @param track  Absolutní číslo stopy.
      * @param sector ID sektoru na stopě.
+     * @param dma    Výstupní buffer, aspoň size bajtů. Vlastní volající.
+     * @param size   Očekávaná velikost sektoru v bajtech.
      *
-     * @return MZDSK_RES_OK při úspěchu - data jsou v disc->cache.
-     * @return MZDSK_RES_DSK_ERROR při chybě čtení.
+     * @return MZDSK_RES_OK při úspěchu, MZDSK_RES_DSK_ERROR při chybě čtení nebo jiné velikosti sektoru
+     *         (handler->err == DSK_ERROR_SECTOR_SIZE).
      *
      * @pre disc musí být úspěšně otevřený přes mzdsk_disc_open().
-     * @post Při úspěchu disc->cache obsahuje data sektoru (případně invertovaná).
-     *
-     * @note Velikost platných dat v cache odpovídá velikosti sektoru na dané stopě.
      */
-    extern en_MZDSK_RES mzdsk_disc_read_sector ( st_MZDSK_DISC *disc, uint16_t track, uint16_t sector, void *dma );
+    extern en_MZDSK_RES mzdsk_disc_read_sector_sized ( st_MZDSK_DISC *disc, uint16_t track, uint16_t sector, void *dma, uint16_t size );
 
     /**
-     * @brief Zapíše sektor do DSK obrazu s automatickou detekcí inverze.
+     * @brief Zapíše sektor o dané velikosti s automatickou detekcí inverze.
      *
-     * Zapíše data z interního cache bufferu disc->cache do DSK obrazu.
-     * Pokud sector_info_cb indikuje invertovaná data (FSMZ formát),
-     * automaticky provede bitovou inverzi (XOR 0xFF) nad daty před zápisem
-     * a po zápisu data v cache vrátí do původního stavu (druhá inverze).
+     * Sektor jiné velikosti je chyba a do obrazu se nic nezapíše. Invertovaná data (sector_info_cb) převede před zápisem
+     * přímo v dma a po zápisu je vrátí do původního stavu.
      *
-     * @param disc Ukazatel na otevřený disk. Nesmí být NULL.
-     * @param track Absolutní číslo stopy.
+     * @param disc   Otevřený disk. Nesmí být NULL.
+     * @param track  Absolutní číslo stopy.
      * @param sector ID sektoru na stopě.
+     * @param dma    Data, aspoň size bajtů; buffer musí být zapisovatelný.
+     * @param size   Očekávaná velikost sektoru v bajtech.
      *
-     * @return MZDSK_RES_OK při úspěchu.
-     * @return MZDSK_RES_DSK_ERROR při chybě zápisu.
+     * @return MZDSK_RES_OK při úspěchu, MZDSK_RES_WRITE_PROTECTED u disku jen pro čtení, MZDSK_RES_DSK_ERROR při chybě
+     *         zápisu nebo jiné velikosti sektoru (handler->err == DSK_ERROR_SECTOR_SIZE).
      *
      * @pre disc musí být úspěšně otevřený přes mzdsk_disc_open().
-     * @pre disc->cache musí obsahovat data k zápisu.
-     * @post Data jsou zapsána do DSK obrazu (případně invertovaná).
-     * @post disc->cache obsahuje původní (neinvertovaná) data.
+     * @post dma má stejný obsah jako před voláním, i po chybě.
      */
-    extern en_MZDSK_RES mzdsk_disc_write_sector ( st_MZDSK_DISC *disc, uint16_t track, uint16_t sector, void *dma );
+    extern en_MZDSK_RES mzdsk_disc_write_sector_sized ( st_MZDSK_DISC *disc, uint16_t track, uint16_t sector, void *dma, uint16_t size );
 
 
     /* ===================================================================
@@ -460,13 +565,28 @@ extern "C" {
                                                       char *out_ext,
                                                       char *bad_char );
 
+    /**
+     * @brief Najde v poli jména nebo přípony 8.3 první znak, který nepatří do nového jména.
+     *
+     * Zakázané jsou znaky jako u mzdsk_validate_83_name() a navíc bajty
+     * nad 0x7E (v CP/M nese bit 7 atributy). Mezeru a tečku posuzuje
+     * @p allowed: doplněné pole mezery obsahuje vždy, v adresáři MRS smí
+     * být v poli jména i tečka. Používají ji operace Rename.
+     *
+     * @param[in] field   Bajty pole (nemusí končit nulou). Nesmí být NULL.
+     * @param[in] size    Délka pole v bajtech.
+     * @param[in] allowed Znaky, které se výjimečně dovolí (např. " "). Nesmí být NULL.
+     * @return Kód prvního zakázaného znaku (0-255), nebo -1 = pole je v pořádku.
+     */
+    extern int mzdsk_83_field_bad_char ( const uint8_t *field, size_t size, const char *allowed );
+
 
     /* ===================================================================
      * Verze knihovny
      * =================================================================== */
 
     /** @brief Verze knihovny mzdsk_global. */
-#define MZDSK_GLOBAL_VERSION "1.3.0"
+#define MZDSK_GLOBAL_VERSION "2.1.0"
 
     /**
      * @brief Vrátí řetězec s verzí knihovny mzdsk_global.

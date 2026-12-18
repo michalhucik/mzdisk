@@ -80,8 +80,8 @@ uint16_t fsmrs_block2trsec ( uint16_t block ) {
  * @brief Přečte nebo zapíše jeden MRS blok.
  *
  * Převede číslo bloku na stopu a sektor pomocí fsmrs_block2trsec()
- * a podle typu operace zavolá mzdsk_disc_read_sector() nebo
- * mzdsk_disc_write_sector().
+ * a podle typu operace zavolá mzdsk_disc_read_sector_sized() nebo
+ * mzdsk_disc_write_sector_sized(); sektor jiné velikosti než FSMRS_SECTOR_SIZE je chyba.
  *
  * @param[in]     ioop  Typ operace (FSMRS_IOOP_READ nebo FSMRS_IOOP_WRITE).
  * @param[in,out] disc  Ukazatel na diskovou strukturu. Nesmí být NULL.
@@ -99,9 +99,9 @@ en_MZDSK_RES fsmrs_rw_block ( en_FSMRS_IOOP ioop, st_MZDSK_DISC *disc, uint16_t 
     uint8_t sector = (uint8_t) ( trsec & 0xff );
 
     if ( FSMRS_IOOP_READ == ioop ) {
-        return mzdsk_disc_read_sector ( disc, track, sector, dma );
+        return mzdsk_disc_read_sector_sized ( disc, track, sector, dma, FSMRS_SECTOR_SIZE );
     };
-    return mzdsk_disc_write_sector ( disc, track, sector, dma );
+    return mzdsk_disc_write_sector_sized ( disc, track, sector, dma, FSMRS_SECTOR_SIZE );
 }
 
 
@@ -888,6 +888,11 @@ en_MZDSK_RES fsmrs_rename_file ( st_FSMRS_CONFIG *config, st_FSMRS_DIR_ITEM *ite
         return MZDSK_RES_INVALID_PARAM;
     }
     if ( new_fname[0] <= 0x20 ) return MZDSK_RES_BAD_NAME;
+
+    /* zakázané znaky; jméno a přípona beze změny projdou, i když je už má položka na disku */
+    if ( memcmp ( item->fname, new_fname, 8 ) != 0 && mzdsk_83_field_bad_char ( new_fname, 8, " ." ) >= 0 ) return MZDSK_RES_BAD_NAME;
+    if ( new_ext != NULL && memcmp ( item->ext, new_ext, 3 ) != 0
+         && mzdsk_83_field_bad_char ( new_ext, 3, " " ) >= 0 ) return MZDSK_RES_BAD_NAME;
 
     /* Kontrola unikátnosti nového jména */
     st_FSMRS_DIR_ITEM *existing = fsmrs_search_file ( config, new_fname, NULL );

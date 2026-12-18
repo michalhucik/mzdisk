@@ -1,9 +1,10 @@
 /**
  * @file panel_mrs.c
- * @brief Naplnění datového modelu MRS adresáře, FAT dat a souborové operace.
+ * @brief Naplnění datového modelu MRS adresáře a souborové operace.
  *
- * Kopíruje surová FAT data a layout parametry z MRS konfigurace
- * pro vizualizaci FAT mapy v GUI.
+ * Čte adresář z MRS konfigurace detekce, řídí viditelnost řádků (filtr
+ * jména) a panel_mrs_reveal() pro "Show in Directory" z Block Map. Mapu
+ * bloků podle FAT počítá od dávky D4 jen model Block Map (panel_map.c).
  *
  * @par Licence:
  * GNU General Public License v3 (GPLv3)
@@ -13,10 +14,17 @@
 #include <string.h>
 #include <stdio.h>
 #include "panel_mrs.h"
+#include "dialogs.h"
+#include "i18n.h"
 #include "libs/mzf/mzf.h"
 #include "libs/mzf/mzf_tools.h"
+#include "libs/sharpmz_ascii/sharpmz_ascii.h"
+#include "libs/mzdsk_cpm/mzdsk_cpm_mzf.h"
 #include "libs/generic_driver/generic_driver.h"
 #include "libs/generic_driver/memory_driver.h"
+
+
+_Static_assert ( PANEL_MRS_MAX_FILES <= PANEL_DIR_MAX_ROWS, "model adresáře musí pojmout všechny MRS soubory" );
 
 
 void panel_mrs_load ( st_PANEL_MRS_DATA *data, st_MZDSK_DETECT_RESULT *detect )
@@ -25,36 +33,23 @@ void panel_mrs_load ( st_PANEL_MRS_DATA *data, st_MZDSK_DETECT_RESULT *detect )
     bool had_error = data->has_error;
     char saved_msg[512];
     if ( had_error ) strncpy ( saved_msg, data->error_msg, sizeof ( saved_msg ) );
+    /* filtr jména, dočasný detail úzkého okna a stav dialogů přežijí načtení disku */
+    char saved_filter[PANEL_DIR_FILTER_MAX];
+    memcpy ( saved_filter, data->dir.filter, sizeof ( saved_filter ) );
+    const bool saved_narrow_on = data->dir.detail_narrow_on;
+    st_PANEL_MRS_DLG saved_dlg = data->dlg;
 
     memset ( data, 0, sizeof ( *data ) );
-    data->detail_index = -1;
+    panel_dir_init ( &data->dir );
+    memcpy ( data->dir.filter, saved_filter, sizeof ( saved_filter ) );
+    data->dir.filter[sizeof ( saved_filter ) - 1] = '\0';
+    data->dir.detail_narrow_on = saved_narrow_on;
+    data->dlg = saved_dlg;
+    /* indexy souborů se mohly posunout: rozpracovaná pole hlavičky načte detail znovu */
+    data->dlg.hdr.file_idx = -1;
 
     st_FSMRS_CONFIG *config = &detect->mrs_config;
     data->free_blocks = config->free_blocks;
-    data->max_files = config->max_files;
-
-    /* FAT vizualizace - zkopírovat surová FAT data a layout parametry */
-    memcpy ( data->fat_raw, config->fat, sizeof ( data->fat_raw ) );
-    data->total_blocks = config->total_blocks;
-    data->fat_block = config->fat_block;
-    data->fat_sectors = config->fat_sectors;
-    data->dir_block = config->dir_block;
-    data->dir_sectors = config->dir_sectors;
-    data->data_block = config->data_block;
-
-    /* spočítat statistiky přímo z FAT */
-    memset ( &data->fat_stats, 0, sizeof ( data->fat_stats ) );
-    data->fat_stats.total_blocks = FSMRS_COUNT_BLOCKS;
-    for ( int b = 0; b < FSMRS_COUNT_BLOCKS; b++ ) {
-        switch ( config->fat[b] ) {
-            case FSMRS_FAT_FREE:   data->fat_stats.free_blocks++; break;
-            case FSMRS_FAT_FAT:    data->fat_stats.fat_blocks++; break;
-            case FSMRS_FAT_DIR:    data->fat_stats.dir_blocks++; break;
-            case FSMRS_FAT_BAD:    data->fat_stats.bad_blocks++; break;
-            case FSMRS_FAT_SYSTEM: data->fat_stats.sys_blocks++; break;
-            default:               data->fat_stats.file_blocks++; break;
-        }
-    }
 
     for ( int i = 0; i < config->max_files && data->file_count < PANEL_MRS_MAX_FILES; i++ ) {
         st_FSMRS_DIR_ITEM *item = fsmrs_get_dir_item ( config, (uint16_t) i );
@@ -69,11 +64,14 @@ void panel_mrs_load ( st_PANEL_MRS_DATA *data, st_MZDSK_DETECT_RESULT *detect )
         f->start_addr = item->fstrt;
         f->exec_addr = item->fexec;
 
-        /* název - 8 znaků, pravostranně oříznout mezery, sanitizovat non-ASCII */
+        /* název - 8 znaků, sanitizovat non-ASCII, oříznout jen koncové mezery jako CLI
+           (mezera uvnitř jména zůstane, bug 2026-12-14-003) */
         int j = 0;
-        for ( ; j < 8 && item->fname[j] > 0x20; j++ ) {
-            f->name[j] = ( item->fname[j] <= 0x7E ) ? (char) item->fname[j] : ' ';
+        for ( ; j < 8; j++ ) {
+            const uint8_t c = item->fname[j];
+            f->name[j] = ( c >= 0x20 && c <= 0x7E ) ? (char) c : ' ';
         }
+        while ( j > 0 && f->name[j - 1] == ' ' ) j--;
         f->name[j] = '\0';
 
         /* přípona - 3 znaky, sanitizovat non-ASCII */
@@ -121,10 +119,10 @@ en_MZDSK_RES panel_mrs_get_file ( st_FSMRS_CONFIG *config,
     }
 
     size_t written = fwrite ( buffer, 1, data_size, fp );
-    fclose ( fp );
+    const bool closed = ( fclose ( fp ) == 0 );  /* plný svazek se může ohlásit až tady */
     free ( buffer );
 
-    return ( written == data_size ) ? MZDSK_RES_OK : MZDSK_RES_DSK_ERROR;
+    return ( closed && written == data_size ) ? MZDSK_RES_OK : MZDSK_RES_DSK_ERROR;
 }
 
 
@@ -158,14 +156,16 @@ en_MZDSK_RES panel_mrs_get_file_mzf_ex ( st_FSMRS_CONFIG *config,
         memcpy ( ascii_name, override_name, len );
         ascii_name[len] = '\0';
     } else {
+        /* koncové mezery (výplň) pryč, mezera uvnitř zůstane jako v CLI (bug 2026-12-14-003);
+           import panel_mrs_mzf_name83() dělí na poslední tečce, takže tečka ve jménu přežije */
+        int nlen = 8;
+        while ( nlen > 0 && item->fname[nlen - 1] <= 0x20 ) nlen--;
+        int elen = 3;
+        while ( elen > 0 && item->ext[elen - 1] <= 0x20 ) elen--;
         int j = 0;
-        for ( int i = 0; i < 8 && item->fname[i] > 0x20; i++ ) {
-            ascii_name[j++] = (char) item->fname[i];
-        }
+        for ( int i = 0; i < nlen; i++ ) ascii_name[j++] = (char) item->fname[i];
         ascii_name[j++] = '.';
-        for ( int i = 0; i < 3 && item->ext[i] > 0x20; i++ ) {
-            ascii_name[j++] = (char) item->ext[i];
-        }
+        for ( int i = 0; i < elen; i++ ) ascii_name[j++] = (char) item->ext[i];
         ascii_name[j] = '\0';
     }
 
@@ -230,15 +230,30 @@ en_MZDSK_RES panel_mrs_set_addr ( st_FSMRS_CONFIG *config,
 }
 
 
-/**
- * @brief Pomocná funkce - C-string jméno doplní na 8/3 pole paddované 0x20.
- *
- * @param[in]  name   C-string jméno (max 8 znaků + NUL). Nesmí být NULL.
- * @param[in]  ext    C-string přípona (max 3 znaky + NUL), nebo NULL.
- * @param[out] fname  Výstupní pole 8 bajtů paddované 0x20.
- * @param[out] ext_out Výstupní pole 3 bajtů paddované 0x20.
- */
-static void pad_mrs_name ( const char *name, const char *ext,
+en_MZDSK_RES panel_mrs_commit_header ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
+                                       st_MZDSK_DETECT_RESULT *detect, int file_idx, int field,
+                                       unsigned int value )
+{
+    if ( !data || !config || !detect ) return MZDSK_RES_INVALID_PARAM;
+    if ( file_idx < 0 || file_idx >= data->file_count ) return MZDSK_RES_INVALID_PARAM;
+    if ( field < 0 || field > 1 || value > 0xFFFF ) return MZDSK_RES_INVALID_PARAM;
+    const st_PANEL_MRS_FILE *f = &data->files[file_idx];
+    const uint16_t fstrt = ( field == 0 ) ? (uint16_t) value : f->start_addr;
+    const uint16_t fexec = ( field == 1 ) ? (uint16_t) value : f->exec_addr;
+
+    const en_MZDSK_RES res = panel_mrs_set_addr ( config, f, fstrt, fexec );
+    if ( res != MZDSK_RES_OK ) return res;
+
+    panel_mrs_load ( data, detect );
+    panel_mrs_dir_update ( data );
+    if ( file_idx < data->file_count && data->dir.visible[file_idx] ) {
+        panel_dir_select_only ( &data->dir, data->selected, file_idx );
+    }
+    return MZDSK_RES_OK;
+}
+
+
+void panel_mrs_pad_name83 ( const char *name, const char *ext,
                             uint8_t fname[8], uint8_t ext_out[3] )
 {
     memset ( fname, 0x20, 8 );
@@ -288,13 +303,104 @@ en_MZDSK_RES panel_mrs_put_file ( st_FSMRS_CONFIG *config, const char *input_pat
     fclose ( fp );
 
     uint8_t fname_pad[8], ext_pad[3];
-    pad_mrs_name ( name, ext, fname_pad, ext_pad );
+    panel_mrs_pad_name83 ( name, ext, fname_pad, ext_pad );
 
     en_MZDSK_RES res = fsmrs_write_file ( config, fname_pad, ext_pad,
         fstrt, fexec, buffer, (uint32_t) file_size );
 
     if ( buffer ) free ( buffer );
     return res;
+}
+
+
+void panel_mrs_split_name ( const char *input, char name[9], char ext[4], bool *has_ext )
+{
+    memset ( name, 0, 9 );
+    memset ( ext, 0, 4 );
+    if ( has_ext ) *has_ext = false;
+    if ( !input ) return;
+    const char *dot = strrchr ( input, '.' );
+    size_t nlen = dot ? (size_t) ( dot - input ) : strlen ( input );
+    if ( nlen > 8 ) nlen = 8;
+    memcpy ( name, input, nlen );
+    if ( dot ) {
+        size_t elen = strlen ( dot + 1 );
+        if ( elen > 3 ) elen = 3;
+        memcpy ( ext, dot + 1, elen );
+        if ( has_ext ) *has_ext = true;
+    }
+}
+
+
+/**
+ * @brief Dočasná značka kódu Sharp MZ bez ASCII obdoby v panel_mrs_mzf_name83().
+ *
+ * Řídicí znak, který převod jména nikdy nevrátí (znaky pod 0x20 vypadnou), aby šly okraje
+ * oříznout stejně jako mezery a uvnitř nahradit '_'.
+ */
+#define MRS_NAME_NO_ASCII '\x01'
+
+
+void panel_mrs_mzf_name83 ( const st_MZF_HEADER *hdr, uint8_t fname[8], uint8_t ext[3] )
+{
+    memset ( fname, 0x20, 8 );
+    memset ( ext, 0x20, 3 );
+    if ( hdr == NULL ) return;
+
+    char ascii_name[MZF_FILE_NAME_LENGTH + 1];
+    if ( hdr->ftype == MZDSK_CPM_MZF_FTYPE ) {
+        /* CP/M export (CPM-IC) má jméno v ASCII a v bitu 7 přípony atributy
+           R/O, SYS a ARC; do MRS jména nepatří (stejně je maskuje CP/M import) */
+        int len = mzf_tools_get_fname_length ( hdr );
+        for ( int i = 0; i < len; i++ ) {
+            ascii_name[i] = (char) ( hdr->fname.name[i] & 0x7F );
+        }
+        ascii_name[len] = '\0';
+    } else {
+        /* obecný MZF má jméno v Sharp MZ ASCII (i MRS export ho tak zapisuje
+           přes mzf_tools_set_fname()); bez převodu by malá písmena zůstala
+           v kódech Sharp MZ (bug 2026-04-22-001). Převod po bajtech jako
+           mzf_tools_get_fname_ex() s MZF_NAME_ASCII_EU (znaky pod 0x20 vypadnou),
+           ale skutečná mezera (0x20) se odliší od kódu bez ASCII obdoby
+           (grafika, japonská sada), který převod také vrátí jako mezeru:
+           skutečná mezera uvnitř zůstane (bug 2026-12-14-003), kód bez obdoby
+           uvnitř je '_'. Okraje (oboje) pryč: úvodní mezera by dala BAD_NAME. */
+        const int len = mzf_tools_get_fname_length ( hdr );
+        int n = 0;
+        for ( int i = 0; i < len; i++ ) {
+            const uint8_t raw = hdr->fname.name[i];
+            if ( raw == 0x20 ) {
+                ascii_name[n++] = ' ';
+                continue;
+            }
+            const uint8_t c = sharpmz_cnv_from ( raw );
+            if ( c < 0x20 ) continue;
+            ascii_name[n++] = ( c > 0x20 && c <= 0x7E ) ? (char) c : MRS_NAME_NO_ASCII;
+        }
+        int start = 0;
+        while ( start < n && ( ascii_name[start] == ' ' || ascii_name[start] == MRS_NAME_NO_ASCII ) ) start++;
+        while ( n > start && ( ascii_name[n - 1] == ' ' || ascii_name[n - 1] == MRS_NAME_NO_ASCII ) ) n--;
+        int k = 0;
+        for ( int i = start; i < n; i++ ) {
+            ascii_name[k++] = ( ascii_name[i] == MRS_NAME_NO_ASCII ) ? '_' : ascii_name[i];
+        }
+        ascii_name[k] = '\0';
+    }
+
+    /* poslední tečka jako CLI parse_mrs_filename(): "kdos...DAT" = "kdos.." + "DAT" */
+    const char *dot = strrchr ( ascii_name, '.' );
+    if ( dot ) {
+        int nlen = (int) ( dot - ascii_name );
+        if ( nlen > 8 ) nlen = 8;
+        for ( int i = 0; i < nlen; i++ ) fname[i] = (uint8_t) ascii_name[i];
+        int elen = (int) strlen ( dot + 1 );
+        if ( elen > 3 ) elen = 3;
+        for ( int i = 0; i < elen; i++ ) ext[i] = (uint8_t) dot[1 + i];
+    } else {
+        int nlen = (int) strlen ( ascii_name );
+        if ( nlen > 8 ) nlen = 8;
+        for ( int i = 0; i < nlen; i++ ) fname[i] = (uint8_t) ascii_name[i];
+    }
 }
 
 
@@ -339,31 +445,10 @@ en_MZDSK_RES panel_mrs_put_file_mzf_ex ( st_FSMRS_CONFIG *config, const char *mz
 
     if ( override_name != NULL ) {
         /* Volající dodal override - použít ho bez změny. */
-        pad_mrs_name ( override_name, override_ext, fname, ext );
+        panel_mrs_pad_name83 ( override_name, override_ext, fname, ext );
     } else {
         /* Odvodit z MZF hlavičky (tolerantní, zkracuje na 8.3). */
-        char ascii_name[18];
-        int len = mzf_tools_get_fname_length ( &mzfhdr );
-        for ( int i = 0; i < len && i < 16; i++ ) {
-            ascii_name[i] = (char) MZF_UINT8_FNAME ( mzfhdr.fname )[i];
-        }
-        ascii_name[len] = '\0';
-
-        memset ( fname, 0x20, 8 );
-        memset ( ext, 0x20, 3 );
-        const char *dot = strchr ( ascii_name, '.' );
-        if ( dot ) {
-            int nlen = (int) ( dot - ascii_name );
-            if ( nlen > 8 ) nlen = 8;
-            for ( int i = 0; i < nlen; i++ ) fname[i] = (uint8_t) ascii_name[i];
-            int elen = (int) strlen ( dot + 1 );
-            if ( elen > 3 ) elen = 3;
-            for ( int i = 0; i < elen; i++ ) ext[i] = (uint8_t) dot[1 + i];
-        } else {
-            int nlen = (int) strlen ( ascii_name );
-            if ( nlen > 8 ) nlen = 8;
-            for ( int i = 0; i < nlen; i++ ) fname[i] = (uint8_t) ascii_name[i];
-        }
+        panel_mrs_mzf_name83 ( &mzfhdr, fname, ext );
     }
 
     en_MZDSK_RES res = fsmrs_write_file ( config, fname, ext,
@@ -412,4 +497,90 @@ en_MZDSK_RES panel_mrs_rename_file ( st_FSMRS_CONFIG *config, const st_PANEL_MRS
     }
 
     return fsmrs_rename_file ( config, item, fname, NULL );
+}
+
+
+void panel_mrs_dlg_release ( st_PANEL_MRS_DATA *data )
+{
+    if ( !data ) return;
+    memset ( &data->bulk_get, 0, sizeof ( data->bulk_get ) );
+    memset ( &data->dlg, 0, sizeof ( data->dlg ) );
+    data->dlg.rename_index = -1;
+    data->dlg.hdr.file_idx = -1;
+}
+
+
+void panel_mrs_dir_update ( st_PANEL_MRS_DATA *data )
+{
+    bool match[PANEL_MRS_MAX_FILES];
+    int n = data->file_count;
+    if ( n < 0 ) n = 0;
+    if ( n > PANEL_MRS_MAX_FILES ) n = PANEL_MRS_MAX_FILES;
+
+    for ( int i = 0; i < n; i++ ) {
+        char name[20];
+        snprintf ( name, sizeof ( name ), "%s.%s", data->files[i].name, data->files[i].ext );
+        match[i] = panel_dir_name_match ( data->dir.filter, name );
+    }
+    panel_dir_update_visible ( &data->dir, data->selected, n, match );
+}
+
+
+bool panel_mrs_reveal ( st_PANEL_MRS_DATA *data, int file_id )
+{
+    if ( !data || file_id < 0 || file_id > 0xFF ) return false;
+    int n = data->file_count;
+    if ( n > PANEL_MRS_MAX_FILES ) n = PANEL_MRS_MAX_FILES;
+
+    int row = -1;
+    for ( int i = 0; i < n; i++ ) {
+        if ( data->files[i].file_id == file_id ) {
+            row = i;
+            break;
+        }
+    }
+    if ( row < 0 ) return false;
+
+    data->dir.filter[0] = '\0';
+    panel_mrs_dir_update ( data );
+    panel_dir_select_only ( &data->dir, data->selected, row );
+    data->dir.scroll_to_selected = true;
+    return true;
+}
+
+
+int panel_mrs_delete_selected ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config, en_MZDSK_RES *first_err,
+                                char *err, int err_size )
+{
+    int failed = 0;
+    if ( first_err ) *first_err = MZDSK_RES_OK;
+    if ( err && err_size > 0 ) err[0] = '\0';
+
+    for ( int i = data->file_count - 1; i >= 0; i-- ) {
+        if ( !data->selected[i] ) continue;
+        en_MZDSK_RES res = panel_mrs_delete_file ( config, &data->files[i] );
+        if ( res == MZDSK_RES_OK ) {
+            data->selected[i] = false;
+        } else {
+            if ( failed == 0 && first_err ) *first_err = res;
+            /* každý soubor svůj důvod (dřív všechny řádky dostaly důvod první chyby) */
+            if ( err && err_size > 0 ) {
+                char who[32];
+                snprintf ( who, sizeof ( who ), "%s.%s", data->files[i].name, data->files[i].ext );
+                (void) mzdisk_dlg_append_file_error ( err, (size_t) err_size, who, res, true );
+            }
+            failed++;
+        }
+    }
+    return failed;
+}
+
+
+en_MZDSK_RES panel_mrs_defrag_job ( st_MZDSK_DISC *disc, const void *args,
+                                    mzdisk_bg_log_fn_t log, void *log_data )
+{
+    if ( !disc || !args ) return MZDSK_RES_INVALID_PARAM;
+    st_PANEL_MRS_DEFRAG_ARGS a;
+    memcpy ( &a, args, sizeof ( a ) );
+    return fsmrs_defrag ( disc, a.fat_block, log, log_data );
 }

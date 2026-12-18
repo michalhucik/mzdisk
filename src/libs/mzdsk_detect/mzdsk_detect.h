@@ -6,7 +6,7 @@
  * Implementuje třístupňovou detekci souborového systému:
  * 1. FSMZ (plný MZBASIC formát) - identifikován z geometrie
  * 2. MRS - FAT probe na bloku 36 (0xFA signatura)
- * 3. CP/M - zkoušení presetů SD/HD s validací adresáře
+ * 3. CP/M - zkoušení presetů SD/HD (a P-CP/M80 8x512 i 10x512 podle geometrie) s validací adresáře
  *
  * Výsledkem detekce je typ filesystému a inicializované parametry
  * (DPB pro CP/M, config pro MRS), které mohou být přímo použity
@@ -39,6 +39,7 @@
 extern "C" {
 #endif
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "libs/mzdsk_global/mzdsk_global.h"
@@ -47,7 +48,7 @@ extern "C" {
 
 
 /** @brief Verze knihovny mzdsk_detect. */
-#define MZDSK_DETECT_VERSION "1.0.0"
+#define MZDSK_DETECT_VERSION "1.3.0"
 
 /** @brief Výchozí číslo bloku s MRS FAT tabulkou. */
 #define MZDSK_DETECT_MRS_DEFAULT_FAT_BLOCK 36
@@ -98,7 +99,7 @@ typedef struct st_MZDSK_DETECT_RESULT {
  * 2. Pokud má disk CP/M-like geometrii (9x512 nebo 18x512),
  *    zkusí MRS FAT probe (blok 36). Pokud projde, vrátí
  *    MZDSK_FS_MRS s inicializovanou mrs_config.
- * 3. Zkusí CP/M presety (SD/HD) a validuje adresář. Pokud
+ * 3. Zkusí CP/M presety (SD/HD, P-CP/M80 8x512 i 10x512 podle geometrie) a validuje adresář. Pokud
  *    projde, vrátí MZDSK_FS_CPM s DPB a formátem.
  * 4. Pokud má disk alespoň FSMZ boot track, vrátí
  *    MZDSK_FS_BOOT_ONLY.
@@ -146,7 +147,7 @@ extern int mzdsk_detect_is_plausible_cpm_entry ( const st_MZDSK_CPM_DIRENTRY *en
  * mzdsk_detect_is_plausible_cpm_entry().
  *
  * @param[in]  disc    Ukazatel na otevřený disk. Nesmí být NULL.
- * @param[in]  format  CP/M preset (SD/HD).
+ * @param[in]  format  CP/M preset (SD/HD/PCPM80/PCPM80_10).
  * @param[out] dpb_out Ukazatel, kam se při úspěchu uloží DPB.
  *                     Nesmí být NULL.
  *
@@ -161,7 +162,8 @@ extern int mzdsk_detect_try_cpm_preset ( st_MZDSK_DISC *disc,
  * @brief Zkusí auto-detekovat CP/M formát podle geometrie disku.
  *
  * Vybere kandidátní presety podle počtu sektorů na stopu
- * (9 -> SD, 18 -> HD) a postupně je zkouší validovat.
+ * (9 -> SD, 18 -> HD; geometrie Sharp P-CP/M80 -> PCPM80, varianta 10x512 -> PCPM80_10) a postupně je
+ * zkouší validovat.
  *
  * @param[in]  disc       Ukazatel na otevřený disk. Nesmí být NULL.
  * @param[out] format_out Detekovaný preset (platný jen při návratové hodnotě 1).
@@ -172,6 +174,43 @@ extern int mzdsk_detect_try_cpm_preset ( st_MZDSK_DISC *disc,
 extern int mzdsk_detect_cpm_format ( st_MZDSK_DISC *disc,
                                       en_MZDSK_CPM_FORMAT *format_out,
                                       st_MZDSK_CPM_DPB *dpb_out );
+
+
+/**
+ * @brief Zjistí, zda zjištěný souborový systém má na médiu invertovaná data všech stop.
+ *
+ * Řadič Sharp MZ data invertuje (XOR 0xFF); FSMZ a MRS to v driveru
+ * nevyrovnávají, CP/M LEC a P-CP/M80 8x512 ano. Invertované jsou proto celé
+ * disky MRS (včetně systémových stop, ověřeno na refdata mrs.dsk) a CP/M
+ * s DPB `inverted` (P-CP/M80 10x512). FSMZ sem nepatří: jeho invertované
+ * stopy pozná geometrie (16x256 B), viz mzdsk_detect_track_inverted().
+ *
+ * @param[in] result Výsledek mzdsk_detect_filesystem(); NULL = false.
+ * @return true = MRS nebo CP/M s invertovanými daty, jinak false.
+ */
+extern bool mzdsk_detect_all_tracks_inverted ( const st_MZDSK_DETECT_RESULT *result );
+
+
+/**
+ * @brief Zjistí, zda jsou data stopy na médiu invertovaná (XOR 0xFF).
+ *
+ * Stopa 16x256 B (FSMZ, boot stopa) je invertovaná vždy, jako
+ * v mzdsk_sector_info_cb(); ostatní stopy jen u FS, pro který
+ * mzdsk_detect_all_tracks_inverted() vrátí true. Bez výsledku detekce
+ * (result == NULL) platí jen pravidlo geometrie.
+ *
+ * Slouží zobrazení surových sektorů (hexdump, geometrie). Čtení přes
+ * mzdsk_disc_read_sector_sized() dál invertuje jen podle mzdsk_sector_info_cb()
+ * a knihovny FS (MRS, CP/M) si zbytek invertují samy.
+ *
+ * @param[in] disc   Otevřený disk s tracks_rules; NULL = false.
+ * @param[in] result Výsledek mzdsk_detect_filesystem(), nebo NULL.
+ * @param[in] track  Absolutní stopa.
+ * @return true = data stopy na médiu invertovaná; false = normální nebo stopa
+ *         v obrazu chybí.
+ */
+extern bool mzdsk_detect_track_inverted ( const st_MZDSK_DISC *disc, const st_MZDSK_DETECT_RESULT *result,
+                                          uint16_t track );
 
 
 /**

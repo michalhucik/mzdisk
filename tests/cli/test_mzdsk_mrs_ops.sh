@@ -197,8 +197,11 @@ test_mrs_info_block_breakdown() {
     local post
     post=$("$MZDSK_MRS" -o json "$work" info 2>/dev/null)
     local fat_fb dir_sum
-    fat_fb=$(echo "$post" | grep -oP '"file_blocks":\s*\K\d+')
-    dir_sum=$(echo "$post" | grep -oP '"dir_bsize_sum":\s*\K\d+')
+    # sed, ne grep -P: ten na macOS není a test by porovnal dva prázdné řetězce
+    fat_fb=$(echo "$post" | sed -n 's/.*"file_blocks": *\([0-9][0-9]*\).*/\1/p')
+    dir_sum=$(echo "$post" | sed -n 's/.*"dir_bsize_sum": *\([0-9][0-9]*\).*/\1/p')
+    [ -n "$fat_fb" ]
+    assert_eq "$?" "0" "file_blocks read from JSON" || return 1
     assert_eq "$fat_fb" "$dir_sum" "after defrag: FAT file_blocks == dir_bsize_sum" || return 1
 
     # Warning nesmí být v post-defrag výstupu

@@ -193,6 +193,33 @@ static int test_mrs_roundtrip ( void )
 }
 
 
+/** @brief Rename na jméno se zakázaným znakem selže, beze změny a s tečkou v poli jména projde (bug 2026-12-17-012). */
+static int test_mrs_rename_bad_char ( void )
+{
+    st_MZDSK_DISC disc;
+    st_FSMRS_CONFIG config;
+    TEST_ASSERT_OK ( create_formatted_mrs ( &disc, &config ) );
+    uint8_t data[512];
+    memset ( data, 0x11, sizeof ( data ) );
+    TEST_ASSERT ( fsmrs_write_file ( &config, (const uint8_t *) "OLD     ", (const uint8_t *) "DAT", 0x1200, 0x1200, data,
+                                      512 ) == MZDSK_RES_OK, "write" );
+    st_FSMRS_DIR_ITEM *item = fsmrs_search_file ( &config, (const uint8_t *) "OLD     ", (const uint8_t *) "DAT" );
+    TEST_ASSERT_NOT_NULL ( item );
+
+    TEST_ASSERT_EQ_INT ( fsmrs_rename_file ( &config, item, (const uint8_t *) "A*B     ", NULL ), MZDSK_RES_BAD_NAME );
+    TEST_ASSERT_EQ_INT ( fsmrs_rename_file ( &config, item, (const uint8_t *) "AB      ", (const uint8_t *) "T?T" ), MZDSK_RES_BAD_NAME );
+    TEST_ASSERT_EQ_MEM ( item->fname, "OLD     ", 8 );
+    TEST_ASSERT_EQ_MEM ( item->ext, "DAT", 3 );
+
+    TEST_ASSERT_EQ_INT ( fsmrs_rename_file ( &config, item, (const uint8_t *) "kdos.   ", (const uint8_t *) "DAT" ), MZDSK_RES_OK );
+    memcpy ( item->fname, "x*y     ", 8 );
+    TEST_ASSERT_EQ_INT ( fsmrs_rename_file ( &config, item, (const uint8_t *) "x*y     ", (const uint8_t *) "BIN" ), MZDSK_RES_OK );
+
+    close_disc ( &disc );
+    return 0;
+}
+
+
 /** @brief Delete soubor -> zmizel. */
 static int test_mrs_delete ( void )
 {
@@ -386,6 +413,7 @@ int main ( void )
     RUN_TEST ( test_mrs_put_file );
     RUN_TEST ( test_mrs_roundtrip );
     RUN_TEST ( test_mrs_delete );
+    RUN_TEST ( test_mrs_rename_bad_char );
     RUN_TEST ( test_mrs_free_blocks );
     RUN_TEST ( test_mrs_detect );
 

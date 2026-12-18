@@ -1,6 +1,6 @@
 # mzdsk-raw - Raw Sector Access Tool
 
-Tool version: 2.2.10. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
+Tool version: 2.3.2. Part of the [mzdisk](https://github.com/michalhucik/mzdisk/) project.
 
 > **Disclaimer:** Always work on a copy of your DSK image, never on the
 > original. The author provides no warranty and accepts no liability for
@@ -15,14 +15,22 @@ configurable addressing modes (Track/Sector and Block), sector ordering
 Also allows modifying disk geometry by changing track layout, appending
 tracks, or shrinking the image.
 
-This tool operates directly on the Extended CPC DSK structure without any
-filesystem awareness.
+This tool operates directly on the Extended CPC DSK structure; it only
+recognizes the filesystem so that `get`, `put` and `dump` know which tracks
+are stored inverted.
 
 **Atomic writes:** Write operations (`put`, `change-track`, `append-tracks`,
 `shrink`) are atomic - the entire DSK image is loaded into memory, operations
-run in RAM, and the result is flushed back in a single write only after
+run in RAM, and the result is saved back only after
 successful completion. If an operation fails midway, the original file is
-left unchanged. Keeping backups for critical data is still recommended -
+left unchanged. Saving takes two steps: first a complete rescue copy
+`<name>.rescue-YYYYMMDD-HHMMSS.<ext>` is written next to the image, only then
+is the original overwritten (and truncated to the image length at the end);
+after success the copy is deleted. The image is therefore written twice and
+the volume needs free space for its second copy. When saving fails, the tool
+exits with an error and prints the path of the copy holding the modified
+image, which stays on disk; if creating the copy already fails, the original
+is left unchanged. Keeping backups for critical data is still recommended -
 completed changes are irreversible.
 
 ## Usage
@@ -53,11 +61,21 @@ mzdsk-raw [options] <image.dsk> <subcommand> [arguments...] [subcommand options]
 | Option | Description |
 |--------|-------------|
 | `--inv` | Force data inversion on (XOR 0xFF) |
-| `--noinv` | Force data inversion off |
+| `--noinv` | Force data inversion off (raw data on the disk) |
 | `--overwrite` | Allow `get` to overwrite an existing output file (default: refuse with error; ignored when `--file-offset > 0` is used for embed mode) |
 | `--version` | Display program version |
 | `--lib-versions` | Display library versions |
 | `-h`, `--help` | Display help |
+
+**Data inversion.** FSMZ disks store data with bitwise inversion (XOR 0xFF) on tracks with
+16 sectors of 256 B, MRS and Sharp P-CP/M80 10x512B disks on the whole disk. Without `--inv`
+and `--noinv`, `get`, `put` and `dump` invert the tracks that the recognized filesystem stores
+inverted (16x256 B tracks always, all tracks on MRS and P-CP/M80 10x512B), so they work with the
+data as the computer sees them; without a recognized filesystem only the track geometry decides.
+`--inv` always inverts, `--noinv` never does (raw data on the disk). The `dump` header says
+`inverted`, `normal`, `forced INVERTED` or `forced NOT inverted` according to the actual medium.
+Up to version 2.2.11 the automatic mode never inverted and `--inv` and `--noinv` were swapped
+on 16x256 B tracks.
 
 ---
 
@@ -181,6 +199,11 @@ Use the global `--overwrite` flag to allow replacing an existing file
 Exception: when `--file-offset N` with `N > 0` is used, `get` runs in
 embed mode (writing into an existing binary file at a specific offset),
 so pre-existence is intentional and `--overwrite` is not required.
+`get` never replaces the disk image being read.
+
+`--byte-offset` counts from the start of the first sector or block and may
+reach into the following selected sectors. An offset beyond all selected
+sectors is an error; the same applies to `put`.
 
 ### Examples
 
@@ -343,6 +366,9 @@ mzdsk-raw <image.dsk> append-tracks <count> <sectors> <sector_size> <filler> [or
 | `<sector_size>` | Sector size in bytes (128, 256, 512, or 1024) |
 | `<filler>` | Filler byte for new sectors |
 | `[order\|map]` | Optional sector order |
+
+A truncated image (shorter than its header says) is refused and left unchanged; repair it first with
+`mzdsk-dsk <image.dsk> repair`. The same applies to `change-track` when the track size changes.
 
 ### Examples
 

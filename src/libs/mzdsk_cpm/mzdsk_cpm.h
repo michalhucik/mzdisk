@@ -4,14 +4,17 @@
  *
  * Implementuje čtení/zápis/mazání/přejmenování souborů, správu atributů,
  * čtení adresáře a alokační mapy na CP/M discích ve formátu Sharp MZ
- * (SD 9x512B a HD 18x512B). Pracuje nad nízkoúrovňovou DSK vrstvou
- * (dsk.h / dsk_tools.h).
+ * (SD 9x512B, HD 18x512B a Sharp P-CP/M80 8x512B). Pracuje nad nízkoúrovňovou
+ * DSK vrstvou (dsk.h / dsk_tools.h).
  *
  * CP/M používá logické 128B sektory. Převod na fyzické sektory DSK obrazu
- * zajišťují interní pomocné funkce.
+ * zajišťuje mzdsk_cpm_record_to_physical(); logickou stopu CP/M na absolutní
+ * stopu DSK převádí mzdsk_cpm_logical_track_to_abs() podle dpb.side_map
+ * (SD a HD lineárně, P-CP/M80 nejdřív strana 0, pak strana 1 pozpátku).
  *
  * Boot stopa (absolutní stopa 1 v DSK) je ve formátu FSMZ (16x256B) a
- * CP/M ji nepoužívá. Rezervované stopy (dpb.off) jsou přeskakovány.
+ * CP/M ji nepoužívá: u SD a HD leží v rezervovaných stopách (dpb.off),
+ * u P-CP/M80 je to poslední logická stopa, za koncem datové oblasti (dsm).
  *
  * Diskový kontext (st_MZDSK_DISC) se sdílí s ostatními knihovnami - je
  * definován v mzdsk_global.h. Typicky se inicializuje přes mzdsk_disc_open()
@@ -20,8 +23,8 @@
  * DPB (parametry formátu) se předává jako parametr, což umožňuje práci
  * s různými formáty na jednom disku.
  *
- * I/O operace: knihovna používá dsk_read_sector()/dsk_write_sector() přímo
- * (bez inverze), protože CP/M datové stopy (9x512B, 18x512B) mají
+ * I/O operace: knihovna používá dsk_read_sector_sized()/dsk_write_sector_sized() přímo
+ * (bez inverze), protože CP/M datové stopy (9x512B, 18x512B, 8x512B) mají
  * normální (neinvertovaná) data.
  *
  * @par Licence:
@@ -61,13 +64,42 @@ extern "C" {
      * @brief Typ CP/M diskového formátu pro Sharp MZ.
      *
      * Rozlišuje podporované formáty lišící se počtem sektorů
-     * na stopu a velikostí alokačního bloku. Všechny formáty
+     * na stopu, velikostí alokačního bloku a pořadím stop. Všechny formáty
      * jsou 2-stranné (sides=2).
      */
     typedef enum en_MZDSK_CPM_FORMAT {
         MZDSK_CPM_FORMAT_SD = 0,      /**< SD formát (Lamač): 9x512B, 2KB bloky, OFF=4 */
         MZDSK_CPM_FORMAT_HD = 1,      /**< HD formát (Lucky-Soft): 18x512B, 4KB bloky, OFF=4 */
+        MZDSK_CPM_FORMAT_PCPM80 = 2,  /**< Sharp P-CP/M80 (5,25", 40x2 stop): 8x512B, 2KB bloky, OFF=1,
+                                           strana 0 a pak strana 1 pozpátku (MZDSK_CPM_SIDE_MAP_SIDE1_REVERSED);
+                                           DPB podle PCPM.SYS originálních disket */
+        MZDSK_CPM_FORMAT_PCPM80_10 = 3, /**< Sharp P-CP/M80, varianta 10x512B (obraz sds400, 5,25", 40x2 stop):
+                                             invertovaná data, logická stopa = válec (strana 1 ID 1-10, pak strana 0
+                                             ID 11-20, MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST), 2KB bloky, OFF=1;
+                                             DPB z PCPM.SYS téže diskety (bug 2026-12-14-005) */
     } en_MZDSK_CPM_FORMAT;
+
+
+    /**
+     * @brief Pořadí, v jakém CP/M prochází absolutní stopy DSK obrazu.
+     *
+     * Logická stopa CP/M (0 = první stopa disku, včetně rezervovaných
+     * stop OFF) se převádí na absolutní stopu DSK (cyl * 2 + strana)
+     * funkcí mzdsk_cpm_logical_track_to_abs(). V režimu
+     * MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST pokrývá jedna logická stopa dvě
+     * absolutní stopy (mzdsk_cpm_logical_track_parts(),
+     * mzdsk_cpm_logical_track_part_to_abs()).
+     */
+    typedef enum en_MZDSK_CPM_SIDE_MAP {
+        MZDSK_CPM_SIDE_MAP_LINEAR = 0,          /**< Logická stopa = absolutní stopa (strany se střídají), SD a HD */
+        MZDSK_CPM_SIDE_MAP_SIDE1_REVERSED = 1,  /**< Logické stopy 0..C-1 = cyl 0..C-1 strana 0, C..2C-1 = cyl C-1..0
+                                                     strana 1 (C = map_cylinders); Sharp P-CP/M80, ověřeno na obsazení
+                                                     stop originálních disket */
+        MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST = 2, /**< Logická stopa L = cylindr L; prvních spt/8 sektorů (ID 1..spt/8)
+                                                     na straně 1 (abs. 2L+1), zbytek (ID spt/8+1..spt/4) na straně 0
+                                                     (abs. 2L). Sharp P-CP/M80 10x512B (sds400), ověřeno na textových
+                                                     souborech obrazu (bug 2026-12-14-005) */
+    } en_MZDSK_CPM_SIDE_MAP;
 
 
     /* ================================================================
@@ -102,14 +134,18 @@ extern "C" {
      * Obsahuje všechny parametry potřebné pro mapování logických
      * sektorů na fyzické a pro správu adresáře a alokačních bloků.
      *
-     * Inicializace přes mzdsk_cpm_init_dpb() (preset SD/HD) nebo
-     * mzdsk_cpm_init_dpb_custom() (libovolné parametry).
+     * Inicializace přes mzdsk_cpm_init_dpb() (preset SD/HD/P-CP/M80/P-CP/M80 10x512) nebo
+     * mzdsk_cpm_init_dpb_custom() (libovolné parametry, vždy lineární pořadí stop, bez inverze).
      *
      * @par Invarianty:
      * - block_size == 128 << bsh
      * - blm == (1 << bsh) - 1
      * - spt > 0
-     * - off >= 2 (boot stopa + system stopa)
+     * - side_map == MZDSK_CPM_SIDE_MAP_SIDE1_REVERSED => map_cylinders > 0
+     * - side_map == MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST => spt % 8 == 0 (celé sektory na každé straně),
+     *   map_cylinders nemá význam
+     * - presety SD a HD mají off == 4, P-CP/M80 off == 1 (boot stopa leží
+     *   u P-CP/M80 za dsm, ne v rezervovaných stopách)
      */
     typedef struct st_MZDSK_CPM_DPB {
         uint16_t spt;           /**< Počet logických (128B) sektorů na stopu */
@@ -123,6 +159,10 @@ extern "C" {
         uint16_t cks;           /**< Velikost check vektoru */
         uint16_t off;           /**< Počet rezervovaných stop */
         uint16_t block_size;    /**< Velikost alokačního bloku v bajtech */
+        en_MZDSK_CPM_SIDE_MAP side_map; /**< Pořadí absolutních stop (lineární nebo P-CP/M80); nulová struktura = lineární */
+        uint16_t map_cylinders; /**< Počet cylindrů na stranu pro side_map == SIDE1_REVERSED (P-CP/M80: 40), jinak 0 */
+        bool inverted;          /**< Data na médiu jsou invertovaná (XOR 0xFF); blokové I/O je převádí
+                                     (P-CP/M80 10x512B); nulová struktura = normální data */
     } st_MZDSK_CPM_DPB;
 
 
@@ -148,11 +188,33 @@ extern "C" {
         uint8_t ext[3];         /**< Přípona souboru (doplněna mezerami, bit 7 = atributy) */
         uint8_t extent;         /**< Číslo extentu (nízký bajt) */
         uint8_t s1;             /**< Rezervováno (0) */
-        uint8_t s2;             /**< Číslo extentu (vysoký bajt) */
+        uint8_t s2;             /**< Číslo extentu (vysoký bajt, bity 0-6; bit 7 je příznak, viz
+                                     MZDSK_CPM_S2_FLAG a mzdsk_cpm_entry_extent()) */
         uint8_t rc;             /**< Počet záznamů (128B) v tomto extentu */
         uint8_t alloc[16];      /**< Alokační mapa bloků */
     } st_MZDSK_CPM_DIRENTRY;
 
+
+    /**
+     * @brief Bit 7 bajtu S2 adresářové položky: příznak, ne část čísla extentu.
+     *
+     * Na disketě Sharp P-CP/M80 sds400 má třetí položka BUILDING.COM S2 = 80h:
+     * jako číslo extentu by dala extent 4098 (soubor 67 MB), bez bitu 7 extent 2
+     * a velikost 41728 B, která souhlasí s 21 obsazenými bloky (bug 2026-12-14-005).
+     * Podle zdroje BDOS CP/M 2.2 jde o "file write flag" (fwfmsk) [neověřeno
+     * v primárním zdroji]. Knihovna ho při čtení čísla extentu maskuje a při
+     * zápisu nové položky nenastavuje.
+     */
+#define MZDSK_CPM_S2_FLAG           0x80
+
+    /**
+     * @brief Logické číslo extentu adresářové položky ((S2 bez bitu 7) * 32 + EX).
+     *
+     * @param e Adresářová položka (výraz typu ukazatel na st_MZDSK_CPM_DIRENTRY). Vyhodnotí se dvakrát.
+     * @return Číslo extentu jako uint16_t.
+     */
+#define mzdsk_cpm_entry_extent( e ) \
+    ( (uint16_t) ( (uint16_t) ( ( e )->s2 & (uint8_t) ~MZDSK_CPM_S2_FLAG ) * 32u + ( e )->extent ) )
 
     /** @brief Velikost jedné adresářové položky v bajtech. */
 #define MZDSK_CPM_DIRENTRY_SIZE     32
@@ -277,10 +339,11 @@ extern "C" {
      * @brief Inicializuje DPB pro zadaný CP/M formát (preset).
      *
      * Vyplní strukturu st_MZDSK_CPM_DPB hodnotami odpovídajícími
-     * zadanému formátu (SD nebo HD).
+     * zadanému formátu (SD, HD, P-CP/M80 nebo P-CP/M80 10x512 včetně pořadí
+     * stop a inverze dat).
      *
      * @param[out] dpb Ukazatel na strukturu DPB k inicializaci. Nesmí být NULL.
-     * @param[in]  format Typ CP/M formátu (SD nebo HD).
+     * @param[in]  format Typ CP/M formátu (SD, HD, PCPM80 nebo PCPM80_10).
      *
      * @pre dpb != NULL
      * @post Všechna pole dpb jsou nastavena podle formátu.
@@ -606,6 +669,8 @@ extern "C" {
      * a alokační data.
      *
      * Pokud cílové jméno již existuje, vrátí MZDSK_RES_FILE_EXISTS.
+     * Nové jméno se znakem zakázaným v CP/M (zástupné znaky, oddělovače,
+     * řídicí znaky, bajty nad 0x7E; mzdsk_83_field_bad_char()) vrátí MZDSK_RES_BAD_NAME.
      *
      * @param[in]  disc Kontext disku. Nesmí být NULL.
      * @param[in]  dpb Disk Parameter Block. Nesmí být NULL.
@@ -772,13 +837,15 @@ extern "C" {
 
 
     /**
-     * @brief Detekuje CP/M formát z identifikovaného formátu disku.
+     * @brief Detekuje CP/M formát z geometrie disku.
      *
-     * Převede en_DSK_TOOLS_IDENTFORMAT na en_MZDSK_CPM_FORMAT.
-     * Podporuje formáty MZCPM (SD) a MZCPMHD (HD).
+     * Geometrie Sharp P-CP/M80 (mzdsk_cpm_is_pcpm80_geometry()) dává PCPM80,
+     * geometrie 10x512 B (mzdsk_cpm_is_pcpm80_10_geometry()) PCPM80_10,
+     * identifikovaný formát MZCPMHD dává HD, ostatní SD. Obsah adresáře
+     * se nekontroluje (to dělá mzdsk_detect).
      *
      * @param[in]  disc Kontext disku. Nesmí být NULL.
-     * @return Detekovaný CP/M formát (SD nebo HD).
+     * @return Detekovaný CP/M formát (SD, HD, PCPM80 nebo PCPM80_10).
      *
      * @pre disc != NULL
      * @note Pokud formát nelze rozpoznat, vrátí MZDSK_CPM_FORMAT_SD jako výchozí.
@@ -786,15 +853,111 @@ extern "C" {
     extern en_MZDSK_CPM_FORMAT mzdsk_cpm_detect_format ( const st_MZDSK_DISC *disc );
 
 
+    /**
+     * @brief Zjistí, zda má disk geometrii originálních disket Sharp P-CP/M80.
+     *
+     * Podmínky: 2 strany, 80 absolutních stop (40 cylindrů), abs. stopa 1
+     * je 16x256 B (boot IPLPRO) a všechny ostatní stopy 8x512 B. Odpovídá
+     * obrazům D18, D23, D34 a PCPM80 (bug 2026-04-22-002); varianta 10x512 B
+     * (sds400) sem nepatří, tu pozná mzdsk_cpm_is_pcpm80_10_geometry().
+     *
+     * @param[in] disc Kontext disku s načtenými tracks_rules; NULL = 0.
+     * @return 1 = geometrie P-CP/M80, 0 = jiná.
+     */
+    extern int mzdsk_cpm_is_pcpm80_geometry ( const st_MZDSK_DISC *disc );
+
+
+    /**
+     * @brief Zjistí, zda má disk geometrii Sharp P-CP/M80 10x512 B (sds400).
+     *
+     * Podmínky: 2 strany, 80 absolutních stop (40 cylindrů), abs. stopa 1
+     * je 16x256 B (boot IPLPRO) a všechny ostatní stopy 10x512 B. ID sektorů
+     * (strana 0 11-20, strana 1 1-10) se nekontrolují; nesouhlasí-li, selže
+     * čtení adresáře při detekci.
+     *
+     * @param[in] disc Kontext disku s načtenými tracks_rules; NULL = 0.
+     * @return 1 = geometrie P-CP/M80 10x512 B, 0 = jiná.
+     */
+    extern int mzdsk_cpm_is_pcpm80_10_geometry ( const st_MZDSK_DISC *disc );
+
+
     /* ================================================================
      * Nízkoúrovňové blokové I/O
      * ================================================================ */
 
     /**
+     * @brief Převede logickou stopu CP/M na absolutní stopu DSK obrazu.
+     *
+     * Logická stopa počítá od začátku disku včetně rezervovaných stop
+     * (blok 0 leží na logické stopě dpb->off). Lineární pořadí vrací
+     * stopu beze změny; MZDSK_CPM_SIDE_MAP_SIDE1_REVERSED vrací pro
+     * L < C stopu 2*L (strana 0) a pro L >= C stopu 2*(2C-1-L)+1
+     * (strana 1 od posledního cylindru), C = dpb->map_cylinders.
+     * MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST vrací první ze dvou absolutních
+     * stop logické stopy (strana 1, 2*L+1), na které leží její první
+     * sektor (ID 1); druhou vrací mzdsk_cpm_logical_track_part_to_abs().
+     *
+     * @param[in] dpb Disk Parameter Block. Nesmí být NULL.
+     * @param[in] logical_track Logická stopa CP/M.
+     * @return Absolutní stopa DSK. Pro L >= 2C u P-CP/M80 (mimo disk) vrací
+     *         2*L, tedy stopu za koncem obrazu, kterou čtení odmítne.
+     */
+    extern uint16_t mzdsk_cpm_logical_track_to_abs ( const st_MZDSK_CPM_DPB *dpb, uint16_t logical_track );
+
+
+    /**
+     * @brief Počet absolutních stop, které pokrývá jedna logická stopa CP/M.
+     *
+     * @param[in] dpb Disk Parameter Block. Nesmí být NULL.
+     * @return 2 pro MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST (válec), jinak 1.
+     */
+    extern uint8_t mzdsk_cpm_logical_track_parts ( const st_MZDSK_CPM_DPB *dpb );
+
+
+    /**
+     * @brief Absolutní stopa části logické stopy CP/M.
+     *
+     * Část 0 = mzdsk_cpm_logical_track_to_abs(). U MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST
+     * je část 1 strana 0 téhož válce (2*L).
+     *
+     * @param[in] dpb Disk Parameter Block. Nesmí být NULL.
+     * @param[in] logical_track Logická stopa CP/M.
+     * @param[in] part Část 0 .. mzdsk_cpm_logical_track_parts() - 1; větší se bere jako poslední.
+     * @return Absolutní stopa DSK.
+     */
+    extern uint16_t mzdsk_cpm_logical_track_part_to_abs ( const st_MZDSK_CPM_DPB *dpb, uint16_t logical_track,
+                                                         uint8_t part );
+
+
+    /**
+     * @brief Převede 128B záznam datové oblasti CP/M na fyzickou adresu.
+     *
+     * Záznam se počítá od začátku datové oblasti (blok 0). Stopa podle
+     * mzdsk_cpm_logical_track_to_abs(), sektor = (záznam % spt) / 4 + 1
+     * (4 záznamy na 512B sektor, ID od 1 v pořadí ID), offset = 128 * (záznam % 4).
+     * U MZDSK_CPM_SIDE_MAP_CYL_SIDE1_FIRST leží sektory 1..spt/8 na části 0
+     * (strana 1) a sektory spt/8+1..spt/4 na části 1 (strana 0) téhož válce.
+     * Jediný vzorec, ze kterého vychází blokové I/O knihovny, mapa bloků
+     * v CLI i GUI a blokový režim Hexdumpu.
+     *
+     * @param[in]  dpb    Disk Parameter Block. Nesmí být NULL, spt > 0.
+     * @param[in]  record Index 128B záznamu od začátku datové oblasti.
+     * @param[out] track  Výstup: absolutní stopa DSK.
+     * @param[out] sector Výstup: ID fyzického sektoru (od 1).
+     * @param[out] offset Výstup: bajtový offset v sektoru (0, 128, 256, 384).
+     *
+     * @pre dpb != NULL, track != NULL, sector != NULL, offset != NULL, dpb->spt > 0
+     */
+    extern void mzdsk_cpm_record_to_physical ( const st_MZDSK_CPM_DPB *dpb, uint32_t record,
+                                                uint8_t *track, uint8_t *sector, uint16_t *offset );
+
+
+    /**
      * @brief Převede číslo CP/M alokačního bloku na fyzickou adresu.
      *
      * Vypočítá absolutní stopu, fyzický sektor a offset v rámci sektoru
-     * pro zadaný alokační blok na základě DPB parametrů.
+     * pro první záznam zadaného alokačního bloku (mzdsk_cpm_record_to_physical()
+     * pro záznam block * block_size / 128), včetně pořadí stop dpb->side_map.
      *
      * @param[in]  dpb     Disk Parameter Block. Nesmí být NULL.
      * @param[in]  block   Číslo alokačního bloku (0 .. dsm).
@@ -811,7 +974,7 @@ extern "C" {
      * @brief Přečte data z CP/M alokačního bloku.
      *
      * Postupně čte fyzické sektory pokrývající zadaný blok a kopíruje
-     * data do výstupního bufferu.
+     * data do výstupního bufferu. Při dpb->inverted vrací data po XOR 0xFF.
      *
      * @param[in]  disc   Kontext disku. Nesmí být NULL.
      * @param[in]  dpb    Disk Parameter Block. Nesmí být NULL.
@@ -831,7 +994,8 @@ extern "C" {
      * @brief Zapíše data do CP/M alokačního bloku.
      *
      * Postupně čte fyzické sektory, modifikuje příslušné části
-     * a zapisuje je zpět (read-modify-write).
+     * a zapisuje je zpět (read-modify-write). Při dpb->inverted ukládá
+     * na médium data po XOR 0xFF (nezměněné části sektoru zůstanou).
      *
      * @param[in] disc   Kontext disku. Nesmí být NULL.
      * @param[in] dpb    Disk Parameter Block. Nesmí být NULL.
@@ -963,7 +1127,7 @@ extern "C" {
 
 
     /** @brief Verze knihovny mzdsk_cpm. */
-#define MZDSK_CPM_VERSION "2.6.0"
+#define MZDSK_CPM_VERSION "2.9.0"
 
     /**
      * @brief Vrátí řetězec s verzí knihovny mzdsk_cpm.

@@ -259,7 +259,7 @@ extern "C" {
     /* ============================================================ */
 
     /** @brief Verze knihovny mzdsk_tools. */
-#define MZDSK_TOOLS_VERSION "1.2.0"
+#define MZDSK_TOOLS_VERSION "1.2.1"
 
     /**
      * @brief Vrátí řetězec s verzí knihovny mzdsk_tools.

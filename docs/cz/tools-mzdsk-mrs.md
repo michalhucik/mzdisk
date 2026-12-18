@@ -1,6 +1,6 @@
 # mzdsk-mrs - Práce s MRS souborovým systémem
 
-Verze nástroje: 2.12.1. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
+Verze nástroje: 2.12.3. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
 
 > **Upozornění:** Vždy pracujte s kopií DSK obrazu, ne s originálem.
 > Autor projektu neposkytuje žádné záruky a neodpovídá za ztráty ani
@@ -19,9 +19,15 @@ o velikosti 6 sektorů (96 položek po 32 B).
 
 **Atomicita zápisu:** Zápisové operace (`put`, `era`, `ren`, `set-addr`,
 `init`, `defrag`, `put-block`) pracují atomicky - celý DSK obraz se načte do paměti,
-operace se provedou v RAM a výsledek se zapíše zpět jediným voláním až
-po úspěšném dokončení. Pokud operace selže uprostřed, původní soubor
-zůstává nezměněn. I tak doporučujeme pro kritická data udržovat zálohy -
+operace se provedou v RAM a výsledek se zapíše zpět až po úspěšném
+dokončení. Pokud operace selže uprostřed, původní soubor zůstává nezměněn.
+Uložení probíhá ve dvou krocích: nejdřív vznikne vedle obrazu úplná
+obnovovací kopie `<jméno>.rescue-YYYYMMDD-HHMMSS.<přípona>`, teprve potom se
+přepíše originál (na konci se zkrátí na délku obrazu) a po úspěchu se kopie
+smaže. Obraz se tak zapisuje dvakrát a na svazku musí být volné místo na jeho
+druhou kopii. Když uložení selže, nástroj skončí chybou a vypíše cestu ke
+kopii s upraveným obrazem, která na disku zůstane; selže-li už vytvoření
+kopie, originál zůstane beze změny. I tak doporučujeme pro kritická data udržovat zálohy -
 dokončené změny jsou nevratné.
 
 ## Použití
@@ -94,8 +100,9 @@ pro standardní 720K disketu začíná na alokačním bloku 36 (odpovídá
 **--overwrite** - Příkazy `get` a `get-block` standardně odmítnou zapsat
 do výstupního souboru, který na hostiteli už existuje (chyba
 `Output file '...' already exists. Use --overwrite to replace it.`,
-návratový kód 1). Volba `--overwrite` přepis povolí. Netýká se
-`get --all`, kde kolize jmen řeší `--on-duplicate`.
+návratový kód 1). Volba `--overwrite` přepis povolí, ne však přepis
+obrazu, ze kterého se čte. Netýká se `get --all`, kde kolize jmen řeší
+`--on-duplicate`.
 
 **--yes**, **-y** - Příkazy `init` a `defrag` se před provedením zeptají
 na potvrzení (`Are you sure? [y/N]`), pokud je standardní vstup terminál.
@@ -368,7 +375,7 @@ mzdsk-mrs disk.dsk get --all --mzf <adresář>
 | Volba | Hodnoty | Výchozí | Popis |
 |-------|---------|---------|-------|
 | `--mzf` | - | - | Export jako MZF (128B hlavička + data) |
-| `--on-duplicate` | rename/overwrite/skip | rename | Řešení duplicitních jmen |
+| `--on-duplicate` | rename/overwrite/skip | rename | Řešení duplicitních jmen; `overwrite` nepřepíše obraz, ze kterého se čte |
 | `--ftype HH` | 0x00-0xFF | 0x01 | MZF typ souboru (jen s --mzf) |
 | `--exec-addr N` | 0x0000-0xFFFF | z dir | Override exec adresy (jen s --mzf) |
 | `--strt-addr N` | 0x0000-0xFFFF | z dir | Override start adresy (jen s --mzf) |
@@ -657,6 +664,7 @@ mzdsk-mrs disk.dsk era --id 1
 Přejmenuje soubor na MRS disku. Kontroluje, že nové jméno neexistuje.
 Pokud nové jméno obsahuje příponu (tečku), změní se i přípona.
 Bez přípony se změní jen jméno, přípona zůstane původní.
+Řídicí znaky a znaky `< > , ; : = ? * [ ] | /` v novém jméně odmítne.
 
 ```
 mzdsk-mrs disk.dsk ren <jméno[.ext]> <nové[.ext]>

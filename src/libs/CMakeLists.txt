@@ -44,6 +44,24 @@ add_library(mzf STATIC
     mzf/mzf_tools.c
 )
 
+add_library(qd STATIC
+    qd/qd.c
+    qd/qd_mzq.c
+    qd/qd_qdf.c
+    qd/qd_dir.c
+)
+
+add_library(mzdsk_qd STATIC
+    mzdsk_qd/mzdsk_qd.c
+    mzdsk_qd/mzdsk_qd_ops.c
+    mzdsk_qd/mzdsk_qd_rebuild.c
+    mzdsk_qd/mzdsk_qd_recover.c
+    mzdsk_qd/mzdsk_qd_xchg.c
+    mzdsk_qd/mzdsk_qd_expert.c
+    mzdsk_qd/mzdsk_qd_io.c
+    mzdsk_qd/mzdsk_qd_fs.c
+)
+
 add_library(dsk STATIC
     dsk/dsk.c
     dsk/dsk_tools.c

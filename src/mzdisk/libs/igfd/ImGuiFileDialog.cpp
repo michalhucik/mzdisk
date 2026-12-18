@@ -465,6 +465,32 @@ public:
     }
 };
 
+/* mz800emu: stat() a otevření souboru s cestou v UTF-8. Na Windows bere
+ * _stati64() (stat) i std::ifstream úzkou cestu podle locale CRT; bez UTF-8
+ * v locale (LC_ALL=C, a bez LANG / LC_* v prostředí kódová stránka ANSI)
+ * cestu s diakritikou nenajdou. Zde převod na UTF-16 a _wstati64() /
+ * _wfopen(); jinde beze změny. Používá FileSystemDirent (IsFileExist(),
+ * ScanDirectory()) a FileManager::m_CompleteFileInfos(). */
+static int igfd_stat_utf8(const std::string& vPath, struct stat* vSt) {
+#ifdef _IGFD_WIN_
+    return _wstati64(IGFD::Utils::UTF8Decode(vPath).c_str(), vSt);
+#else
+    return stat(vPath.c_str(), vSt);
+#endif
+}
+
+/* mz800emu: true = soubor jde otevřít pro čtení (cesta v UTF-8), viz igfd_stat_utf8(). */
+static bool igfd_file_can_open_utf8(const std::string& vPath) {
+#ifdef _IGFD_WIN_
+    FILE* f = _wfopen(IGFD::Utils::UTF8Decode(vPath).c_str(), L"rb");
+    if (f) fclose(f);
+    return f != nullptr;
+#else
+    std::ifstream docFile(vPath, std::ios::in);
+    return docFile.is_open();
+#endif
+}
+
 #ifndef CUSTOM_FILESYSTEM_INCLUDE
 #ifdef USE_STD_FILESYSTEM
 
@@ -670,12 +696,7 @@ public:
         return bExists;
     }
     bool IsFileExist(const std::string& vName) override {
-        std::ifstream docFile(vName, std::ios::in);
-        if (docFile.is_open()) {
-            docFile.close();
-            return true;
-        }
-        return false;
+        return igfd_file_can_open_utf8(vName);  // mz800emu: dřív std::ifstream s úzkou cestou podle locale CRT
     }
     bool CreateDirectoryIfNotExist(const std::string& vName) override {
         bool res = false;
@@ -789,7 +810,7 @@ public:
 #else
                         auto filePath = vPath + IGFD::Utils::GetPathSeparator() + ent->d_name;
 #endif
-                        if (!stat(filePath.c_str(), &sb)) {
+                        if (!igfd_stat_utf8(filePath, &sb)) {  // mz800emu: dřív stat() s úzkou cestou
                             if (sb.st_mode & S_IFLNK) {
                                 fileType.SetSymLink(true);
                                 // by default if we can't figure out the target type.
@@ -1837,6 +1858,9 @@ void IGFD::FileManager::OpenCurrentPath(const FileDialogInternal& vFileDialogInt
     showDevices = false;
     ClearComposer();
     ClearFileLists();
+    /* mz800emu: výběr patří vypsané složce; po změně složky nebo filtru by stará jména dostala cestu
+     * nové složky. Kotva Shift+kliku (m_LastSelectedFileName) zůstává, výběr nemění. */
+    m_ClearSelection();
     if (dLGDirectoryMode) {  // directory mode
         SetDefaultFileName(".");
     } else {
@@ -2266,7 +2290,7 @@ void IGFD::FileManager::m_CompleteFileInfos(const std::shared_ptr<FileInfos>& vI
 
         struct stat statInfos = {};
         char timebuf[100];
-        int result = stat(fpn.c_str(), &statInfos);
+        int result = igfd_stat_utf8(fpn, &statInfos);  // mz800emu: dřív stat() s úzkou cestou
         if (!result) {
             if (!vInfos->fileType.isDir()) {
                 vInfos->fileSize         = (size_t)statInfos.st_size;
@@ -2289,11 +2313,24 @@ void IGFD::FileManager::m_CompleteFileInfos(const std::shared_ptr<FileInfos>& vI
     }
 }
 
+/* mz800emu: výběr se maže i s pořadím (m_SelectedFileNamesOrder); původně m_SelectedFileNames.clear() na třech místech. */
+void IGFD::FileManager::m_ClearSelection() {
+    m_SelectedFileNames.clear();
+    m_SelectedFileNamesOrder.clear();
+}
+
 void IGFD::FileManager::m_RemoveFileNameInSelection(const std::string& vFileName) {
     m_SelectedFileNames.erase(vFileName);
+    /* mz800emu: odebrání ze středu výběru pořadí zkrátí, nové přidání jméno zařadí na konec */
+    m_SelectedFileNamesOrder.erase(std::remove(m_SelectedFileNamesOrder.begin(), m_SelectedFileNamesOrder.end(), vFileName),
+                                   m_SelectedFileNamesOrder.end());
 
-    if (m_SelectedFileNames.size() == 1) {
-        snprintf(fileNameBuffer, MAX_FILE_DIALOG_NAME_BUFFER, "%s", vFileName.c_str());
+    /* mz800emu: pole File Name nese jméno zbylého řádku (původně vFileName, tedy odebraného), bez výběru je
+     * prázdné (původně "0 files Selected", které OK vzalo jako jméno souboru) */
+    if (m_SelectedFileNames.empty()) {
+        IGFD::Utils::ResetBuffer(fileNameBuffer);
+    } else if (m_SelectedFileNames.size() == 1) {
+        snprintf(fileNameBuffer, MAX_FILE_DIALOG_NAME_BUFFER, "%s", m_SelectedFileNames.begin()->c_str());
     } else {
         snprintf(fileNameBuffer, MAX_FILE_DIALOG_NAME_BUFFER, "%zu files Selected", m_SelectedFileNames.size());
     }
@@ -2303,7 +2340,10 @@ void IGFD::FileManager::m_AddFileNameInSelection(const std::string& vFileName, b
     if (vFileName == "." || vFileName == "..") {
         return;
     }
-    m_SelectedFileNames.emplace(vFileName);
+    /* mz800emu: pořadí přidání (jen nové jméno; opakované přidání téhož pořadí nemění) */
+    if (m_SelectedFileNames.emplace(vFileName).second) {
+        m_SelectedFileNamesOrder.push_back(vFileName);
+    }
 
     if (m_SelectedFileNames.size() == 1) {
         snprintf(fileNameBuffer, MAX_FILE_DIALOG_NAME_BUFFER, "%s", vFileName.c_str());
@@ -2462,7 +2502,7 @@ bool IGFD::FileManager::SelectDirectory(const std::shared_ptr<FileInfos>& vInfos
 }
 
 void IGFD::FileManager::SelectAllFileNames() {
-    m_SelectedFileNames.clear();
+    m_ClearSelection();
     for (const auto& infos_ptr : m_FilteredFileList) {
         if (infos_ptr != nullptr) {
             m_AddFileNameInSelection(infos_ptr->fileNameExt, true);
@@ -2500,7 +2540,7 @@ void IGFD::FileManager::SelectOrDeselectFileName(const FileDialogInternal& vFile
         }
     } else if (ImGui::IsKeyDown(ImGuiMod_Shift)) {
         if (dLGcountSelectionMax != 1) {
-            m_SelectedFileNames.clear();
+            m_ClearSelection();
             // we will iterate filelist and get the last selection after the start selection
             bool startMultiSelection     = false;
             std::string fileNameToSelect = vInfos->fileNameExt;
@@ -2546,7 +2586,7 @@ void IGFD::FileManager::SelectOrDeselectFileName(const FileDialogInternal& vFile
             }
         }
     } else {
-        m_SelectedFileNames.clear();
+        m_ClearSelection();
         IGFD::Utils::ResetBuffer(fileNameBuffer);
         m_AddFileNameInSelection(vInfos->fileNameExt, true);
     }
@@ -2704,7 +2744,8 @@ std::string IGFD::FileManager::GetResultingPath() {
         std::string selectedDirectory = fileNameBuffer;
         std::string path              = m_CurrentPath;
         if (!selectedDirectory.empty() && selectedDirectory != ".") {
-            path += IGFD::Utils::GetPathSeparator() + selectedDirectory;
+            if (path.empty() || path.back() != PATH_SEP) path += IGFD::Utils::GetPathSeparator();  // mz800emu: no doubled separator
+            path += selectedDirectory;
         }
         return path;
     }
@@ -2732,7 +2773,9 @@ std::string IGFD::FileManager::GetResultingFilePathName(FileDialogInternal& vFil
                 if (fsRoot != result)
 #endif  // _IGFD_UNIX_
                 {
-                    result += IGFD::Utils::GetPathSeparator();
+                    /* mz800emu: ve Windows končí m_CurrentPath po ".." nebo po kliku v cestě oddělovačem
+                     * (ComposeNewPath()), cesta souboru by jinak měla dva za sebou. */
+                    if (result.empty() || result.back() != PATH_SEP) result += IGFD::Utils::GetPathSeparator();
                 }
                 result += file_path_name;
             }
@@ -2751,10 +2794,29 @@ std::map<std::string, std::string> IGFD::FileManager::GetResultingSelection(File
         if (fsRoot != result)
 #endif  // _IGFD_UNIX_
         {
-            result += IGFD::Utils::GetPathSeparator();
+            if (result.empty() || result.back() != PATH_SEP) result += IGFD::Utils::GetPathSeparator();  // mz800emu: no doubled separator
         }
         result += vFileDialogInternal.filterManager.ReplaceExtentionWithCurrentFilterIfNeeded(selectedFileName, vFlag);
         res[selectedFileName] = result;
+    }
+    return res;
+}
+
+/* mz800emu: celé cesty výběru v pořadí, v jakém soubory do výběru přibyly (klik, Ctrl+klik; rozsah Shift a Ctrl+A
+ * přidávají v pořadí zobrazení). Cesta se skládá stejně jako v GetResultingSelection(); ta vrací mapu podle jména
+ * a pořadí klikání zahodí. Okno kazety z výběru skládá pásku v tomto pořadí. */
+std::vector<std::string> IGFD::FileManager::GetResultingSelectionOrdered(FileDialogInternal& vFileDialogInternal, IGFD_ResultMode vFlag) {
+    std::vector<std::string> res;
+    for (const auto& selectedFileName : m_SelectedFileNamesOrder) {
+        auto result = GetResultingPath();
+#ifdef _IGFD_UNIX_
+        if (fsRoot != result)
+#endif  // _IGFD_UNIX_
+        {
+            if (result.empty() || result.back() != PATH_SEP) result += IGFD::Utils::GetPathSeparator();  // mz800emu: no doubled separator
+        }
+        result += vFileDialogInternal.filterManager.ReplaceExtentionWithCurrentFilterIfNeeded(selectedFileName, vFlag);
+        res.push_back(result);
     }
     return res;
 }
@@ -2768,11 +2830,16 @@ void IGFD::FileDialogInternal::NewFrame() {
     needToExitDialog = false;
 
 #ifdef USE_DIALOG_EXIT_WITH_KEY
-    if (ImGui::IsKeyPressed(IGFD_EXIT_KEY)) {
+    /* mz800emu: klávesa ukončení se bere jen při stisku, ne při opakování držené klávesy (druhý argument false):
+     * Esc, který zavřel dotaz na přepsání, by držený déle než prodlevu opakování zavřel i dialog. S otevřeným
+     * dotazem na přepsání (okResultToConfirm) dialog klávesu nebere vůbec: patří dotazu
+     * (m_Confirm_Or_OpenOverWriteFileDialog_IfNeeded()), který zavře jen sebe. Původně Esc v dotazu ukončil
+     * celý dialog a uložení se zrušilo, i když uživatel chtěl jen zadat jiné jméno. */
+    if (ImGui::IsKeyPressed(IGFD_EXIT_KEY, false)) {
         // we do that here with the data's defined at the last frame
         // because escape key can quit input activation and at the end of the frame all flag will be false
         // so we will detect nothing
-        if (!(fileManager.inputPathActivated || searchManager.searchInputIsActive || fileInputIsActive || fileListViewIsActive)) {
+        if (!(okResultToConfirm || fileManager.inputPathActivated || searchManager.searchInputIsActive || fileInputIsActive || fileListViewIsActive)) {
             needToExitDialog = true;  // need to quit dialog
         }
     } else
@@ -2808,7 +2875,11 @@ void IGFD::FileDialogInternal::EndFrame() {
         }
     }
 
-    if (ImGui::IsKeyDown(ImGuiMod_Ctrl)) {
+    /* mz800emu: Ctrl+A označí všechny položky jen v dialogu s vícenásobným
+     * výběrem. Původně platilo i při countSelectionMax = 1: dialog pro jeden
+     * soubor označil všechny řádky a do pole File Name dal "N files Selected",
+     * takže OK pak pracovalo se souborem toho jména. */
+    if (fileManager.dLGcountSelectionMax != 1 && ImGui::IsKeyDown(ImGuiMod_Ctrl)) {
         if (ImGui::IsKeyDown(SelectAllFilesKey)) {
             fileManager.SelectAllFileNames();
         }
@@ -2816,6 +2887,11 @@ void IGFD::FileDialogInternal::EndFrame() {
 }
 
 void IGFD::FileDialogInternal::ResetForNewDialog() {
+    /* mz800emu: dotaz na přepsání čekající z minulého dialogu nesmí přejít
+     * do nového (instance dialogu je společná všem oknům). Dřív zůstal
+     * nastavený po zavření dialogu klávesou Esc během dotazu a další
+     * dialog s ConfirmOverwrite se hned po otevření ptal na přepsání. */
+    okResultToConfirm = false;
 }
 
 void IGFD::FileDialogInternal::configureDialog(const std::string& vKey, const std::string& vTitle, const char* vFilters, const FileDialogConfig& vConfig) {
@@ -3159,8 +3235,16 @@ bool IGFD::PlacesFeature::m_DrawPlacesPane(FileDialogInternal& vFileDialogIntern
     for (const auto& group : m_OrderedGroups) {
         auto group_ptr = group.second.lock();
         if (group_ptr != nullptr) {
-            if (ImGui::CollapsingHeader(group_ptr->name.c_str(), group_ptr->collapsingHeaderFlag)) {
-                ImGui::BeginChild(group_ptr->name.c_str(), ImVec2(0, 0), ImGuiChildFlags_AutoResizeY);
+            /* mz800emu: rozbalení řídí group_ptr->opened místo ImGui storage
+             * okna dialogu (ta je per titulek dialogu a neukládá se), aby byl
+             * stav společný pro všechny dialogy a aplikace ho mohla uložit. */
+            ImGui::SetNextItemOpen(group_ptr->opened, ImGuiCond_Always);
+            group_ptr->opened = ImGui::CollapsingHeader(group_ptr->name.c_str(), group_ptr->collapsingHeaderFlag);
+            if (group_ptr->opened) {
+                /* mz800emu: child okno dostane vlastní ID (přípona "##group_child"); se stejným
+                 * jménem jako CollapsingHeader výše mělo totéž ID jako hlavička (dvě různé položky,
+                 * kolize ID bez hlášky ImGui). Child okna mají NoSavedSettings, INI se nemění. */
+                ImGui::BeginChild((group_ptr->name + "##group_child").c_str(), ImVec2(0, 0), ImGuiChildFlags_AutoResizeY);
                 if (group_ptr->canBeEdited) {
                     ImGui::PushID(group_ptr.get());
                     if (IMGUI_BUTTON(addPlaceButtonString "##ImGuiFileDialogAddPlace")) {
@@ -3172,9 +3256,9 @@ bool IGFD::PlacesFeature::m_DrawPlacesPane(FileDialogInternal& vFileDialogIntern
                         ImGui::SameLine();
                         if (IMGUI_BUTTON(removePlaceButtonString "##ImGuiFileDialogRemovePlace")) {
                             group_ptr->places.erase(group_ptr->places.begin() + group_ptr->selectedPlaceForEdition);
-                            if (group_ptr->selectedPlaceForEdition == (int)group_ptr->places.size()) {
-                                --group_ptr->selectedPlaceForEdition;
-                            }
+                            /* mz800emu: odebráním úprava končí. Původně se přesunula na sousední záložku, ale
+                             * editBuffer dál držel jméno odebrané: potvrzení nebo psaní by sousední přejmenovalo. */
+                            group_ptr->selectedPlaceForEdition = -1;
                         }
                         if (group_ptr->selectedPlaceForEdition >= 0 && group_ptr->selectedPlaceForEdition < (int)group_ptr->places.size()) {
                             ImGui::SameLine();
@@ -3195,6 +3279,9 @@ bool IGFD::PlacesFeature::m_DrawPlacesPane(FileDialogInternal& vFileDialogIntern
                 }
                 if (!group_ptr->places.empty()) {
                     const auto& current_path = vFileDialogInternal.fileManager.GetCurrentPath();
+                    /* mz800emu: uložený clipper si pamatuje kontext ImGui z prvního Begin(); po novém
+                     * kontextu (testy oken tvoří kontext na každý případ) by četl uvolněnou paměť */
+                    group_ptr->clipper.Ctx = ImGui::GetCurrentContext();
                     group_ptr->clipper.Begin((int)group_ptr->places.size(), ImGui::GetTextLineHeightWithSpacing());
                     while (group_ptr->clipper.Step()) {
                         for (int i = group_ptr->clipper.DisplayStart; i < group_ptr->clipper.DisplayEnd; i++) {
@@ -3293,6 +3380,7 @@ bool IGFD::PlacesFeature::AddPlacesGroup(const std::string& vGroupName, const si
     group_ptr->displayOrder  = vDisplayOrder;
     group_ptr->name          = vGroupName;
     group_ptr->defaultOpened = vOpenedByDefault;
+    group_ptr->opened        = vOpenedByDefault;  // mz800emu
     if (group_ptr->defaultOpened) {
         group_ptr->collapsingHeaderFlag = ImGuiTreeNodeFlags_DefaultOpen;
     }
@@ -3792,6 +3880,8 @@ bool IGFD::FileDialog::Display(const std::string& vKey, ImGuiWindowFlags vFlags,
         }
         m_FileDialogInternal.lastImGuiFrameCount = g.FrameCount;  // mark this instance as used this frame
 
+        /* mzdisk: výchozí příznaky okna jsou vFlags každý snímek (ne None); jinak by se NoCollapse
+         * z vFlags předal do Begin jen v prvním snímku a trojúhelník sbalení by se vrátil (e70b089). */
         m_CurrentDisplayedFlags = vFlags;
         std::string name        = m_FileDialogInternal.dLGtitle + "##" + m_FileDialogInternal.dLGkey;
         if (m_FileDialogInternal.name != name) {
@@ -3812,32 +3902,42 @@ bool IGFD::FileDialog::Display(const std::string& vKey, ImGuiWindowFlags vFlags,
 #endif  // IMGUI_HAS_VIEWPORT
 
         bool beg         = false;
-        bool dlg_open    = true;
-        bool is_modal    = false;
+        bool dlg_open    = true;  // mzdisk: zavírací křížek v titulku (e9ccfd7)
         ImVec2 frameSize = ImVec2(0, 0);
+        /* mz800emu: modální dialog zůstává modálem i během dotazu na přepsání
+         * a dotaz se kreslí uvnitř okna dialogu (vnořený modál). Původně se
+         * dialog pro dotaz přepnul na běžné okno bez rodiče a dotaz se otevřel
+         * až za ním, z okna volajícího. S okny systému (multi-viewport) tak
+         * dialog dostal vlastní okno systému a dotaz další, jehož pořadí na
+         * ploše ImGui neurčí: dotaz zůstal pod dialogem a dialog byl ztmavený
+         * a nereagoval. Jako vnořený modál leží dotaz ve stejném okně systému
+         * jako dialog a ImGui ho kreslí nad ním. Způsob kreslení se určí jednou
+         * před Begin, aby k němu sedělo i End (dotaz mění okResultToConfirm). */
+        const bool asModal = (m_FileDialogInternal.getDialogConfig().flags & ImGuiFileDialogFlags_Modal) != 0;
+        bool confirmDrawn  = false;
         if (m_FileDialogInternal.getDialogConfig().flags & ImGuiFileDialogFlags_NoDialog) {  // disable our own dialog system (standard or modal)
             frameSize = vMinSize;
             beg       = true;
         } else {
             ImGui::SetNextWindowSizeConstraints(vMinSize, vMaxSize);
-            if (m_FileDialogInternal.getDialogConfig().flags & ImGuiFileDialogFlags_Modal &&  // disable modal because the confirm dialog for overwrite is
-                !m_FileDialogInternal.okResultToConfirm) {                                    // a new modal
-                is_modal = true;
+            if (asModal) {
                 ImGui::OpenPopup(name.c_str());
                 beg = ImGui::BeginPopupModal(name.c_str(), &dlg_open, m_CurrentDisplayedFlags | ImGuiWindowFlags_NoScrollbar);
             } else {
                 beg = ImGui::Begin(name.c_str(), &dlg_open, m_CurrentDisplayedFlags | ImGuiWindowFlags_NoScrollbar);
             }
         }
-        /* zavírací křížek - uživatel kliknul X */
+        /* mzdisk: uživatel kliknul na zavírací křížek (e9ccfd7, 9864154). Okno je třeba před Close() ukončit
+         * párovým End: EndPopup pro modál (jen když BeginPopupModal vrátil true), End pro běžné okno
+         * (vždy). Dialog bez vlastního okna (NoDialog) křížek nemá, dlg_open zůstává true. */
         if (!dlg_open) {
-            if (beg) {
-                if (is_modal)
-                    ImGui::EndPopup();
-                else
-                    ImGui::End();
+            if (asModal) {
+                if (beg) ImGui::EndPopup();
+            } else {
+                ImGui::End();
             }
             Close();
+            if (m_FileDialogInternal.puUseCustomLocale) setlocale(m_FileDialogInternal.localeCategory, m_FileDialogInternal.localeEnd.c_str());
             return true;
         }
         if (beg) {
@@ -3887,23 +3987,24 @@ bool IGFD::FileDialog::Display(const std::string& vKey, ImGuiWindowFlags vFlags,
             // for display in dialog center, the confirm to overwrite dlg
             m_FileDialogInternal.dialogCenterPos = ImGui::GetCurrentWindowRead()->ContentRegionRect.GetCenter();
 
-            // when the confirm to overwrite dialog will appear we need to
-            // disable the modal mode of the main file dialog
-            // see prOkResultToConfirm under
-            if (m_FileDialogInternal.getDialogConfig().flags & ImGuiFileDialogFlags_Modal && !m_FileDialogInternal.okResultToConfirm) {
+            /* mz800emu: dotaz na přepsání uvnitř okna dialogu (viz asModal výše) */
+            res          = m_Confirm_Or_OpenOverWriteFileDialog_IfNeeded(res, vFlags);
+            confirmDrawn = true;
+
+            if (asModal && !(m_FileDialogInternal.getDialogConfig().flags & ImGuiFileDialogFlags_NoDialog)) {
                 ImGui::EndPopup();
             }
         }
 
         if (m_FileDialogInternal.getDialogConfig().flags & ImGuiFileDialogFlags_NoDialog) {  // disable our own dialog system (standard or modal)
         } else {
-            // same things here regarding prOkResultToConfirm
-            if (!(m_FileDialogInternal.getDialogConfig().flags & ImGuiFileDialogFlags_Modal) || m_FileDialogInternal.okResultToConfirm) {
+            if (!asModal) {
                 ImGui::End();
             }
         }
         // confirm the result and show the confirm to overwrite dialog if needed
-        res = m_Confirm_Or_OpenOverWriteFileDialog_IfNeeded(res, vFlags);
+        /* mz800emu: jen když se okno dialogu nekreslilo (sbalené okno, zavřený modál) */
+        if (!confirmDrawn) res = m_Confirm_Or_OpenOverWriteFileDialog_IfNeeded(res, vFlags);
 
         if (m_FileDialogInternal.puUseCustomLocale) setlocale(m_FileDialogInternal.localeCategory, m_FileDialogInternal.localeEnd.c_str());
     }
@@ -4026,6 +4127,7 @@ void IGFD::FileDialog::m_DisplayPathPopup(ImVec2 vSize) {
                 ImFont* _font   = nullptr;
                 bool _showColor = false;
 
+                m_PathListClipper.Ctx = ImGui::GetCurrentContext();  // mz800emu: viz m_DrawPlacesPane()
                 m_PathListClipper.Begin((int)fdi.GetPathFilteredListSize(), ImGui::GetTextLineHeightWithSpacing());
                 while (m_PathListClipper.Step()) {
                     for (int i = m_PathListClipper.DisplayStart; i < m_PathListClipper.DisplayEnd; i++) {
@@ -4209,6 +4311,11 @@ void IGFD::FileDialog::m_SelectableItem(int vRowIdx, std::shared_ptr<FileInfos> 
     }
 #endif  // USE_THUMBNAILS
     if (m_Selectable(vRowIdx, fdi.variadicBuffer, vSelected, selectableFlags, ImVec2(-1.0f, h))) {
+        /* mz800emu: složku otevře už první klik dvojkliku. Druhý by trefil řádek nového výpisu, který je náhodou
+         * pod kurzorem: otevřel by soubor a zavřel dialog, nebo vstoupil o složku níž. */
+        const bool second_click = ImGui::IsMouseDoubleClicked(0) && m_DirOpenedByLastClick;
+        m_DirOpenedByLastClick = false;
+        if (second_click) return;
         if (vInfos->fileType.isDir()) {
             // nav system, selectable cause open directory or select directory
             if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) {
@@ -4219,6 +4326,7 @@ void IGFD::FileDialog::m_SelectableItem(int vRowIdx, std::shared_ptr<FileInfos> 
                     fdi.SelectOrDeselectFileName(m_FileDialogInternal, vInfos);
                 } else {
                     fdi.pathClicked = fdi.SelectDirectory(vInfos);
+                    m_DirOpenedByLastClick = true;  // mz800emu: see above
                 }
             } else {                                   // no nav system => classic behavior
                 if (ImGui::IsMouseDoubleClicked(0)) {  // 0 -> left mouse button double click
@@ -4389,6 +4497,7 @@ void IGFD::FileDialog::m_DrawFileListView(ImVec2 vSize) {
 
             int column_id = 0;
             bool _rowHovered = false;
+            m_FileListClipper.Ctx = ImGui::GetCurrentContext();  // mz800emu: viz m_DrawPlacesPane()
             m_FileListClipper.Begin((int)fdi.GetFilteredListSize(), ImGui::GetTextLineHeightWithSpacing());
             while (m_FileListClipper.Step()) {
                 for (int i = m_FileListClipper.DisplayStart; i < m_FileListClipper.DisplayEnd; i++) {
@@ -4577,6 +4686,7 @@ void IGFD::FileDialog::m_DrawThumbnailsListView(ImVec2 vSize) {
             const float itemHeight = ImMax(g.FontSize, DisplayMode_ThumbailsList_ImageHeight) + g.Style.ItemSpacing.y;
 
             int column_id = 0;
+            m_FileListClipper.Ctx = ImGui::GetCurrentContext();  // mz800emu: viz m_DrawPlacesPane()
             m_FileListClipper.Begin((int)fdi.GetFilteredListSize(), itemHeight);
             while (m_FileListClipper.Step()) {
                 for (int i = m_FileListClipper.DisplayStart; i < m_FileListClipper.DisplayEnd; i++) {
@@ -4726,6 +4836,10 @@ std::map<std::string, std::string> IGFD::FileDialog::GetSelection(IGFD_ResultMod
     return m_FileDialogInternal.fileManager.GetResultingSelection(m_FileDialogInternal, vFlag);
 }
 
+std::vector<std::string> IGFD::FileDialog::GetSelectionOrdered(IGFD_ResultMode vFlag) {
+    return m_FileDialogInternal.fileManager.GetResultingSelectionOrdered(m_FileDialogInternal, vFlag);
+}
+
 IGFD::UserDatas IGFD::FileDialog::GetUserDatas() const {
     return m_FileDialogInternal.getDialogConfig().userDatas;
 }
@@ -4770,6 +4884,8 @@ bool IGFD::FileDialog::m_Confirm_Or_OpenOverWriteFileDialog_IfNeeded(bool vLastA
 
     // if IsOk == false => return false for quit the dialog
     if (!m_FileDialogInternal.isOk && vLastAction) {
+        /* mz800emu: zavření dialogu (Cancel, Esc) ruší i čekající dotaz na přepsání */
+        m_FileDialogInternal.okResultToConfirm = false;
         m_QuitFrame();
         return true;
     }
@@ -4800,8 +4916,19 @@ bool IGFD::FileDialog::m_Confirm_Or_OpenOverWriteFileDialog_IfNeeded(bool vLastA
         bool res = false;
 
         ImGui::OpenPopup(name.c_str());
+        /* mz800emu: střed dotazu na střed dialogu už v prvním viditelném snímku
+         * (pivot 0,5); dřív SetWindowPos() po Begin bral velikost minulého
+         * snímku, takže dotaz první snímek ležel mimo střed. */
+        ImGui::SetNextWindowPos(m_FileDialogInternal.dialogCenterPos, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+#ifdef IMGUI_HAS_VIEWPORT
+        /* mz800emu: dotaz vždy ve stejném okně systému jako dialog. Nový popup
+         * má v prvním (skrytém) snímku výchozí polohu a ImGui mu proto zakládá
+         * vlastní okno systému, jehož pořadí vůči oknu dialogu určuje systém.
+         * Aktuální okno je dialog (dotaz se kreslí uvnitř něj), u NoDialog
+         * okno, do kterého je dialog vložený. */
+        ImGui::SetNextWindowViewport(ImGui::GetWindowViewport()->ID);
+#endif  // IMGUI_HAS_VIEWPORT
         if (ImGui::BeginPopupModal(name.c_str(), (bool*)0, vFlags | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
-            ImGui::SetWindowPos(m_FileDialogInternal.dialogCenterPos - ImGui::GetWindowSize() * 0.5f);  // next frame needed for GetWindowSize to work
 
             ImGui::Text("%s", _(OverWriteDialogMessageString));
 
@@ -4820,6 +4947,18 @@ bool IGFD::FileDialog::m_Confirm_Or_OpenOverWriteFileDialog_IfNeeded(bool vLastA
                 res                                    = false;
                 ImGui::CloseCurrentPopup();
             }
+
+#ifdef USE_DIALOG_EXIT_WITH_KEY
+            /* mz800emu: klávesa ukončení (Esc) v dotazu znamená Cancel dotazu: zavře jen dotaz a dialog zůstane
+             * otevřený se zadaným jménem (dialog sám klávesu při otevřeném dotazu nebere, viz
+             * FileDialogInternal::NewFrame()). Jen stisk, ne opakování držené klávesy. */
+            if (ImGui::IsKeyPressed(IGFD_EXIT_KEY, false)) {
+                m_FileDialogInternal.okResultToConfirm = false;
+                m_FileDialogInternal.isOk              = false;
+                res                                    = false;
+                ImGui::CloseCurrentPopup();
+            }
+#endif  // USE_DIALOG_EXIT_WITH_KEY
 
             ImGui::EndPopup();
         }

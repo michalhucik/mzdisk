@@ -49,6 +49,8 @@ set(MZDSK_ALL_LIBS
     ${LIBS_DIR}/libmzdsk_tools.a
     ${LIBS_DIR}/liboutput_format.a
     ${LIBS_DIR}/libdsk.a
+    ${LIBS_DIR}/libmzdsk_qd.a
+    ${LIBS_DIR}/libqd.a
     ${LIBS_DIR}/libmzf.a
     ${LIBS_DIR}/libendianity.a
     ${LIBS_DIR}/libsharpmz_ascii.a
@@ -58,23 +60,26 @@ set(MZDSK_ALL_LIBS
 
 # --- CLI nástroje ---
 
-add_executable(mzdsk-create mzdsk-create/mzdsk_create.c)
+add_executable(mzdsk-create mzdsk-create/mzdsk_create.c common/mzdisk_cli_save.c)
 target_link_libraries(mzdsk-create PRIVATE ${MZDSK_ALL_LIBS})
 
 add_executable(mzdsk-info mzdsk-info/mzdsk_info.c)
 target_link_libraries(mzdsk-info PRIVATE ${MZDSK_ALL_LIBS})
 
-add_executable(mzdsk-raw mzdsk-raw/mzdsk_raw.c)
+add_executable(mzdsk-raw mzdsk-raw/mzdsk_raw.c common/mzdisk_cli_save.c)
 target_link_libraries(mzdsk-raw PRIVATE ${MZDSK_ALL_LIBS})
 
-add_executable(mzdsk-fsmz mzdsk-fsmz/mzdsk_fsmz.c)
+add_executable(mzdsk-fsmz mzdsk-fsmz/mzdsk_fsmz.c common/mzdisk_cli_save.c)
 target_link_libraries(mzdsk-fsmz PRIVATE ${MZDSK_ALL_LIBS})
 
-add_executable(mzdsk-cpm mzdsk-cpm/mzdsk_cpm.c)
+add_executable(mzdsk-cpm mzdsk-cpm/mzdsk_cpm.c common/mzdisk_cli_save.c)
 target_link_libraries(mzdsk-cpm PRIVATE ${MZDSK_ALL_LIBS})
 
-add_executable(mzdsk-mrs mzdsk-mrs/mzdsk_mrs.c)
+add_executable(mzdsk-mrs mzdsk-mrs/mzdsk_mrs.c common/mzdisk_cli_save.c)
 target_link_libraries(mzdsk-mrs PRIVATE ${MZDSK_ALL_LIBS})
 
-add_executable(mzdsk-dsk mzdsk-dsk/mzdsk_dsk.c)
+add_executable(mzdsk-dsk mzdsk-dsk/mzdsk_dsk.c common/mzdisk_cli_save.c)
 target_link_libraries(mzdsk-dsk PRIVATE ${MZDSK_ALL_LIBS})
+
+add_executable(mzdsk-qd mzdsk-qd/mzdsk_qd_tool.c common/mzdisk_cli_save.c)
+target_link_libraries(mzdsk-qd PRIVATE ${MZDSK_ALL_LIBS})

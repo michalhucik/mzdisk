@@ -1,17 +1,17 @@
 /**
  * @file panel_cpm_imgui.cpp
- * @brief ImGui rendering CP/M directory listingu, souborových operací, alloc mapy a Maintenance tabu.
+ * @brief ImGui rendering CP/M directory listingu, souborových operací a Maintenance tabu.
  *
- * Zobrazuje dva sub-taby:
- * - Directory: tabulka souborů s checkboxy, Get/Put/Delete/Rename, atributy
- * - Alloc Map: DPB parametry, statistiky obsazenosti, disk layout pruh,
- *   legenda per-file (linkový styl, stisk myši zvýrazní bloky souboru
- *   v mřížce a ztlumí ostatní) + strukturální typy, bloková mřížka
- *   s hover tooltipem
+ * Directory: sdílený vzor adresáře D3 (lišta s filtrem a userem, tabulka
+ * s výběrem, kontextové menu, souhrnný řádek, sloupec detailu, modál
+ * Attributes...), viz panel_dir_imgui.h. Mapu bloků s vlastníky souborů
+ * (dřívější vnořená záložka Alloc Map) kreslí od dávky D4 Block Map
+ * (panel_map_imgui.cpp).
  *
- * Maintenance tab poskytuje operace údržby:
+ * Maintenance (karty sdíleného vzoru panel_maint_imgui.h, koncept d3-maint-v2;
+ * výsledek v kartě a ve stavovém řádku, modál výsledku není - K06):
  * - Check: read-only kontrola konzistence extentů všech souborů
- * - Defrag: defragmentace souborové oblasti (mzdsk_cpm_defrag s progress callbackem)
+ * - Defrag: potvrzení; běh je úloha session (mzdisk_session_start_defrag()), karta ukazuje její log a výsledek
  * - Format (File Area): vymaže adresář (0xE5), zachová system tracks
  *
  * @par Licence:
@@ -21,46 +21,36 @@
 #include "libs/imgui/imgui.h"
 #include "libs/imgui/imgui_internal.h"
 #include "libs/igfd/ImGuiFileDialog.h"
-
-#include <SDL3/SDL.h>
+#include "file_places_imgui.h"
+#include "file_dialogs_imgui.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cctype>
 #include <cmath>
+#include <vector>
 
 extern "C" {
 #include "panels/panel_cpm.h"
 #include "config.h"
+#include "fs_utf8.h"
 #include "dragdrop.h"
 #include "i18n.h"
 }
 
 #include "ui_helpers.h"
-
-static const char *CPM_GET_DLG = "CpmGetDlg";
-static const char *CPM_PUT_DLG = "CpmPutDlg";
-static const char *CPM_GET_MZF_DLG = "CpmGetMzfDlg";
-static const char *CPM_PUT_MZF_DLG = "CpmPutMzfDlg";
-static const ImU32 SELECTED_ROW_COLOR = IM_COL32 ( 40, 70, 120, 255 );
-
-static bool g_cpm_pending_delete = false;
-static bool g_cpm_pending_rename = false;
-static int g_cpm_rename_index = -1;
-static char g_cpm_rename_buf[13] = "";  /* NAME.EXT */
-
-/* Put file as... dialog state */
-static bool g_cpm_put_pending_open = false;        /**< Otevřít popup v příštím frame. */
-static bool g_cpm_put_is_mzf = false;              /**< true = put --mzf, false = raw put. */
-static char g_cpm_put_src_path[1024] = "";         /**< Cesta ke zdrojovému souboru. */
-static char g_cpm_put_target_buf[16] = "";         /**< Editované cílové jméno NAME.EXT. */
-static bool g_cpm_put_auto_truncate = false;       /**< Povolit zkrácení při > 8.3. */
-static en_MZDSK_NAMEVAL g_cpm_put_last_err = MZDSK_NAMEVAL_OK; /**< Výsledek validace. */
-static char g_cpm_put_bad_char = 0;                /**< První zakázaný znak pro BAD_CHAR. */
-static en_MZF_NAME_ENCODING g_cpm_put_charset = MZF_NAME_ASCII_EU; /**< Varianta Sharp MZ pro derivaci fname. */
-static bool g_cpm_put_refocus_name = false;        /**< true = v příštím frame zaostřit InputText a označit celý text. */
-static int g_cpm_put_target_user = 0;              /**< Cílový CP/M user (0-15) v Put dialogu. Nastavuje se při otevření. */
+#include "dialogs_imgui.h"
+#include "libs/uikit/ui_tokens.h"
+#include "libs/uikit/ui_widgets.h"
+#include "libs/uikit/ui_table_tool.h"
+#include "libs/uikit/ui_form.h"
+#include "libs/uikit/ui_scale.h"
+#include "libs/uikit/ui_fonts.h"
+#include "libs/uikit/IconsLucide.h"
+#include "panels/panel_dir_imgui.h"
+#include "panels/panel_bulk_get_imgui.h"
+#include "panels/panel_maint_imgui.h"
 
 
 /**
@@ -239,1342 +229,966 @@ static bool parse_cpm_name ( const char *input, char *name, char *ext )
             ext[i] = (char) toupper ( (unsigned char) dot[1 + i] );
         }
     }
-    return true;
+    /* zakázané znaky CP/M (zástupné znaky, oddělovače); mezera uvnitř jména zůstává dovolená */
+    return mzdsk_83_field_bad_char ( (const uint8_t *) name, strlen ( name ), " " ) < 0
+           && mzdsk_83_field_bad_char ( (const uint8_t *) ext, strlen ( ext ), " " ) < 0;
 }
 
 
+/**
+ * @brief Spočítá vybrané zobrazené soubory (model adresáře).
+ *
+ * @param data Datový model.
+ * @return Počet zobrazených souborů s selected[i] == true.
+ */
 static int count_selected ( const st_PANEL_CPM_DATA *data )
 {
-    int count = 0;
+    return panel_dir_count_selected ( &data->dir, data->selected );
+}
+
+
+/* =========================================================================
+ * Directory tab - sdílený vzor adresáře (dávka D3, koncept d3-dir)
+ * ========================================================================= */
+
+/**
+ * @brief Nejmenší šířka comba User v liště adresáře (logické px, koncept d3-dir).
+ *
+ * Skutečná šířka je větší z této hodnoty a šířky nejdelší položky
+ * (ui_combo_fit_width()), aby se přeložené "All" nezkrátilo (pl, sk, es, fr, it, ja).
+ */
+#define CPM_USER_COMBO_W 64.0f
+
+/** @brief Šířka pole filtru, když je v liště místa dost (logické px, koncept d3-dir). */
+#define CPM_FILTER_W 200.0f
+
+/** @brief Počet sloupců tabulky adresáře (zaškrtávátko, User, Name, Ext, Size, Attr, Ext#). */
+#define CPM_DIR_COLUMNS 7
+
+/**
+ * @brief Velikost položky seznamu modálu Delete v bajtech ("NAME.EXT (user N)" po překladu).
+ *
+ * Nejdelší dnešní překlad (uk "%s (користувач %d)") dá pro jméno 8.3
+ * a user 15 38 B; 96 B nechává rezervu pro delší překlady. Delší text se
+ * ořízne po celých znacích UTF-8 (mzdisk_dlg_append_line()).
+ */
+#define PANEL_CPM_DEL_NAME_MAX 96
+
+
+/**
+ * @brief Klíče souborových dialogů IGFD jedné session.
+ *
+ * IGFD je singleton a Display(klíč) ukáže jen dialog otevřený se shodným
+ * klíčem; klíč s id session proto drží dialog v okně, které ho otevřelo
+ * (dvě okna s CP/M si dialogy nepřeberou). Řetězce platí po dobu jednoho
+ * volání panel_cpm_render().
+ */
+typedef struct st_CPM_DLG_KEYS {
+    char get[48];       /**< Get (raw export), "CpmGetDlg-<id>". */
+    char put[48];       /**< Put (raw import), "CpmPutDlg-<id>". */
+    char get_mzf[48];   /**< Get MZF, "CpmGetMzfDlg-<id>". */
+    char put_mzf[48];   /**< Put MZF, "CpmPutMzfDlg-<id>". */
+} st_CPM_DLG_KEYS;
+
+
+/**
+ * @brief Naplní klíče souborových dialogů pro session.
+ *
+ * @param k                Výstupní klíče.
+ * @param owner_session_id Id session, která panel vlastní (0 = bez session, klíče "...-0").
+ */
+static void cpm_dlg_keys_init ( st_CPM_DLG_KEYS *k, uint64_t owner_session_id )
+{
+    const unsigned long long id = (unsigned long long) owner_session_id;
+    snprintf ( k->get, sizeof ( k->get ), "CpmGetDlg-%llu", id );
+    snprintf ( k->put, sizeof ( k->put ), "CpmPutDlg-%llu", id );
+    snprintf ( k->get_mzf, sizeof ( k->get_mzf ), "CpmGetMzfDlg-%llu", id );
+    snprintf ( k->put_mzf, sizeof ( k->put_mzf ), "CpmPutMzfDlg-%llu", id );
+}
+
+
+/**
+ * @brief Znovu načte adresář z disku a hned přepočte viditelnost řádků.
+ *
+ * panel_cpm_load() zachová filtr a stav dialogů, výběr vynuluje.
+ * Okamžitý panel_cpm_dir_update() drží invariant "vybrané jsou zobrazené"
+ * a platné `dir.visible[]` už ve zbytku tohoto snímku (M2), ne až od
+ * dalšího.
+ *
+ * @param data Datový model.
+ * @param disc Otevřený disk.
+ * @post `data` odpovídá disku, `dir.visible[]` a `dir.visible_count` jsou aktuální.
+ */
+static void cpm_reload ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc )
+{
+    st_MZDSK_DETECT_RESULT det;
+    memset ( &det, 0, sizeof ( det ) );
+    memcpy ( &det.cpm_dpb, &data->dpb, sizeof ( det.cpm_dpb ) );
+    det.cpm_format = data->cpm_format;
+    panel_cpm_load ( data, disc, &det );
+    panel_cpm_dir_update ( data );
+}
+
+
+/** @brief Popisky akcí lišty a kontextového menu (msgid; index en_PANEL_DIR_ACT). */
+static const char *const CPM_ACT_LABELS[PANEL_DIR_ACT_COUNT] = {
+    N_ ( "Get" ), N_ ( "Put" ), N_ ( "Get MZF" ), N_ ( "Put MZF" ),
+    N_ ( "Delete" ), N_ ( "Rename" ), N_ ( "Attributes..." )
+};
+
+/** @brief Ikony akcí (Lucide; index en_PANEL_DIR_ACT). */
+static const char *const CPM_ACT_ICONS[PANEL_DIR_ACT_COUNT] = {
+    ICON_LC_DOWNLOAD, ICON_LC_UPLOAD, ICON_LC_FILE_OUTPUT, ICON_LC_FILE_INPUT,
+    ICON_LC_TRASH_2, ICON_LC_PENCIL, ICON_LC_TAG
+};
+
+/** @brief Náhradní text ikony, když písmo ikon chybí (index en_PANEL_DIR_ACT). */
+static const char *const CPM_ACT_FALLBACK[PANEL_DIR_ACT_COUNT] = {
+    "G", "P", "GM", "PM", "D", "R", "A"
+};
+
+/** @brief Bubliny akcí (msgid; NULL = bez bubliny, zkrácené tlačítko ukáže aspoň popisek). */
+static const char *const CPM_ACT_TIPS[PANEL_DIR_ACT_COUNT] = {
+    N_ ( "Export selected files" ), N_ ( "Import files" ),
+    N_ ( "Export selected files as MZF" ), N_ ( "Import MZF files" ),
+    NULL, NULL, NULL
+};
+
+
+/**
+ * @brief Otevře souborový dialog Get (raw export) nad výběrem.
+ *
+ * Jeden vybraný soubor: výběr cílového souboru s předvyplněným jménem;
+ * víc souborů: výběr cílového adresáře.
+ *
+ * @param data Datový model (výběr).
+ * @param cfg  Konfigurace (last_get_dir).
+ * @param keys Klíče IGFD session.
+ */
+static void cpm_open_get ( st_PANEL_CPM_DATA *data, st_MZDISK_CONFIG *cfg, const st_CPM_DLG_KEYS *keys )
+{
+    IGFD::FileDialogConfig config;
+    config.countSelectionMax = 1;
+    config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
+    config.path = cfg->last_get_dir;
+
+    const int single = panel_dir_single_selected ( &data->dir, data->selected );
+    if ( single >= 0 ) {
+        config.flags |= ImGuiFileDialogFlags_ConfirmOverwrite;
+        char fname[16];
+        format_fullname ( &data->files[single], fname, sizeof ( fname ) );
+        mzdisk_fs_safe_name ( fname, sizeof ( fname ) );
+        config.fileName = fname;
+        mzdisk_places_before_open ();
+        ImGuiFileDialog::Instance ()->OpenDialog ( keys->get, _ ( "Export file" ), "((.*))", config );
+    } else {
+        mzdisk_places_before_open ();
+        ImGuiFileDialog::Instance ()->OpenDialog ( keys->get, _ ( "Export to directory" ), nullptr, config );
+    }
+}
+
+
+/**
+ * @brief Otevře souborový dialog Put (raw import).
+ *
+ * @param cfg  Konfigurace (last_put_dir).
+ * @param keys Klíče IGFD session.
+ */
+static void cpm_open_put ( st_MZDISK_CONFIG *cfg, const st_CPM_DLG_KEYS *keys )
+{
+    IGFD::FileDialogConfig config;
+    config.countSelectionMax = 0;
+    config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
+    config.path = cfg->last_put_dir;
+    mzdisk_places_before_open ();
+    ImGuiFileDialog::Instance ()->OpenDialog ( keys->put, _ ( "Import file" ), "((.*))", config );
+}
+
+
+/**
+ * @brief Otevře souborový dialog Put MZF (import z CPM-IC MZF).
+ *
+ * @param cfg  Konfigurace (last_put_dir).
+ * @param keys Klíče IGFD session.
+ */
+static void cpm_open_put_mzf ( st_MZDISK_CONFIG *cfg, const st_CPM_DLG_KEYS *keys )
+{
+    IGFD::FileDialogConfig config;
+    config.countSelectionMax = 0;
+    config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
+    config.path = cfg->last_put_dir;
+    mzdisk_places_before_open ();
+    ImGuiFileDialog::Instance ()->OpenDialog ( keys->put_mzf, _ ( "Import MZF (CPM-IC)" ), ".mzf", config );
+}
+
+
+/**
+ * @brief Otevře modál Rename (#18) pro jediný vybraný soubor; jinak nic.
+ *
+ * @param data Datový model.
+ */
+static void cpm_open_rename ( st_PANEL_CPM_DATA *data )
+{
+    const int i = panel_dir_single_selected ( &data->dir, data->selected );
+    if ( i < 0 ) return;
+    data->dlg.rename_index = i;
+    format_fullname ( &data->files[i], data->dlg.rename_buf, sizeof ( data->dlg.rename_buf ) );
+    data->dlg.pending_rename = true;
+}
+
+
+/**
+ * @brief Otevře formulář Attributes... se všemi poli Keep.
+ *
+ * @param data Datový model.
+ * @post `data->dlg.attr.open == true`, user -1, ro/sys/arc PANEL_DIR_TRI_KEEP.
+ */
+static void cpm_open_attrs ( st_PANEL_CPM_DATA *data )
+{
+    memset ( &data->dlg.attr, 0, sizeof ( data->dlg.attr ) );
+    data->dlg.attr.user = -1;
+    data->dlg.attr.ro = PANEL_DIR_TRI_KEEP;
+    data->dlg.attr.sys = PANEL_DIR_TRI_KEEP;
+    data->dlg.attr.arc = PANEL_DIR_TRI_KEEP;
+    data->dlg.attr.open = true;
+}
+
+
+/**
+ * @brief Spustí akci adresáře (lišta, kontextové menu, dvojklik, prázdný stav, klávesy).
+ *
+ * Akci, kterou panel_dir_action_enabled() při současném výběru nepovolí,
+ * ignoruje (zaneprázdnění řeší volající, akce se pak vůbec nenabídnou).
+ *
+ * @param act  Akce en_PANEL_DIR_ACT.
+ * @param data Datový model.
+ * @param cfg  Konfigurace (poslední adresáře dialogů).
+ * @param keys Klíče IGFD session.
+ * @post Otevřený dialog nebo modál akce; disk se tu nemění.
+ */
+static void cpm_run_action ( int act, st_PANEL_CPM_DATA *data, st_MZDISK_CONFIG *cfg, const st_CPM_DLG_KEYS *keys )
+{
+    if ( !panel_dir_action_enabled ( act, count_selected ( data ), false ) ) return;
+    switch ( act ) {
+        case PANEL_DIR_ACT_GET:
+            cpm_open_get ( data, cfg, keys );
+            break;
+        case PANEL_DIR_ACT_PUT:
+            cpm_open_put ( cfg, keys );
+            break;
+        case PANEL_DIR_ACT_GET_MZF:
+            panel_cpm_mzf_export_init ( &data->mzf_export );
+            data->mzf_export.show_opts = true;
+            break;
+        case PANEL_DIR_ACT_PUT_MZF:
+            cpm_open_put_mzf ( cfg, keys );
+            break;
+        case PANEL_DIR_ACT_DELETE:
+            data->dlg.pending_delete = true;
+            break;
+        case PANEL_DIR_ACT_RENAME:
+            cpm_open_rename ( data );
+            break;
+        case PANEL_DIR_ACT_ATTRS:
+            cpm_open_attrs ( data );
+            break;
+        default:
+            break;
+    }
+}
+
+
+/**
+ * @brief Spočítá šířky pevných sloupců tabulky z obsahu a titulků.
+ *
+ * Sloupce mají ImGuiTableColumnFlags_WidthFixed s touto výchozí šířkou
+ * (SizingFixedFit podle obsahu, K18); Name dostane zbytek. Šířka se počítá
+ * ze všech souborů, ne jen ze zobrazených, takže se při psaní do filtru
+ * nemění. Titulek se měří verzálkami písmem UI_FONT_SMALL, údaje
+ * neproporcionálním písmem.
+ *
+ * @param data  Datový model.
+ * @param col_w Výstup: šířky sloupců v px (index sloupce; Name = 0).
+ * @return Součet šířek pevných sloupců včetně vnitřního odsazení buněk (px).
+ * @pre Uvnitř snímku ImGui.
+ */
+static float cpm_column_widths ( const st_PANEL_CPM_DATA *data, float col_w[CPM_DIR_COLUMNS] )
+{
+    const char *titles[CPM_DIR_COLUMNS] = { "", _ ( "User" ), _ ( "Name" ), _ ( "Ext" ), _ ( "Size" ), _ ( "Attr" ),
+                                            _ ( "Ext#" ) };
+    float content[CPM_DIR_COLUMNS] = { 0 };
+    ImFont *mono = ui_font_mono ();
+    if ( mono ) ImGui::PushFont ( mono, 0.0f );
     for ( int i = 0; i < data->file_count; i++ ) {
-        if ( data->selected[i] ) count++;
+        const st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[i];
+        char buf[24];
+        snprintf ( buf, sizeof ( buf ), "%d", f->user );
+        content[1] = ImMax ( content[1], ImGui::CalcTextSize ( buf ).x );
+        content[3] = ImMax ( content[3], ImGui::CalcTextSize ( f->extension ).x );
+        panel_cpm_size_text ( f->size, false, buf, (int) sizeof ( buf ) );
+        content[4] = ImMax ( content[4], ImGui::CalcTextSize ( buf ).x );
+        snprintf ( buf, sizeof ( buf ), "%d", f->extent_count );
+        content[6] = ImMax ( content[6], ImGui::CalcTextSize ( buf ).x );
     }
-    return count;
-}
+    content[5] = ImGui::CalcTextSize ( "RSA" ).x;
+    if ( mono ) ImGui::PopFont ();
 
-
-/* =========================================================================
- * Alloc Map - barvy a konstanty
- * ========================================================================= */
-
-/** @brief Velikost jedné buňky alloc mřížky v pixelech. */
-static const float ALLOC_CELL_SIZE = 16.0f;
-
-/** @brief Mezera mezi buňkami v pixelech. */
-static const float ALLOC_CELL_GAP = 1.0f;
-
-/** @brief Výška pruhu disk layout v pixelech. */
-static const float ALLOC_LAYOUT_BAR_HEIGHT = 36.0f;
-
-/** @brief Minimální šířka segmentu v pixelech. */
-static const float ALLOC_LAYOUT_MIN_SEGMENT_WIDTH = 60.0f;
-
-/** @brief Barva adresářových bloků (modrá). */
-static const ImU32 COL_DIR = IM_COL32 ( 33, 150, 243, 255 );
-
-/** @brief Barva volných bloků (tmavě zelená). */
-static const ImU32 COL_FREE = IM_COL32 ( 40, 60, 40, 255 );
-
-/** @brief Barva systémových stop (fialová). */
-static const ImU32 COL_SYSTEM = IM_COL32 ( 156, 39, 176, 255 );
-
-/** @brief Index souboru zvýrazněného kliknutím v legendě (-1 = žádný). */
-static int g_cpm_legend_sel = -1;
-
-
-/**
- * @brief Převede HSV na ImU32 barvu.
- *
- * @param h Odstín (0-360).
- * @param s Saturace (0-1).
- * @param v Hodnota (0-1).
- * @return ImU32 barva.
- */
-static ImU32 hsv_to_col32 ( float h, float s, float v )
-{
-    float r, g, b;
-    ImGui::ColorConvertHSVtoRGB ( h / 360.0f, s, v, r, g, b );
-    return IM_COL32 ( (int) ( r * 255 ), (int) ( g * 255 ), (int) ( b * 255 ), 255 );
-}
-
-
-/**
- * @brief Vrátí barvu pro soubor podle jeho indexu pomocí golden angle HSV rotace.
- *
- * Zajistí maximální vizuální rozlišení sousedních souborů.
- *
- * @param file_idx Index souboru v files[] (0-based).
- * @return ImU32 barva.
- */
-static ImU32 file_index_color ( int file_idx )
-{
-    float h = fmodf ( (float) ( file_idx + 1 ) * 137.508f, 360.0f );
-    return hsv_to_col32 ( h, 0.65f, 0.85f );
-}
-
-
-/**
- * @brief Vrátí barvu pro blok podle jeho vlastníka.
- *
- * @param owner Hodnota z block_owner[].
- * @return ImU32 barva.
- */
-static ImU32 block_color ( uint16_t owner )
-{
-    if ( owner == PANEL_CPM_BLOCK_FREE ) return COL_FREE;
-    if ( owner == PANEL_CPM_BLOCK_DIR )  return COL_DIR;
-    return file_index_color ( (int) owner );
-}
-
-
-/**
- * @brief Spočítá počet adresářových bloků z AL0/AL1.
- *
- * @param dpb Disk Parameter Block.
- * @return Počet bloků alokovaných pro adresář.
- */
-static int count_dir_blocks ( const st_MZDSK_CPM_DPB *dpb )
-{
-    uint16_t al = ( (uint16_t) dpb->al0 << 8 ) | dpb->al1;
-    int count = 0;
-    for ( int i = 0; i < 16; i++ ) {
-        if ( al & ( 0x8000u >> i ) ) count++;
+    ImGui::PushFont ( NULL, UI_FONT_SMALL );
+    float total = 0.0f;
+    const float pad2 = 2.0f * ui_px ( UI_TOOL_CELL_PAD_X );
+    for ( int c = 0; c < CPM_DIR_COLUMNS; c++ ) {
+        char up[64];
+        ui_text_upper ( up, (int) sizeof ( up ), titles[c] );
+        const float title_w = ImGui::CalcTextSize ( up ).x;
+        col_w[c] = ceilf ( ImMax ( title_w, content[c] ) );
+        if ( c == 0 ) col_w[c] = ui_px ( UI_CHECKBOX_SIZE );
+        if ( c == 2 ) {
+            col_w[c] = 0.0f; /* Name: stretch */
+            continue;
+        }
+        total += col_w[c] + pad2;
     }
-    return count;
+    ImGui::PopFont ();
+    return total;
 }
 
 
-/* =========================================================================
- * Directory tab - rendering
- * ========================================================================= */
+/**
+ * @brief Položky kontextového menu řádku: tytéž akce a povolení jako lišta.
+ *
+ * @param data Datový model.
+ * @param cfg  Konfigurace.
+ * @param keys Klíče IGFD session.
+ * @pre Uvnitř otevřeného popupu (BeginPopupContextItem); volá se jen mimo zaneprázdnění.
+ */
+static void render_row_menu ( st_PANEL_CPM_DATA *data, st_MZDISK_CONFIG *cfg, const st_CPM_DLG_KEYS *keys )
+{
+    const int sel = count_selected ( data );
+    for ( int a = 0; a < PANEL_DIR_ACT_COUNT; a++ ) {
+        if ( a == PANEL_DIR_ACT_DELETE || a == PANEL_DIR_ACT_ATTRS ) ImGui::Separator ();
+        if ( ImGui::MenuItem ( _L ( CPM_ACT_LABELS[a] ), NULL, false, panel_dir_action_enabled ( a, sel, false ) ) ) {
+            cpm_run_action ( a, data, cfg, keys );
+        }
+    }
+}
+
 
 /**
- * @brief Vykreslí toolbar.
+ * @brief Lišta adresáře (K01): akce vlevo, User, filtr a přepínač detailu vpravo.
+ *
+ * Když se lišta nevejde, zkracuje na ikonu (s povinnou bublinou) v pořadí
+ * Attributes... (akce FS), Rename, Put MZF, Get MZF a pak zúží filtr
+ * (panel_dir_toolbar_fit()). Když se nevejde ani filtr UI_FILTER_MIN_W,
+ * skryje popisek "User" (přejde na začátek bubliny comba) a filtr zúží
+ * nejvýš na PANEL_DIR_FILTER_FLOOR_W. Když lišta přetéká i tak (uk při
+ * 900x700), zkrátí na ikonu i Delete, Put a Get (poslední stupeň K07), aby
+ * přepínač detailu zůstal celý v okně.
+ * Přepínač detailu v širokém okně mění `cfg->dir_detail_visible` a hned
+ * ukládá konfiguraci, v úzkém mění jen dočasné `dir.detail_narrow_on`.
+ *
+ * @param data   Datový model.
+ * @param cfg    Konfigurace.
+ * @param keys   Klíče IGFD session.
+ * @param busy   true = akce zakázané (filtr, User a přepínač fungují).
+ * @param narrow true = okno je pro detail příliš úzké (panel_dir_detail_narrow()).
+ * @param shown  Vstup/výstup: zda je detail zobrazený (přepnutí se projeví hned).
+ * @post Po změně filtru nebo usera je viditelnost řádků přepočtená.
+ * @post Kurzor stojí PANEL_TOOLBAR_BODY_GAP (16 px) pod spodní hranou lišty (rozhodnutí D6).
  */
-static void render_toolbar ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
-                             bool *is_dirty, st_MZDISK_CONFIG *cfg )
+static void render_dir_toolbar ( st_PANEL_CPM_DATA *data, st_MZDISK_CONFIG *cfg, const st_CPM_DLG_KEYS *keys,
+                                 bool busy, bool narrow, bool *shown )
 {
-    int sel_count = count_selected ( data );
+    const int sel = count_selected ( data );
+    const float gap = ui_px ( UI_ROW_GAP );
+    const float side = ui_px ( UI_CONTROL_H );
 
-    /* Get (export raw). Počet vybraných souborů je vidět u "Files:"
-       labelu v render_directory_tab, v tlačítku ho už nedublujeme. */
-    if ( sel_count == 0 ) ImGui::BeginDisabled ();
-    if ( ImGui::Button ( _ ( "Get (Export)" ) ) ) {
-        IGFD::FileDialogConfig config;
-        config.countSelectionMax = 1;
-        config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-        config.path = cfg->last_get_dir;
+    /* šířka levé skupiny s plnými popisky: 7 tlačítek a 2 oddělovače, mezi prvky UI_ROW_GAP */
+    float full_w[PANEL_DIR_ACT_COUNT];
+    float left_full = 2.0f * ui_border_px () + (float) ( PANEL_DIR_ACT_COUNT + 2 - 1 ) * gap;
+    for ( int a = 0; a < PANEL_DIR_ACT_COUNT; a++ ) {
+        full_w[a] = ui_button_icon_fit_width ( _L ( CPM_ACT_LABELS[a] ), CPM_ACT_ICONS[a] );
+        left_full += full_w[a];
+    }
+    /* pořadí zkracování K01: akce FS (Attributes...), Rename, Put MZF, Get MZF;
+       poslední stupeň (K07, jen když se nevejde ani nejužší filtr): Delete, Put, Get */
+    static const int order[7] = { PANEL_DIR_ACT_ATTRS, PANEL_DIR_ACT_RENAME, PANEL_DIR_ACT_PUT_MZF,
+                                   PANEL_DIR_ACT_GET_MZF, PANEL_DIR_ACT_DELETE, PANEL_DIR_ACT_PUT,
+                                   PANEL_DIR_ACT_GET };
+    float saving[7];
+    for ( int k = 0; k < 7; k++ ) saving[k] = full_w[order[k]] - side;
 
-        if ( sel_count == 1 ) {
-            config.flags |= ImGuiFileDialogFlags_ConfirmOverwrite;
-            for ( int i = 0; i < data->file_count; i++ ) {
-                if ( data->selected[i] ) {
-                    char fname[16];
-                    format_fullname ( &data->files[i], fname, sizeof ( fname ) );
-                    config.fileName = fname;
-                    break;
-                }
-            }
-            ImGuiFileDialog::Instance ()->OpenDialog ( CPM_GET_DLG, _ ( "Export file" ), "((.*))", config );
+    /* položky comba User: "All" a user 0 až 15; šířka comba podle nejdelší přeložené položky
+       (měří se písmem, kterým se combo kreslí) */
+    static const char *const nums[16] = { "0", "1", "2", "3", "4", "5", "6", "7",
+                                          "8", "9", "10", "11", "12", "13", "14", "15" };
+    const char *user_items[17];
+    user_items[0] = _ ( "All" );
+    for ( int u = 0; u < 16; u++ ) user_items[u + 1] = nums[u];
+    const float combo_w = ImMax ( ui_px ( CPM_USER_COMBO_W ), ui_combo_fit_width ( user_items, 17 ) );
+
+    /* pravá skupina bez filtru: mezera skupin, "User", combo, mezera před filtrem, mezera a přepínač */
+    ImGui::PushFont ( NULL, UI_FONT_SMALL );
+    const float user_w = ceilf ( ImGui::CalcTextSize ( _ ( "User" ) ).x );
+    ImGui::PopFont ();
+    const float right_fixed = ui_px ( UI_TOOLBAR_GROUP_GAP ) + user_w + gap + combo_w + gap + gap + side;
+    const st_PANEL_DIR_TOOLBAR_FIT fit = panel_dir_toolbar_fit ( ImGui::GetContentRegionAvail ().x, left_full,
+                                                                 saving, 7, 3, right_fixed, ui_px ( CPM_FILTER_W ),
+                                                                 ui_px ( UI_FILTER_MIN_W ), user_w + gap,
+                                                                 ui_px ( PANEL_DIR_FILTER_FLOOR_W ) );
+    bool icon_only[PANEL_DIR_ACT_COUNT] = { false };
+    for ( int k = 0; k < fit.icon_only_count && k < 7; k++ ) icon_only[order[k]] = true;
+
+    bool changed = false;
+    ui_toolbar_begin ( "cpm_dir_tb" );
+    for ( int a = 0; a < PANEL_DIR_ACT_COUNT; a++ ) {
+        if ( a == PANEL_DIR_ACT_DELETE || a == PANEL_DIR_ACT_ATTRS ) ui_toolbar_separator ();
+        const bool enabled = panel_dir_action_enabled ( a, sel, busy );
+        const char *tip = CPM_ACT_TIPS[a] ? _ ( CPM_ACT_TIPS[a] ) : NULL;
+        bool pressed;
+        if ( icon_only[a] ) {
+            /* zkrácené tlačítko: popisek je první věta povinné bubliny */
+            char t[256];
+            snprintf ( t, sizeof ( t ), "%s%s%s", _ ( CPM_ACT_LABELS[a] ), tip ? "\n" : "", tip ? tip : "" );
+            pressed = ui_toolbar_icon_button ( CPM_ACT_LABELS[a], CPM_ACT_ICONS[a], CPM_ACT_FALLBACK[a], enabled, t );
         } else {
-            ImGuiFileDialog::Instance ()->OpenDialog ( CPM_GET_DLG, _ ( "Export to directory" ), nullptr, config );
+            pressed = ui_toolbar_button ( _L ( CPM_ACT_LABELS[a] ), CPM_ACT_ICONS[a], enabled, tip );
         }
-    }
-    if ( sel_count == 0 ) ImGui::EndDisabled ();
-
-    ImGui::SameLine ( 0, 10 );
-
-    /* Put (import raw) */
-    if ( ImGui::Button ( _ ( "Put (Import)" ) ) ) {
-        IGFD::FileDialogConfig config;
-        config.countSelectionMax = 0;
-        config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-        config.path = cfg->last_put_dir;
-        ImGuiFileDialog::Instance ()->OpenDialog ( CPM_PUT_DLG, _ ( "Import file" ), "((.*))", config );
+        if ( pressed && enabled ) cpm_run_action ( a, data, cfg, keys );
     }
 
-    ImGui::SameLine ( 0, 10 );
-
-    /* Get MZF (export jako CPM-IC MZF) - otevře options popup */
-    if ( sel_count == 0 ) ImGui::BeginDisabled ();
-    if ( ImGui::Button ( _ ( "Get MZF" ) ) ) {
-        panel_cpm_mzf_export_init ( &data->mzf_export );
-        data->mzf_export.show_opts = true;
-    }
-    if ( sel_count == 0 ) ImGui::EndDisabled ();
-
-    ImGui::SameLine ( 0, 10 );
-
-    /* Put MZF (import z CPM-IC MZF) */
-    if ( ImGui::Button ( _ ( "Put MZF" ) ) ) {
-        IGFD::FileDialogConfig config;
-        config.countSelectionMax = 0;
-        config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-        config.path = cfg->last_put_dir;
-        ImGuiFileDialog::Instance ()->OpenDialog ( CPM_PUT_MZF_DLG, _ ( "Import MZF (CPM-IC)" ), ".mzf", config );
-    }
-
-    ImGui::SameLine ( 0, 10 );
-
-    /* Delete */
-    if ( sel_count == 0 ) ImGui::BeginDisabled ();
-    if ( ImGui::Button ( _ ( "Delete" ) ) ) {
-        g_cpm_pending_delete = true;
-    }
-    if ( sel_count == 0 ) ImGui::EndDisabled ();
-
-    ImGui::SameLine ( 0, 10 );
-
-    /* Rename */
-    if ( sel_count != 1 ) ImGui::BeginDisabled ();
-    if ( ImGui::Button ( _ ( "Rename" ) ) ) {
-        for ( int i = 0; i < data->file_count; i++ ) {
-            if ( data->selected[i] ) {
-                g_cpm_rename_index = i;
-                format_fullname ( &data->files[i], g_cpm_rename_buf, sizeof ( g_cpm_rename_buf ) );
-                g_cpm_pending_rename = true;
-                break;
-            }
-        }
-    }
-    if ( sel_count != 1 ) ImGui::EndDisabled ();
-
-    ImGui::SameLine ( 0, 10 );
-
-    /* Atributy + chuser - hromadné pro všechny vybrané soubory.
-       Layout: "#: [roletka]   Attr: R/O SYS ARC" */
-    if ( sel_count == 0 ) ImGui::BeginDisabled ();
+    ui_toolbar_right ();
+    /* úzké okno: popisek "User" se skryje a přejde do bubliny comba (panel_dir_toolbar_fit()) */
+    if ( !fit.hide_label ) ui_toolbar_text ( _ ( "User" ) );
+    ui_toolbar_item ();
     {
-        /* Stav prvního vybraného (pro atributy) + detekce mixed user. */
-        bool ro = false, sys = false, arc = false;
-        int disp_user = -1;  /* -1 = mixed/none, 0-15 = jednotný user */
-        bool first = true;
-        for ( int i = 0; i < data->file_count; i++ ) {
-            if ( !data->selected[i] ) continue;
-            if ( first ) {
-                ro = (bool) data->files[i].read_only;
-                sys = (bool) data->files[i].system;
-                arc = (bool) data->files[i].archived;
-                disp_user = data->files[i].user;
-                first = false;
-            } else if ( disp_user != data->files[i].user ) {
-                disp_user = -1;
-            }
+        int idx = ( data->filter_user < 0 || data->filter_user > 15 ) ? 0 : data->filter_user + 1;
+        ImGui::SetNextItemWidth ( combo_w );
+        if ( ui_combo ( "##cpm_user", &idx, user_items, 17 ) ) {
+            data->filter_user = ( idx == 0 ) ? -1 : idx - 1;
+            changed = true;
         }
-
-        /* chuser roletka "#:" před atributy. */
-        ImGui::AlignTextToFramePadding ();
-        ImGui::TextUnformatted ( "#:" );
-        ImGui::SameLine ();
-        ImGui::SetNextItemWidth ( 60.0f );
-
-        const char *chu_items[17] = {
-            "--",
-            "0", "1", "2", "3", "4", "5", "6", "7",
-            "8", "9", "10", "11", "12", "13", "14", "15"
-        };
-        int chu_idx = ( disp_user < 0 ) ? 0 : ( disp_user + 1 );
-        if ( chu_idx < 0 ) chu_idx = 0;
-        if ( chu_idx > 16 ) chu_idx = 16;
-        int prev_idx = chu_idx;
-        if ( ImGui::Combo ( "##cpm_chuser", &chu_idx,
-                             chu_items, IM_ARRAYSIZE ( chu_items ) ) ) {
-            /* "--" → no-op. Jinak pokud změna z původní, chuser
-               na všech vybraných. */
-            if ( chu_idx != 0 && chu_idx != prev_idx ) {
-                uint8_t new_user = (uint8_t) ( chu_idx - 1 );
-                for ( int i = 0; i < data->file_count; i++ ) {
-                    if ( !data->selected[i] ) continue;
-                    st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[i];
-                    if ( f->user == new_user ) continue;  /* už tam je */
-                    en_MZDSK_RES res = panel_cpm_set_user ( disc, &data->dpb,
-                                                              f, new_user );
-                    if ( res == MZDSK_RES_OK ) {
-                        *is_dirty = true;
-                        f->user = new_user;
-                    } else if ( res == MZDSK_RES_FILE_EXISTS ) {
-                        /* Namespace kolize. Respektujeme Settings volbu
-                           (Skip = tichý skip, ostatní = chyba). */
-                        if ( cfg->dnd_dup_mode == MZDSK_EXPORT_DUP_SKIP ) {
-                            /* tichý skip - no op */
-                        } else {
-                            data->has_error = true;
-                            char fn[16];
-                            format_fullname ( f, fn, sizeof ( fn ) );
-                            snprintf ( data->error_msg,
-                                       sizeof ( data->error_msg ),
-                                       "%s: user %u already has this name",
-                                       fn, (unsigned) new_user );
-                        }
-                    } else {
-                        data->has_error = true;
-                        char fn[16];
-                        format_fullname ( f, fn, sizeof ( fn ) );
-                        snprintf ( data->error_msg,
-                                   sizeof ( data->error_msg ),
-                                   "%s: %s", fn, mzdsk_get_error ( res ) );
-                    }
-                }
-            }
-        }
-        if ( ImGui::IsItemHovered () ) {
-            ImGui::SetTooltip ( "%s",
-                _ ( "Change CP/M user area of selected files.\n"
-                    "\n"
-                    "'--' = no change (shown also when selection mixes different users).\n"
-                    "Conflicts with existing names are reported as errors;\n"
-                    "the file keeps its original user." ) );
-        }
-
-        /* Atributy: Attr: R/O SYS ARC */
-        ImGui::SameLine ( 0, 20 );
-        ImGui::AlignTextToFramePadding ();
-        ImGui::Text ( "%s:", _ ( "Attr" ) );
-        ImGui::SameLine ();
-
-        bool changed = false;
-        if ( ImGui::Checkbox ( "R/O", &ro ) ) changed = true;
-        ImGui::SameLine ();
-        if ( ImGui::Checkbox ( "SYS", &sys ) ) changed = true;
-        ImGui::SameLine ();
-        if ( ImGui::Checkbox ( "ARC", &arc ) ) changed = true;
-
-        if ( changed ) {
-            uint8_t attrs = 0;
-            if ( ro ) attrs |= MZDSK_CPM_ATTR_READ_ONLY;
-            if ( sys ) attrs |= MZDSK_CPM_ATTR_SYSTEM;
-            if ( arc ) attrs |= MZDSK_CPM_ATTR_ARCHIVED;
-
-            for ( int i = 0; i < data->file_count; i++ ) {
-                if ( !data->selected[i] ) continue;
-                st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[i];
-                en_MZDSK_RES res = panel_cpm_set_attrs ( disc, &data->dpb, f, attrs );
-                if ( res == MZDSK_RES_OK ) {
-                    *is_dirty = true;
-                    f->read_only = ro ? 1 : 0;
-                    f->system = sys ? 1 : 0;
-                    f->archived = arc ? 1 : 0;
-                } else {
-                    data->has_error = true;
-                    char fn[16];
-                    format_fullname ( f, fn, sizeof ( fn ) );
-                    snprintf ( data->error_msg, sizeof ( data->error_msg ),
-                               "%s: %s", fn, mzdsk_get_error ( res ) );
-                }
-            }
+        /* bez pevných \n: bublinu zalamuje ui_tooltip() na UI_TOOLTIP_WRAP (D6) */
+        const char *user_tip = _ ( "Filters the directory by CP/M user area. The selected user is also the target user for "
+                                   "Put, Import and drag and drop. All shows every user, imports go to user 0 and files "
+                                   "dropped from a CP/M disk keep their user." );
+        if ( fit.hide_label ) {
+            char tip[768];
+            snprintf ( tip, sizeof ( tip ), "%s\n\n%s", _ ( "User" ), user_tip );
+            ui_tooltip ( tip );
+        } else {
+            ui_tooltip ( user_tip );
         }
     }
-    if ( sel_count == 0 ) ImGui::EndDisabled ();
+    if ( ui_filter_field ( "cpm_filter", data->dir.filter, (int) sizeof ( data->dir.filter ), _ ( "Filter" ),
+                           (size_t) data->dir.visible_count, (size_t) data->file_count,
+                           fit.filter_w / ui_scale_get () ) ) {
+        changed = true;
+    }
+    bool on = *shown;
+    if ( ui_toolbar_icon_toggle ( "cpm_detail", ICON_LC_PANEL_RIGHT, "D", &on, _ ( "Details" ) ) ) {
+        if ( narrow ) {
+            /* úzké okno: zapnutí jen dočasně, neukládá se */
+            data->dir.detail_narrow_on = on;
+        } else {
+            cfg->dir_detail_visible = on;
+            mzdisk_config_save ( cfg );
+        }
+        *shown = on;
+    }
+    ui_toolbar_end ();
+    /* mezera 16 px pod lištou jako u ostatních panelů (rozhodnutí D6); pruh zaneprázdnění následuje pod ní */
+    ui_gap ( PANEL_TOOLBAR_BODY_GAP );
+
+    if ( changed ) panel_cpm_dir_update ( data );
 }
 
 
 /**
- * @brief Vykreslí obsah directory tabu.
+ * @brief Detail jednoho vybraného souboru: jméno, velikost v bajtech, Extents, User a atributy (změna se zapíše hned).
+ *
+ * Po zápisu usera nebo atributů znovu načte adresář a vybere tentýž
+ * soubor (panel_cpm_find(), jméno se nemění); když ho filtr usera skryje,
+ * zůstane výběr prázdný. Chyba zápisu jde do chybového modálu panelu.
+ *
+ * @param data     Datový model.
+ * @param disc     Otevřený disk.
+ * @param is_dirty Příznak neuložených změn session.
+ * @param idx      Index vybraného souboru v `files[]`.
+ * @pre Uvnitř sloupce detailu (panel_dir_imgui_detail_begin()).
+ */
+static void render_detail_single ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc, bool *is_dirty, int idx )
+{
+    const st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[idx];
+    char full[16];
+    format_fullname ( f, full, sizeof ( full ) );
+
+    bool mono = UiPushMono ();
+    ImGui::TextUnformatted ( full );
+    UiPopMono ( mono );
+
+    /* přesné bajty jako detail FSMZ a MRS (KB a bajty v jednom textu si odporovaly, N1) */
+    char size[48];
+    panel_cpm_size_text ( f->size, true, size, (int) sizeof ( size ) );
+    ImGui::PushFont ( NULL, UI_FONT_SMALL );
+    ImGui::PushStyleColor ( ImGuiCol_Text, ui_col ( UI_COL_TEXT_SECONDARY ) );
+    ImGui::TextUnformatted ( size );
+    ImGui::PopStyleColor ();
+    ImGui::PopFont ();
+
+    if ( !ui_form_begin ( "cpm_detail_form", NULL, 0 ) ) return;
+
+    ui_form_section ( _ ( "File" ) );
+    ui_form_row_wide ();
+    char ext_n[16];
+    snprintf ( ext_n, sizeof ( ext_n ), "%d", f->extent_count );
+    ui_info_row ( _ ( "Extents" ), ext_n, true );
+
+    /* identita souboru pro obnovení výběru po novém načtení */
+    char name[9], ext[4];
+    snprintf ( name, sizeof ( name ), "%s", f->filename );
+    snprintf ( ext, sizeof ( ext ), "%s", f->extension );
+    int user_after = f->user;
+    bool reload = false;
+
+    ui_form_section ( _ ( "User" ) );
+    ui_form_row_wide ();
+    {
+        static const char *const nums[16] = { "0", "1", "2", "3", "4", "5", "6", "7",
+                                              "8", "9", "10", "11", "12", "13", "14", "15" };
+        int u = f->user;
+        ImGui::SetNextItemWidth ( ImGui::GetContentRegionAvail ().x );
+        if ( ui_combo ( "##cpm_detail_user", &u, nums, 16 ) && u != (int) f->user ) {
+            const en_MZDSK_RES res = panel_cpm_set_user ( disc, &data->dpb, f, (uint8_t) u );
+            if ( res == MZDSK_RES_OK ) {
+                *is_dirty = true;
+                user_after = u;
+                reload = true;
+            } else {
+                data->has_error = true;
+                char who[96];
+                snprintf ( who, sizeof ( who ), _ ( "%s (user %d)" ), full, (int) f->user );
+                snprintf ( data->error_msg, sizeof ( data->error_msg ), "%s: %s", who,
+                           _ ( mzdisk_dlg_res_reason ( res ) ) );
+            }
+        }
+    }
+
+    ui_form_section ( _ ( "Attributes" ) );
+    ui_form_row_wide ();
+    if ( !reload ) {
+        static const char *const chips[3] = { "R/O", "SYS", "ARC" };
+        bool st[3] = { f->read_only != 0, f->system != 0, f->archived != 0 };
+        if ( ui_toggle_chips ( "cpm_detail_attr", chips, st, 3 ) ) {
+            uint8_t attrs = 0;
+            if ( st[0] ) attrs |= MZDSK_CPM_ATTR_READ_ONLY;
+            if ( st[1] ) attrs |= MZDSK_CPM_ATTR_SYSTEM;
+            if ( st[2] ) attrs |= MZDSK_CPM_ATTR_ARCHIVED;
+            const en_MZDSK_RES res = panel_cpm_set_attrs ( disc, &data->dpb, f, attrs );
+            if ( res == MZDSK_RES_OK ) {
+                *is_dirty = true;
+                reload = true;
+            } else {
+                data->has_error = true;
+                char who[96];
+                snprintf ( who, sizeof ( who ), _ ( "%s (user %d)" ), full, (int) f->user );
+                snprintf ( data->error_msg, sizeof ( data->error_msg ), "%s: %s", who,
+                           _ ( mzdisk_dlg_res_reason ( res ) ) );
+            }
+        }
+    }
+    ui_form_end ();
+
+    if ( reload ) {
+        cpm_reload ( data, disc );
+        const int ni = panel_cpm_find ( data, name, ext, user_after );
+        if ( ni >= 0 && data->dir.visible[ni] ) panel_dir_select_only ( &data->dir, data->selected, ni );
+    }
+}
+
+
+/**
+ * @brief Detail výběru více souborů (d3-states B): ikona, počet, součet velikostí
+ *        v bajtech (panel_cpm_size_text()) a odkaz na Attributes....
+ *
+ * @param data Datový model.
+ * @param n    Počet vybraných souborů (>= 2).
+ * @pre Uvnitř sloupce detailu.
+ */
+static void render_detail_multi ( const st_PANEL_CPM_DATA *data, int n )
+{
+    uint64_t total = 0;
+    for ( int i = 0; i < data->file_count; i++ ) {
+        if ( data->selected[i] && data->dir.visible[i] ) total += data->files[i].size;
+    }
+    const float side = ui_px ( UI_EMPTY_ICON );
+    const ImVec2 pos = ImGui::GetCursorScreenPos ();
+    if ( ui_draw_icon ( ImGui::GetWindowDrawList (), pos, side, ICON_LC_FILES, ui_col ( UI_COL_TEXT_SECONDARY ) ) ) {
+        ImGui::Dummy ( ImVec2 ( side, side ) );
+    }
+    char line[96];
+    snprintf ( line, sizeof ( line ), ngettext ( "%d file selected", "%d files selected", n ), n );
+    ImGui::TextUnformatted ( line );
+
+    panel_cpm_size_text ( total, true, line, (int) sizeof ( line ) );
+    ImGui::PushFont ( NULL, UI_FONT_SMALL );
+    ImGui::PushStyleColor ( ImGuiCol_Text, ui_col ( UI_COL_TEXT_SECONDARY ) );
+    ImGui::TextUnformatted ( line );
+    ImGui::Dummy ( ImVec2 ( 0.0f, ui_px ( UI_ROW_GAP ) ) );
+    ImGui::TextWrapped ( "%s", _ ( "Use Attributes... to change the user or attributes of all selected files." ) );
+    ImGui::PopStyleColor ();
+    ImGui::PopFont ();
+}
+
+
+/**
+ * @brief Vykreslí záložku Directory: lišta, pruh zaneprázdnění, tabulka, souhrn, detail a klávesy.
+ *
+ * Rozvržení podle `d3-dir.spec.md`: pod lištou vlevo tabulka (dětské okno,
+ * aby nechala místo souhrnu a detailu), pod ní souhrnný řádek, vpravo
+ * sloupec detailu PANEL_DIR_DETAIL_W s mezerou PANEL_DIR_DETAIL_GAP. Řádek
+ * se vybírá klikem (Ctrl, Shift), zaškrtávátkem a Ctrl+A; dvojklik = Get,
+ * pravé tlačítko = kontextové menu. Drag and drop zdroj (řádek) a cíl
+ * (celá plocha tabulky včetně prázdné) beze změny chování.
+ *
+ * Při `busy` (defragmentace): pod lištou pruh upozornění, akce lišty
+ * zakázané, detail v BeginDisabled, dvojklik, kontextové menu, klávesy
+ * a drag and drop nic; filtr, User a výběr řádků fungují.
+ *
+ * @param data             Datový model.
+ * @param disc             Otevřený disk.
+ * @param is_dirty         Příznak neuložených změn session.
+ * @param cfg              Konfigurace.
+ * @param owner_session_id Id session (drag and drop; 0 = DnD vypnutý).
+ * @param busy             true = session je zaneprázdněná.
+ * @param keys             Klíče IGFD session.
+ * @pre Uvnitř okna panelu, UI vlákno.
  */
 static void render_directory_tab ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
                                     bool *is_dirty, st_MZDISK_CONFIG *cfg,
-                                    uint64_t owner_session_id )
+                                    uint64_t owner_session_id, bool busy, const st_CPM_DLG_KEYS *keys )
 {
-    ImGui::AlignTextToFramePadding ();
-    ImGui::Text ( "%s: %s", _ ( "Preset" ), data->preset_name );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "%s: %d", _ ( "Files" ), data->file_count );
-    /* Počet vybraných souborů vedle "Files:", konzistentně s MRS panelem.
-       Zobrazuje i 0 (nezávisle na sel_count > 0) - uživatel tak hned vidí,
-       že žádný soubor není vybraný. */
+    /* viditelnost řádků (filtr jména a user oblasti) a invariant "vybrané jsou zobrazené" */
+    panel_cpm_dir_update ( data );
+    const bool dnd_on = ( owner_session_id != 0 && !busy );
+
+    ui_layout_push ();
+
+    float col_w[CPM_DIR_COLUMNS];
+    const float fixed_w = cpm_column_widths ( data, col_w );
+    const float scale = ui_scale_get ();
+    const bool narrow = panel_dir_detail_narrow ( ImGui::GetContentRegionAvail ().x / scale, fixed_w / scale );
+    if ( !narrow ) data->dir.detail_narrow_on = false; /* rozšířené okno: dočasné zapnutí končí */
+    bool shown = panel_dir_detail_shown ( cfg->dir_detail_visible, narrow, data->dir.detail_narrow_on );
+
+    render_dir_toolbar ( data, cfg, keys, busy, narrow, &shown );
+    if ( busy ) panel_dir_imgui_busy_notice ( "cpm_busy" );
+
+    const ImVec2 body = ImGui::GetCursorScreenPos ();
+    const ImVec2 avail = ImGui::GetContentRegionAvail ();
+    const float summary_h = ui_px ( PANEL_DIR_SUMMARY_H );
+    const float detail_w = shown ? ui_px ( PANEL_DIR_DETAIL_W ) + ui_px ( PANEL_DIR_DETAIL_GAP ) : 0.0f;
+    float table_w = floorf ( avail.x - detail_w );
+    float table_h = floorf ( avail.y - summary_h );
+    if ( table_w < 1.0f ) table_w = 1.0f;
+    if ( table_h < ui_px ( UI_CONTROL_H ) ) table_h = ui_px ( UI_CONTROL_H );
+
+    const int sel = count_selected ( data );
+
+    /* tabulka nebo prázdný stav v dětském okně pevné velikosti */
+    ImGui::BeginChild ( "##cpm_dir_area", ImVec2 ( table_w, table_h ), ImGuiChildFlags_None,
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse );
     {
-        int dir_sel_count = count_selected ( data );
-        ImGui::SameLine ( 0, 8 );
-        ImGui::TextDisabled ( "(%d %s)", dir_sel_count, _ ( "selected" ) );
-    }
+        const bool any = data->dir.visible_count > 0;
+        if ( ui_tool_table_begin_ex ( "cpm_dir", CPM_DIR_COLUMNS, ImGuiTableFlags_NoSavedSettings, any ) ) {
+            ImGui::TableSetupColumn ( "##sel", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize,
+                                      col_w[0] );
+            ImGui::TableSetupColumn ( _ ( "User" ), ImGuiTableColumnFlags_WidthFixed, col_w[1] );
+            ImGui::TableSetupColumn ( _ ( "Name" ), ImGuiTableColumnFlags_WidthStretch );
+            ImGui::TableSetupColumn ( _ ( "Ext" ), ImGuiTableColumnFlags_WidthFixed, col_w[3] );
+            ImGui::TableSetupColumn ( _ ( "Size" ), ImGuiTableColumnFlags_WidthFixed, col_w[4] );
+            ImGui::TableSetupColumn ( _ ( "Attr" ), ImGuiTableColumnFlags_WidthFixed, col_w[5] );
+            ImGui::TableSetupColumn ( _ ( "Ext#" ), ImGuiTableColumnFlags_WidthFixed, col_w[6] );
+            ui_tool_table_headers ();
+            ImGui::TableSetColumnIndex ( 0 );
+            const int sa = ui_select_all_header ( "##cpm_select_all", (size_t) sel, (size_t) data->dir.visible_count );
+            if ( sa >= 0 ) panel_dir_select_all ( &data->dir, data->selected, sa == 1 );
 
-    /* User filter roletka zarovnaná vpravo na Preset řádku.
-       -1 = all (směr: filter+default target user), 0-15 = filter + target.
-       Pro zarovnání vpravo použijeme SetCursorPosX vypočtený z
-       GetWindowContentRegionMax (absolute), ne GetContentRegionAvail
-       (rezidual po Text/SameLine). */
-    {
-        const float combo_w = 80.0f;
-        const char *lbl = _ ( "User:" );
-        float lbl_w = ImGui::CalcTextSize ( lbl ).x;
-        float gap = ImGui::GetStyle ().ItemInnerSpacing.x;
-        float total = lbl_w + gap + combo_w;
+            const float row_h = ui_px ( UI_TOOL_ROW_H );
+            for ( int i = 0; i < data->file_count; i++ ) {
+                if ( !data->dir.visible[i] ) continue;
+                const st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[i];
+                ImGui::PushID ( i );
+                ui_tool_table_row ( data->selected[i] );
+                panel_dir_imgui_scroll_row ( &data->dir, i );
 
-        /* Right-align: x = content right - total. Pokud by to přepsalo
-           předchozí obsah (shift záporný), necháme prvky hned vedle textu. */
-        ImGui::SameLine ();
-        float cur_x = ImGui::GetCursorPosX ();
-        float right_x = ImGui::GetWindowContentRegionMax ().x;
-        float target_x = right_x - total;
-        if ( target_x > cur_x ) ImGui::SetCursorPosX ( target_x );
-
-        ImGui::AlignTextToFramePadding ();
-        ImGui::TextUnformatted ( lbl );
-        ImGui::SameLine ( 0, gap );
-        ImGui::SetNextItemWidth ( combo_w );
-        const char *user_items[17] = {
-            "all",
-            "0", "1", "2", "3", "4", "5", "6", "7",
-            "8", "9", "10", "11", "12", "13", "14", "15"
-        };
-        int idx = ( data->filter_user < 0 ) ? 0 : ( data->filter_user + 1 );
-        if ( idx < 0 ) idx = 0;
-        if ( idx > 16 ) idx = 16;
-        if ( ImGui::Combo ( "##cpm_filter_user", &idx,
-                             user_items, IM_ARRAYSIZE ( user_items ) ) ) {
-            data->filter_user = ( idx == 0 ) ? -1 : ( idx - 1 );
-        }
-        if ( ImGui::IsItemHovered () ) {
-            ImGui::SetTooltip ( "%s",
-                _ ( "Filter directory by CP/M user area.\n"
-                    "Also drives target user for Put/Import and drag-and-drop.\n"
-                    "\n"
-                    "'all' shows every user;\n"
-                    "imports default to user 0;\n"
-                    "drops from CP/M sources preserve their source user." ) );
-        }
-    }
-
-    ImGui::Spacing ();
-    render_toolbar ( data, disc, is_dirty, cfg );
-    ImGui::Spacing ();
-
-    auto dnd_try_accept_rect = [&] ( const ImRect &rect, const char *id_str ) {
-        if ( owner_session_id == 0 ) return;
-        ImGuiID target_id = ImGui::GetID ( id_str );
-        if ( !ImGui::BeginDragDropTargetCustom ( rect, target_id ) ) return;
-        const ImGuiPayload *p =
-            ImGui::AcceptDragDropPayload ( DND_PAYLOAD_FILE );
-        if ( p && p->DataSize == (int) sizeof ( st_DND_FILE_PAYLOAD ) ) {
-            const st_DND_FILE_PAYLOAD *payload =
-                (const st_DND_FILE_PAYLOAD *) p->Data;
-            char err[256] = {0};
-            bool is_move = ImGui::GetIO ().KeyCtrl;
-            /* target_cpm_user: filter nastavený uživatelem (-1=all = auto).
-               Auto logika v dnd_handle_drop: src=CPM → zachovat source user,
-               jinak user 0. Explicitní filter (0-15) přepíše vše. */
-            en_MZDSK_RES r = dnd_handle_drop ( payload, owner_session_id,
-                                                is_move, cfg->dnd_dup_mode,
-                                                data->filter_user,
-                                                err, sizeof ( err ) );
-            if ( r != MZDSK_RES_OK ) fprintf ( stderr, "DnD failed: %s\n", err );
-        }
-        ImGui::EndDragDropTarget ();
-    };
-
-    if ( data->file_count == 0 ) {
-        ImVec2 empty_pos = ImGui::GetCursorScreenPos ();
-        ImGui::TextDisabled ( "%s", _ ( "Directory is empty." ) );
-        ImVec2 avail = ImGui::GetContentRegionAvail ();
-        if ( avail.y > 20.0f ) {
-            ImVec2 avail_max ( empty_pos.x + ImGui::GetContentRegionMax ().x,
-                               empty_pos.y + avail.y );
-            ImRect r ( empty_pos, avail_max );
-            dnd_try_accept_rect ( r, "##cpm_dnd_empty" );
-        }
-        return;
-    }
-
-    /* Zapamatuj si pozici před tabulkou pro drop-target rect. */
-    ImVec2 table_min = ImGui::GetCursorScreenPos ();
-
-    /* tabulka souborů */
-    ImGuiTableFlags flags = ImGuiTableFlags_Borders
-                          | ImGuiTableFlags_RowBg
-                          | ImGuiTableFlags_Resizable
-                          | ImGuiTableFlags_ScrollY
-                          | ImGuiTableFlags_SizingStretchProp;
-
-    if ( ImGui::BeginTable ( "cpm_dir", 7, flags ) ) {
-
-        ImGui::TableSetupScrollFreeze ( 0, 1 );
-        ImGui::TableSetupColumn ( "##sel",       ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize, 30.0f );
-        ImGui::TableSetupColumn ( _ ( "User" ),  ImGuiTableColumnFlags_WidthFixed, 50.0f );
-        ImGui::TableSetupColumn ( _ ( "Name" ),  ImGuiTableColumnFlags_WidthStretch );
-        ImGui::TableSetupColumn ( _ ( "Ext" ),   ImGuiTableColumnFlags_WidthFixed, 50.0f );
-        ImGui::TableSetupColumn ( _ ( "Size" ),  ImGuiTableColumnFlags_WidthFixed, 90.0f );
-        ImGui::TableSetupColumn ( _ ( "Attr" ),  ImGuiTableColumnFlags_WidthFixed, 60.0f );
-        ImGui::TableSetupColumn ( _ ( "Ext#" ),  ImGuiTableColumnFlags_WidthFixed, 50.0f );
-
-        /* záhlaví s Select All */
-        ImGui::TableNextRow ( ImGuiTableRowFlags_Headers );
-        ImGui::TableSetColumnIndex ( 0 );
-        ImGui::PushID ( "cpm_sel_all" );
-        int sel_count = count_selected ( data );
-        bool all_selected = ( sel_count == data->file_count && data->file_count > 0 );
-        if ( ImGui::Checkbox ( "##selall", &all_selected ) ) {
-            for ( int i = 0; i < data->file_count; i++ ) data->selected[i] = all_selected;
-        }
-        ImGui::PopID ();
-        for ( int col = 1; col < 7; col++ ) {
-            ImGui::TableSetColumnIndex ( col );
-            ImGui::TableHeader ( ImGui::TableGetColumnName ( col ) );
-        }
-
-        for ( int i = 0; i < data->file_count; i++ ) {
-            st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[i];
-
-            /* Filter user oblasti: -1 = all, 0-15 = jen daný user. */
-            if ( data->filter_user >= 0
-                 && f->user != (uint8_t) data->filter_user ) {
-                continue;
-            }
-
-            ImGui::TableNextRow ();
-
-            if ( data->selected[i] ) {
-                ImGui::TableSetBgColor ( ImGuiTableBgTarget_RowBg0, SELECTED_ROW_COLOR );
-                ImGui::TableSetBgColor ( ImGuiTableBgTarget_RowBg1, SELECTED_ROW_COLOR );
-            }
-
-            /* checkbox */
-            ImGui::TableNextColumn ();
-            char cb_id[16];
-            snprintf ( cb_id, sizeof ( cb_id ), "##ccb%d", i );
-            ImGui::Checkbox ( cb_id, &data->selected[i] );
-
-            /* user */
-            ImGui::TableNextColumn ();
-            ImGui::Text ( "%d", f->user );
-
-            /* název */
-            ImGui::TableNextColumn ();
-            char label[32];
-            snprintf ( label, sizeof ( label ), "%-8s##c%d", f->filename, i );
-            if ( ImGui::Selectable ( label, data->selected[i],
-                                     ImGuiSelectableFlags_SpanAllColumns
-                                     | ImGuiSelectableFlags_AllowOverlap ) ) {
-                data->selected[i] = !data->selected[i];
-                data->detail_index = data->selected[i] ? i : -1;
-            }
-            if ( owner_session_id != 0 && ImGui::BeginDragDropSource ( ImGuiDragDropFlags_None ) ) {
-                st_DND_FILE_PAYLOAD payload;
-                dnd_fill_payload ( &payload, owner_session_id, MZDSK_FS_CPM,
-                                    i, data->selected, data->file_count );
-                ImGui::SetDragDropPayload ( DND_PAYLOAD_FILE, &payload, sizeof ( payload ) );
-                const char *verb = ImGui::GetIO ().KeyCtrl ? _ ( "Move:" ) : _ ( "Copy:" );
-                if ( payload.count > 1 ) {
-                    ImGui::Text ( "%s %d %s", verb, payload.count, _ ( "files" ) );
-                } else {
-                    ImGui::Text ( "%s %s.%s", verb, f->filename, f->extension );
+                /* řádek jako celek: klik, dvojklik, kontextové menu, DnD zdroj */
+                const ImVec2 cell = ImGui::GetCursorScreenPos ();
+                const bool clicked = ImGui::Selectable ( "##row", false,
+                                                         PANEL_ROW_SELECTABLE_FLAGS
+                                                         | ImGuiSelectableFlags_AllowOverlap
+                                                         | ImGuiSelectableFlags_AllowDoubleClick,
+                                                         ImVec2 ( 0.0f, row_h ) );
+                if ( clicked ) {
+                    if ( !busy && ImGui::IsMouseDoubleClicked ( ImGuiMouseButton_Left ) ) {
+                        panel_dir_select_only ( &data->dir, data->selected, i );
+                        cpm_run_action ( PANEL_DIR_ACT_GET, data, cfg, keys );
+                    } else {
+                        panel_dir_imgui_row_click ( &data->dir, data->selected, i );
+                    }
                 }
-                ImGui::EndDragDropSource ();
+                if ( !busy ) {
+                    if ( ImGui::IsItemClicked ( ImGuiMouseButton_Right ) ) {
+                        panel_dir_context_click ( &data->dir, data->selected, i );
+                    }
+                    if ( ImGui::BeginPopupContextItem ( "##cpm_row_menu" ) ) {
+                        render_row_menu ( data, cfg, keys );
+                        ImGui::EndPopup ();
+                    }
+                }
+                if ( dnd_on && ImGui::BeginDragDropSource ( ImGuiDragDropFlags_None ) ) {
+                    st_DND_FILE_PAYLOAD payload;
+                    dnd_fill_payload ( &payload, owner_session_id, MZDSK_FS_CPM, i, data->selected, data->file_count );
+                    ImGui::SetDragDropPayload ( DND_PAYLOAD_FILE, &payload, sizeof ( payload ) );
+                    const char *verb = ImGui::GetIO ().KeyCtrl ? _ ( "Move:" ) : _ ( "Copy:" );
+                    if ( payload.count > 1 ) {
+                        ImGui::Text ( "%s %d %s", verb, payload.count, _ ( "files" ) );
+                    } else {
+                        ImGui::Text ( "%s %s.%s", verb, f->filename, f->extension );
+                    }
+                    ImGui::EndDragDropSource ();
+                }
+
+                /* zaškrtávátko přes řádek (AllowOverlap): přepne jen svůj řádek */
+                ImGui::SetCursorScreenPos ( cell );
+                bool cb = data->selected[i];
+                if ( ui_checkbox ( "##cb", &cb ) ) {
+                    panel_dir_click ( &data->dir, data->selected, i, PANEL_DIR_CLICK_CHECKBOX );
+                }
+
+                char buf[24];
+                ImGui::TableSetColumnIndex ( 1 );
+                snprintf ( buf, sizeof ( buf ), "%d", f->user );
+                ui_tool_cell_static ( buf, UI_COL_TEXT, true, true );
+                ImGui::TableSetColumnIndex ( 2 );
+                ui_tool_cell_static ( f->filename, UI_COL_TEXT, true, false );
+                ImGui::TableSetColumnIndex ( 3 );
+                ui_tool_cell_static ( f->extension, UI_COL_TEXT, true, false );
+                ImGui::TableSetColumnIndex ( 4 );
+                panel_cpm_size_text ( f->size, false, buf, (int) sizeof ( buf ) );
+                ui_tool_cell_static ( buf, UI_COL_TEXT, true, true );
+                ImGui::TableSetColumnIndex ( 5 );
+                format_attrs ( f, buf );
+                /* K10: "-S-" (R/O nebo SYS) jantarově jako dřív, ostatní vedlejší barvou */
+                ui_tool_cell_static ( buf, ( f->read_only || f->system ) ? UI_COL_AMBER : UI_COL_TEXT_SECONDARY, true,
+                                      false );
+                ImGui::TableSetColumnIndex ( 6 );
+                snprintf ( buf, sizeof ( buf ), "%d", f->extent_count );
+                ui_tool_cell_static ( buf, UI_COL_TEXT, true, true );
+                ImGui::PopID ();
             }
-
-            /* přípona */
-            ImGui::TableNextColumn ();
-            ImGui::Text ( "%s", f->extension );
-
-            /* velikost */
-            ImGui::TableNextColumn ();
-            if ( f->size >= 1024 ) {
-                ImGui::Text ( "%u KB", (unsigned) ( f->size / 1024 ) );
-            } else {
-                ImGui::Text ( "%u B", (unsigned) f->size );
-            }
-
-            /* atributy */
-            ImGui::TableNextColumn ();
-            char attrs[8];
-            format_attrs ( f, attrs );
-            if ( f->read_only || f->system ) {
-                ImGui::TextColored ( ImVec4 ( 1.0f, 0.7f, 0.3f, 1.0f ), "%s", attrs );
-            } else {
-                ImGui::TextDisabled ( "%s", attrs );
-            }
-
-            /* extenty */
-            ImGui::TableNextColumn ();
-            ImGui::Text ( "%d", f->extent_count );
+            ui_tool_table_end ();
         }
 
-        ImGui::EndTable ();
-    }
-
-    /* Drop target přes celou tabulku (BeginDragDropTargetCustom). */
-    ImVec2 table_max = ImGui::GetCursorScreenPos ();
-    float win_right = ImGui::GetWindowPos ().x + ImGui::GetWindowContentRegionMax ().x;
-    if ( table_max.y > table_min.y ) {
-        ImRect r ( table_min, ImVec2 ( win_right, table_max.y ) );
-        dnd_try_accept_rect ( r, "##cpm_dnd_table" );
-    }
-
-    /* detail */
-    if ( data->detail_index >= 0 && data->detail_index < data->file_count ) {
-        st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[data->detail_index];
-        char attrs[8];
-        format_attrs ( f, attrs );
-
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        ImGui::Text ( "%s: %s.%s", _ ( "File" ), f->filename, f->extension );
-        ImGui::Text ( "%s: %d", _ ( "User" ), f->user );
-        ImGui::Text ( "%s: %u B (%u KB)", _ ( "Size" ), (unsigned) f->size, (unsigned) ( f->size / 1024 ) );
-        ImGui::Text ( "%s: %s", _ ( "Attributes" ), attrs );
-        ImGui::Text ( "%s: %d", _ ( "Extents" ), f->extent_count );
-    }
-}
-
-
-/* =========================================================================
- * Alloc Map tab - rendering
- * ========================================================================= */
-
-/**
- * @brief Vykreslí DPB parametry jako tabulku.
- *
- * Zobrazuje primární a odvozené parametry Disk Parameter Blocku.
- *
- * @param dpb Disk Parameter Block.
- */
-static void render_dpb_info ( const st_MZDSK_CPM_DPB *dpb, const char *preset_name )
-{
-    ImGui::SeparatorText ( _ ( "Disk Parameter Block (DPB)" ) );
-
-    ImGui::Text ( "%s: %s", _ ( "Preset" ), preset_name );
-    ImGui::Spacing ();
-
-    ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
-                          | ImGuiTableFlags_SizingFixedFit;
-
-    if ( ImGui::BeginTable ( "##dpb_table", 4, flags ) ) {
-        ImGui::TableSetupColumn ( _ ( "Parameter" ), ImGuiTableColumnFlags_WidthFixed, 100.0f );
-        ImGui::TableSetupColumn ( _ ( "Value" ),     ImGuiTableColumnFlags_WidthFixed, 80.0f );
-        ImGui::TableSetupColumn ( _ ( "Parameter" ), ImGuiTableColumnFlags_WidthFixed, 100.0f );
-        ImGui::TableSetupColumn ( _ ( "Value" ),     ImGuiTableColumnFlags_WidthFixed, 80.0f );
-        ImGui::TableHeadersRow ();
-
-        /* řádek 1: SPT, Block size */
-        ImGui::TableNextRow ();
-        ImGui::TableNextColumn (); ImGui::Text ( "SPT" );
-        ImGui::TableNextColumn (); ImGui::Text ( "%u", dpb->spt );
-        ImGui::TableNextColumn (); ImGui::Text ( "%s", _ ( "Block size" ) );
-        ImGui::TableNextColumn (); ImGui::Text ( "%u B", dpb->block_size );
-
-        /* řádek 2: BSH, DSM */
-        ImGui::TableNextRow ();
-        ImGui::TableNextColumn (); ImGui::Text ( "BSH" );
-        ImGui::TableNextColumn (); ImGui::Text ( "%u", dpb->bsh );
-        ImGui::TableNextColumn (); ImGui::Text ( "DSM" );
-        ImGui::TableNextColumn (); ImGui::Text ( "%u", dpb->dsm );
-
-        /* řádek 3: BLM, DRM */
-        ImGui::TableNextRow ();
-        ImGui::TableNextColumn (); ImGui::Text ( "BLM" );
-        ImGui::TableNextColumn (); ImGui::Text ( "%u", dpb->blm );
-        ImGui::TableNextColumn (); ImGui::Text ( "DRM" );
-        ImGui::TableNextColumn (); ImGui::Text ( "%u", dpb->drm );
-
-        /* řádek 4: EXM, AL0/AL1 */
-        ImGui::TableNextRow ();
-        ImGui::TableNextColumn (); ImGui::Text ( "EXM" );
-        ImGui::TableNextColumn (); ImGui::Text ( "%u", dpb->exm );
-        ImGui::TableNextColumn (); ImGui::Text ( "AL0 / AL1" );
-        ImGui::TableNextColumn (); ImGui::Text ( "0x%02X / 0x%02X", dpb->al0, dpb->al1 );
-
-        /* řádek 5: OFF, CKS */
-        ImGui::TableNextRow ();
-        ImGui::TableNextColumn (); ImGui::Text ( "OFF" );
-        ImGui::TableNextColumn (); ImGui::Text ( "%u", dpb->off );
-        ImGui::TableNextColumn (); ImGui::Text ( "CKS" );
-        ImGui::TableNextColumn (); ImGui::Text ( "%u", dpb->cks );
-
-        /* řádek 6: Kapacita, Dir bloky */
-        ImGui::TableNextRow ();
-        ImGui::TableNextColumn (); ImGui::Text ( "%s", _ ( "Capacity" ) );
-        ImGui::TableNextColumn (); ImGui::Text ( "%u KB", ( (unsigned) dpb->dsm + 1 ) * dpb->block_size / 1024 );
-        ImGui::TableNextColumn (); ImGui::Text ( "%s", _ ( "Dir blocks" ) );
-        ImGui::TableNextColumn (); ImGui::Text ( "%d", count_dir_blocks ( dpb ) );
-
-        ImGui::EndTable ();
-    }
-}
-
-
-/**
- * @brief Vykreslí řádek se statistikou obsazení directory slotů.
- *
- * Zobrazí total (konfigurační počet z DRM+1), used (user 0-15),
- * free (user == 0xE5) a blocked (ostatní user bajty - BDOS je drží
- * jako obsazené, ale výpis je neukazuje).
- *
- * @param data Datový model s naplněnou dir_stats.
- */
-static void render_dir_stats ( const st_PANEL_CPM_DATA *data )
-{
-    if ( !data->dir_stats_loaded ) return;
-
-    const st_MZDSK_CPM_DIR_STATS *ds = &data->dir_stats;
-
-    ImGui::SeparatorText ( _ ( "Directory slots" ) );
-    ImGui::Text ( "%s: %u", _ ( "Total" ), ds->total );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "%s: %u", _ ( "Used" ), ds->used );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "%s: %u", _ ( "Free" ), ds->free );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "%s: %u", _ ( "Blocked" ), ds->blocked );
-    if ( ImGui::IsItemHovered () ) {
-        ImGui::SetTooltip ( "%s", _ (
-            "Allocated directory slots with user > 15 (outside the\n"
-            "displayable CP/M 2.2 user areas 0-15). BDOS treats them\n"
-            "as occupied but the SEARCH loop matches only the active\n"
-            "USRCODE (0-15), so they never appear in directory\n"
-            "listings." ) );
-    }
-}
-
-
-/**
- * @brief Vykreslí řádek se statistikami alloc mapy.
- *
- * @param data Datový model s alloc_map.
- */
-static void render_alloc_stats ( const st_PANEL_CPM_DATA *data )
-{
-    const st_MZDSK_CPM_ALLOC_MAP *am = &data->alloc_map;
-    int dir_blocks = count_dir_blocks ( &data->dpb );
-
-    ImGui::SeparatorText ( _ ( "Blocks" ) );
-    ImGui::Text ( "%s: %u", _ ( "Total" ), am->total_blocks );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "%s: %u (%u KB)", _ ( "Used" ), am->used_blocks,
-                  (unsigned) am->used_blocks * data->dpb.block_size / 1024 );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "%s: %u (%u KB)", _ ( "Free" ), am->free_blocks,
-                  (unsigned) am->free_blocks * data->dpb.block_size / 1024 );
-    ImGui::SameLine ( 0, 20 );
-    ImGui::Text ( "%s: %d", _ ( "Dir" ), dir_blocks );
-}
-
-
-/**
- * @brief Vykreslí disk layout pruh pro CP/M.
- *
- * Zobrazuje proporcionální segmenty: Boot Track, System Tracks, Dir, File Data, Free.
- *
- * @param data Datový model.
- */
-static void render_alloc_layout ( const st_PANEL_CPM_DATA *data )
-{
-    ImGui::SeparatorText ( _ ( "Disk Layout" ) );
-
-    /* definice segmentů */
-    struct {
-        const char *label;
-        uint32_t blocks;
-        ImU32 color;
-    } segs[5];
-    int seg_count = 0;
-
-    int dir_blocks = count_dir_blocks ( &data->dpb );
-    uint16_t total = data->alloc_map.total_blocks;
-    uint16_t file_blocks = data->alloc_map.used_blocks - (uint16_t) dir_blocks;
-
-    /* Boot + System tracks (OFF stop = nepoužité CP/M) */
-    if ( data->dpb.off > 0 ) {
-        segs[seg_count].label = _ ( "System Tracks" );
-        segs[seg_count].blocks = data->dpb.off;
-        segs[seg_count].color = COL_SYSTEM;
-        seg_count++;
-    }
-
-    /* Directory */
-    segs[seg_count].label = "Dir";
-    segs[seg_count].blocks = (uint32_t) dir_blocks;
-    segs[seg_count].color = COL_DIR;
-    seg_count++;
-
-    /* File Data */
-    if ( file_blocks > 0 ) {
-        segs[seg_count].label = _ ( "File Data" );
-        segs[seg_count].blocks = file_blocks;
-        segs[seg_count].color = IM_COL32 ( 76, 175, 80, 255 ); /* zelená */
-        seg_count++;
-    }
-
-    /* Free */
-    if ( data->alloc_map.free_blocks > 0 ) {
-        segs[seg_count].label = _ ( "Free" );
-        segs[seg_count].blocks = data->alloc_map.free_blocks;
-        segs[seg_count].color = COL_FREE;
-        seg_count++;
-    }
-
-    /* celkový počet pro proporce (bloky + system tracks jako "logické bloky") */
-    uint32_t bar_total = total + data->dpb.off;
-
-    /* dvouprůchodový výpočet šířek */
-    ImVec2 avail = ImGui::GetContentRegionAvail ();
-    float bar_width = avail.x;
-    if ( bar_width < 100.0f ) bar_width = 100.0f;
-
-    float widths[5];
-    float reserved_width = 0.0f;
-    float remaining_blocks = 0.0f;
-
-    for ( int i = 0; i < seg_count; i++ ) {
-        float w = ( (float) segs[i].blocks / (float) bar_total ) * bar_width;
-        if ( w < ALLOC_LAYOUT_MIN_SEGMENT_WIDTH ) {
-            widths[i] = ALLOC_LAYOUT_MIN_SEGMENT_WIDTH;
-            reserved_width += ALLOC_LAYOUT_MIN_SEGMENT_WIDTH;
-        } else {
-            widths[i] = 0.0f;
-            remaining_blocks += (float) segs[i].blocks;
-        }
-    }
-
-    float remaining_width = bar_width - reserved_width;
-    if ( remaining_width < 0.0f ) remaining_width = 0.0f;
-
-    for ( int i = 0; i < seg_count; i++ ) {
-        if ( widths[i] == 0.0f && remaining_blocks > 0.0f ) {
-            widths[i] = ( (float) segs[i].blocks / remaining_blocks ) * remaining_width;
-        }
-    }
-
-    /* vykreslení pruhu */
-    ImVec2 origin = ImGui::GetCursorScreenPos ();
-    ImDrawList *dl = ImGui::GetWindowDrawList ();
-    ImVec2 mouse = ImGui::GetMousePos ();
-    int hovered_seg = -1;
-    float x = origin.x;
-
-    for ( int i = 0; i < seg_count; i++ ) {
-        float w = widths[i];
-        ImVec2 p0 = ImVec2 ( x, origin.y );
-        ImVec2 p1 = ImVec2 ( x + w, origin.y + ALLOC_LAYOUT_BAR_HEIGHT );
-
-        dl->AddRectFilled ( p0, p1, segs[i].color );
-
-        if ( i > 0 ) {
-            dl->AddLine ( ImVec2 ( x, origin.y ), ImVec2 ( x, origin.y + ALLOC_LAYOUT_BAR_HEIGHT ),
-                          IM_COL32 ( 20, 20, 20, 255 ), 1.0f );
-        }
-
-        ImVec2 text_size = ImGui::CalcTextSize ( segs[i].label );
-        if ( text_size.x + 4.0f < w ) {
-            float tx = x + ( w - text_size.x ) * 0.5f;
-            float ty = origin.y + ( ALLOC_LAYOUT_BAR_HEIGHT - text_size.y ) * 0.5f;
-            dl->AddText ( ImVec2 ( tx, ty ), IM_COL32 ( 255, 255, 255, 220 ), segs[i].label );
-        }
-
-        if ( mouse.x >= p0.x && mouse.x < p1.x && mouse.y >= p0.y && mouse.y < p1.y ) {
-            hovered_seg = i;
-            dl->AddRect ( p0, p1, IM_COL32 ( 255, 255, 255, 200 ) );
-        }
-
-        x += w;
-    }
-
-    dl->AddRect ( origin, ImVec2 ( origin.x + bar_width, origin.y + ALLOC_LAYOUT_BAR_HEIGHT ),
-                  IM_COL32 ( 80, 80, 80, 255 ) );
-
-    ImGui::Dummy ( ImVec2 ( bar_width, ALLOC_LAYOUT_BAR_HEIGHT ) );
-
-    if ( hovered_seg >= 0 ) {
-        ImGui::BeginTooltip ();
-        ImGui::Text ( "%s", segs[hovered_seg].label );
-        ImGui::Text ( "%u %s (%u KB)", segs[hovered_seg].blocks,
-                      _ ( "blocks" ), (unsigned) segs[hovered_seg].blocks * data->dpb.block_size / 1024 );
-        ImGui::EndTooltip ();
-    }
-
-    /* legenda pod pruhem */
-    ImGui::Spacing ();
-    for ( int i = 0; i < seg_count; i++ ) {
-        ImVec2 pos = ImGui::GetCursorScreenPos ();
-        dl = ImGui::GetWindowDrawList ();
-        dl->AddRectFilled ( pos, ImVec2 ( pos.x + 16, pos.y + 16 ), segs[i].color );
-        ImGui::Dummy ( ImVec2 ( 18, 18 ) );
-        ImGui::SameLine ();
-        ImGui::Text ( "%s: %u (%.1f%%)", segs[i].label, segs[i].blocks,
-                      100.0f * (float) segs[i].blocks / (float) bar_total );
-        ImGui::SameLine ( 0, 20 );
-    }
-    ImGui::NewLine ();
-}
-
-
-/**
- * @brief Vykreslí legendu souborů a strukturálních typů.
- *
- * Pro každý soubor zobrazí barevný čtvereček s "NAME.EXT (N blk)".
- * Pod soubory zobrazí strukturální typy (Dir, Free).
- *
- * @param data Datový model.
- */
-static void render_alloc_legend ( const st_PANEL_CPM_DATA *data )
-{
-    ImGui::SeparatorText ( _ ( "Legend" ) );
-
-    ImDrawList *dl = ImGui::GetWindowDrawList ();
-    g_cpm_legend_sel = -1;
-
-    /* soubory jako klikací linky */
-    for ( int i = 0; i < data->file_count; i++ ) {
-        const st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[i];
-
-        /* spočítat bloky tohoto souboru */
-        int blk_count = 0;
-        uint16_t total = data->alloc_map.total_blocks;
-        for ( uint16_t b = 0; b < total; b++ ) {
-            if ( data->block_owner[b] == (uint16_t) i ) blk_count++;
-        }
-
-        ImVec2 pos = ImGui::GetCursorScreenPos ();
-        dl = ImGui::GetWindowDrawList ();
-        ImU32 col = file_index_color ( i );
-
-        dl->AddRectFilled ( pos, ImVec2 ( pos.x + 16, pos.y + 16 ), col );
-        ImGui::Dummy ( ImVec2 ( 18, 18 ) );
-        ImGui::SameLine ();
-
-        /* jméno souboru jako link */
-        char fn[16];
-        format_fullname ( f, fn, sizeof ( fn ) );
-        char label[32];
-        snprintf ( label, sizeof ( label ), "%s (%d blk)", fn, blk_count );
-
-        ImVec4 link_col = ImVec4 ( 0.4f, 0.7f, 1.0f, 1.0f );
-        ImGui::TextColored ( link_col, "%s", label );
-
-        bool hovered = ImGui::IsItemHovered ();
-        bool held = hovered && ImGui::IsMouseDown ( 0 );
-
-        /* podtržení při hoveru */
-        if ( hovered ) {
-            ImVec2 tmin = ImGui::GetItemRectMin ();
-            ImVec2 tmax = ImGui::GetItemRectMax ();
-            dl->AddLine ( ImVec2 ( tmin.x, tmax.y ), tmax,
-                          ImGui::GetColorU32 ( link_col ) );
-        }
-
-        /* stisknuté tlačítko - zvýraznit bloky */
-        if ( held ) {
-            g_cpm_legend_sel = i;
-            dl->AddRect ( pos, ImVec2 ( pos.x + 16, pos.y + 16 ),
-                          IM_COL32 ( 255, 255, 255, 255 ), 0.0f, 0, 2.0f );
-        }
-
-        ImGui::SameLine ( 0, 16 );
-    }
-
-    if ( data->file_count > 0 ) ImGui::NewLine ();
-
-    /* strukturální typy */
-    int dir_blocks = count_dir_blocks ( &data->dpb );
-
-    struct { const char *label; ImU32 color; int count; } types[] = {
-        { "Dir",          COL_DIR,  dir_blocks },
-        { _ ( "Free" ),   COL_FREE, (int) data->alloc_map.free_blocks },
-    };
-
-    for ( int i = 0; i < 2; i++ ) {
-        if ( types[i].count == 0 ) continue;
-        ImVec2 pos = ImGui::GetCursorScreenPos ();
-        dl = ImGui::GetWindowDrawList ();
-        dl->AddRectFilled ( pos, ImVec2 ( pos.x + 16, pos.y + 16 ), types[i].color );
-        ImGui::Dummy ( ImVec2 ( 18, 18 ) );
-        ImGui::SameLine ();
-        ImGui::Text ( "%s: %d", types[i].label, types[i].count );
-        ImGui::SameLine ( 0, 16 );
-    }
-    ImGui::NewLine ();
-}
-
-
-/**
- * @brief Vykreslí blokovou mřížku alloc mapy s per-file barvami a hover tooltipem.
- *
- * Každý blok je malý obdélník obarvený podle vlastníka.
- * Hover tooltip zobrazuje: blok#, typ (Dir/Free/soubor), jméno souboru.
- *
- * @param data Datový model s block_owner[] a alloc_map.
- */
-static void render_alloc_grid ( const st_PANEL_CPM_DATA *data )
-{
-    ImGui::SeparatorText ( _ ( "CP/M Block Map" ) );
-
-    uint16_t total = data->alloc_map.total_blocks;
-
-    ImVec2 avail = ImGui::GetContentRegionAvail ();
-    if ( !ImGui::BeginChild ( "##cpm_alloc_grid", avail, ImGuiChildFlags_None,
-                              ImGuiWindowFlags_HorizontalScrollbar ) ) {
-        ImGui::EndChild ();
-        return;
-    }
-
-    avail = ImGui::GetContentRegionAvail ();
-    float step = ALLOC_CELL_SIZE + ALLOC_CELL_GAP;
-    int cols = (int) ( avail.x / step );
-    if ( cols < 1 ) cols = 1;
-
-    ImVec2 origin = ImGui::GetCursorScreenPos ();
-    ImDrawList *dl = ImGui::GetWindowDrawList ();
-    ImVec2 mouse = ImGui::GetMousePos ();
-    int hovered_block = -1;
-
-    for ( int i = 0; i < total; i++ ) {
-        int col = i % cols;
-        int row = i / cols;
-
-        ImVec2 p0 = ImVec2 ( origin.x + col * step, origin.y + row * step );
-        ImVec2 p1 = ImVec2 ( p0.x + ALLOC_CELL_SIZE, p0.y + ALLOC_CELL_SIZE );
-
-        ImU32 color = block_color ( data->block_owner[i] );
-
-        /* ztlumit bloky nepatřící zvýrazněnému souboru */
-        if ( g_cpm_legend_sel >= 0 ) {
-            if ( data->block_owner[i] == (uint16_t) g_cpm_legend_sel ) {
-                dl->AddRectFilled ( p0, p1, color );
-                dl->AddRect ( p0, p1, IM_COL32 ( 255, 255, 255, 200 ) );
-            } else {
-                dl->AddRectFilled ( p0, p1, ( color & 0x00FFFFFF ) | 0x40000000 );
-            }
-        } else {
-            dl->AddRectFilled ( p0, p1, color );
-        }
-
-        if ( mouse.x >= p0.x && mouse.x < p1.x && mouse.y >= p0.y && mouse.y < p1.y ) {
-            hovered_block = i;
-            if ( g_cpm_legend_sel < 0 ) {
-                dl->AddRect ( p0, p1, IM_COL32 ( 255, 255, 255, 200 ) );
+        if ( !any ) {
+            if ( data->file_count == 0 ) {
+                ImGui::BeginDisabled ( busy );
+                if ( ui_empty_state_ex ( ICON_LC_FOLDER_OPEN, _ ( "Directory is empty" ),
+                                         _ ( "Use Put or drop files here from another disk window." ),
+                                         _L ( "Put##cpm_empty_put" ), ICON_LC_UPLOAD ) && !busy ) {
+                    cpm_run_action ( PANEL_DIR_ACT_PUT, data, cfg, keys );
+                }
+                ImGui::EndDisabled ();
+            } else if ( ui_empty_state_ex ( ICON_LC_SEARCH, _ ( "No files match the filter" ),
+                                            _ ( "Clear the filter or choose another user." ),
+                                            _L ( "Clear Filter##cpm_clear" ), ICON_LC_X ) ) {
+                /* K12: vymaže text filtru i filtr usera */
+                data->dir.filter[0] = '\0';
+                data->filter_user = -1;
+                panel_cpm_dir_update ( data );
             }
         }
     }
-
-    int total_rows = ( total + cols - 1 ) / cols;
-    ImGui::Dummy ( ImVec2 ( avail.x, total_rows * step ) );
-
-    /* tooltip */
-    if ( hovered_block >= 0 ) {
-        uint16_t owner = data->block_owner[hovered_block];
-
-        ImGui::BeginTooltip ();
-        ImGui::Text ( "Block %d", hovered_block );
-
-        if ( owner == PANEL_CPM_BLOCK_DIR ) {
-            ImGui::Text ( "Directory" );
-        } else if ( owner == PANEL_CPM_BLOCK_FREE ) {
-            ImGui::Text ( "%s", _ ( "Free" ) );
-        } else if ( owner < data->file_count ) {
-            char fn[16];
-            format_fullname ( &data->files[owner], fn, sizeof ( fn ) );
-            ImGui::Text ( "%s: %s (user %d)", _ ( "File" ), fn, data->files[owner].user );
-        }
-
-        ImGui::EndTooltip ();
-    }
-
     ImGui::EndChild ();
-}
 
-
-/**
- * @brief Vykreslí obsah Alloc Map tabu.
- *
- * Zobrazuje DPB parametry, statistiky, disk layout pruh,
- * legendu per-file + strukturální a blokovou mřížku.
- *
- * @param data Datový model.
- */
-static void render_alloc_map_tab ( const st_PANEL_CPM_DATA *data )
-{
-    if ( !data->alloc_loaded ) {
-        ImGui::TextDisabled ( "%s", _ ( "Allocation map not available." ) );
-        return;
+    /* drop cíl přes celou plochu tabulky (i prázdnou) */
+    if ( dnd_on ) {
+        const ImRect area ( body, ImVec2 ( body.x + table_w, body.y + table_h ) );
+        if ( ImGui::BeginDragDropTargetCustom ( area, ImGui::GetID ( "##cpm_dnd_area" ) ) ) {
+            const ImGuiPayload *p = ImGui::AcceptDragDropPayload ( DND_PAYLOAD_FILE );
+            if ( p && p->DataSize == (int) sizeof ( st_DND_FILE_PAYLOAD ) ) {
+                const st_DND_FILE_PAYLOAD *payload = (const st_DND_FILE_PAYLOAD *) p->Data;
+                char err[256] = { 0 };
+                const bool is_move = ImGui::GetIO ().KeyCtrl;
+                /* cílový user: filtr (-1 = auto: zdroj CP/M zachová usera, jinak 0) */
+                const en_MZDSK_RES r = dnd_handle_drop ( payload, owner_session_id, is_move, cfg->dnd_dup_mode,
+                                                         data->filter_user, err, sizeof ( err ) );
+                if ( r != MZDSK_RES_OK ) fprintf ( stderr, "DnD failed: %s\n", err );
+                /* drop mohl znovu načíst panely session (mzdisk_session_reload_panels()); viditelnost
+                 * a invariant výběru musí platit už ve zbytku tohoto snímku (M2) */
+                panel_cpm_dir_update ( data );
+            }
+            ImGui::EndDragDropTarget ();
+        }
     }
 
-    render_dpb_info ( &data->dpb, data->preset_name );
-    ImGui::Spacing ();
-    render_alloc_stats ( data );
-    ImGui::Spacing ();
-    render_dir_stats ( data );
-    ImGui::Spacing ();
-    render_alloc_layout ( data );
-    ImGui::Spacing ();
-    render_alloc_legend ( data );
-    ImGui::Spacing ();
-    render_alloc_grid ( data );
+    /* souhrnný řádek pod tabulkou (šířka tabulky) */
+    ImGui::SetCursorScreenPos ( ImVec2 ( body.x, body.y + table_h ) );
+    ImGui::BeginChild ( "##cpm_summary", ImVec2 ( table_w, summary_h ), ImGuiChildFlags_None,
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse );
+    {
+        char info[64];
+        snprintf ( info, sizeof ( info ), _ ( "Preset %s" ), data->preset_name );
+        panel_dir_imgui_summary ( count_selected ( data ), info );
+    }
+    ImGui::EndChild ();
+
+    /* sloupec detailu vpravo, od horní hrany tabulky k souhrnnému řádku */
+    if ( shown ) {
+        ImGui::SetCursorScreenPos ( ImVec2 ( body.x + table_w + ui_px ( PANEL_DIR_DETAIL_GAP ), body.y ) );
+        if ( panel_dir_imgui_detail_begin ( "##cpm_detail" ) ) {
+            ImGui::BeginDisabled ( busy );
+            const int n = count_selected ( data );
+            const int single = panel_dir_single_selected ( &data->dir, data->selected );
+            if ( single >= 0 ) {
+                render_detail_single ( data, disc, is_dirty, single );
+            } else if ( n > 1 ) {
+                render_detail_multi ( data, n );
+            } else {
+                panel_dir_imgui_detail_empty ();
+            }
+            ImGui::EndDisabled ();
+        }
+        panel_dir_imgui_detail_end ();
+    }
+
+    ui_layout_pop ();
+
+    /* klávesy adresáře: jen ve fokusovaném okně bez aktivního prvku, mimo modál a popup */
+    switch ( panel_dir_imgui_key ( busy ) ) {
+        case PANEL_DIR_KEY_DELETE:
+            cpm_run_action ( PANEL_DIR_ACT_DELETE, data, cfg, keys );
+            break;
+        case PANEL_DIR_KEY_RENAME:
+            cpm_run_action ( PANEL_DIR_ACT_RENAME, data, cfg, keys );
+            break;
+        case PANEL_DIR_KEY_SELECT_ALL:
+            panel_dir_select_all ( &data->dir, data->selected, true );
+            break;
+        default:
+            break;
+    }
 }
 
 
 /* =========================================================================
- * Bulk Get / Get MZF export s podporou ASK módu
+ * Get a Get MZF
  * ========================================================================= */
 
-/**
- * @brief Provede skutečný zápis jednoho souboru v bulk exportu.
- *
- * Volá se až po vyřešení kolize (dirpath + fname + dedup → filepath).
- * Po chybě připojí hlášku do bulk->errors. Úspěchy/neúspěchy inkrementuje
- * v bulk->ok_count / bulk->failed_count.
- */
-static void bulk_get_do_export ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
-                                  int file_idx, const char *filepath )
+/** @brief Odkud a jak Get čte; platí jen během snímku. */
+struct st_CPM_GET_CTX {
+    st_PANEL_CPM_DATA *data;                /**< Model panelu. */
+    st_MZDSK_DISC *disc;                    /**< Otevřený disk. */
+    uint64_t session_id;                    /**< Okno panelu. */
+    mzdisk_target_check_cb check;           /**< Kontrola cíle; NULL = bez kontroly. */
+    bool mzf;                               /**< true = MZF, false = surová data. */
+    const st_PANEL_CPM_MZF_EXPORT *opts;    /**< Volby MZF; jen při `mzf`. */
+};
+
+
+/** @brief Jméno cílového souboru: "NAME.EXT", u MZF s příponou ".mzf" (panel_bulk_get_name_cb). */
+static void cpm_get_name ( void *ctx, int idx, char *out, int size )
 {
-    st_PANEL_CPM_BULK_GET *b = &data->bulk_get;
-    const st_MZDSK_CPM_FILE_INFO_EX *file = &data->files[ file_idx ];
+    const st_CPM_GET_CTX *c = (const st_CPM_GET_CTX *) ctx;
+    char fname[16];
+    format_fullname ( &c->data->files[idx], fname, sizeof ( fname ) );
+    snprintf ( out, (size_t) size, "%s%s", fname, c->mzf ? ".mzf" : "" );
+}
 
-    en_MZDSK_RES gr;
-    if ( b->is_mzf ) {
-        gr = panel_cpm_get_file_mzf_ex ( disc, &data->dpb, file, filepath, &b->mzf_opts );
-    } else if ( b->shared_buf ) {
-        gr = panel_cpm_get_file_with_buffer ( disc, &data->dpb, file,
-                                                filepath, b->shared_buf, b->shared_buf_size );
-    } else {
-        gr = panel_cpm_get_file ( disc, &data->dpb, file, filepath );
-    }
 
-    if ( gr == MZDSK_RES_OK ) {
-        b->ok_count++;
-    } else {
-        b->failed_count++;
-        char fname[16];
-        format_fullname ( file, fname, sizeof ( fname ) );
-        const char *suffix = b->is_mzf ? ".mzf" : "";
-        int n = snprintf ( b->errors + b->err_len, sizeof ( b->errors ) - b->err_len,
-                           "%s%s: %s\n", fname, suffix, mzdsk_get_error ( gr ) );
-        if ( n > 0 ) b->err_len += n;
-    }
+/** @brief Zapíše soubor do počítače; cíl už ověřil panel_bulk_get_one() (panel_bulk_get_write_cb). */
+static const char *cpm_get_write ( void *ctx, int idx, const char *path )
+{
+    st_CPM_GET_CTX *c = (st_CPM_GET_CTX *) ctx;
+
+    const st_MZDSK_CPM_FILE_INFO_EX *file = &c->data->files[idx];
+    const st_PANEL_CPM_BULK_GET *b = &c->data->bulk_get;
+    en_MZDSK_RES res;
+    if ( c->mzf ) res = panel_cpm_get_file_mzf_ex ( c->disc, &c->data->dpb, file, path, c->opts );
+    else if ( b->shared_buf )
+        res = panel_cpm_get_file_with_buffer ( c->disc, &c->data->dpb, file, path, b->shared_buf, b->shared_buf_size );
+    else res = panel_cpm_get_file ( c->disc, &c->data->dpb, file, path );
+    return ( res == MZDSK_RES_OK ) ? NULL : mzdisk_dlg_res_reason ( res );
 }
 
 
 /**
- * @brief Pokračuje v bulk Get exportu dokud nenarazí na ASK konflikt nebo nedokončí.
- *
- * Iteruje přes `data->selected[]` od `bulk_get.next_idx`. Pro každý vybraný
- * soubor sestaví cílovou cestu a vyřeší kolizi dle `override_mode`
- * (priorita) nebo `cfg->export_dup_mode`. Při ASK + kolizi nastaví
- * `ask_pending` a vrátí se - render pak zobrazí popup a po rozhodnutí
- * zavolá tuto funkci znovu.
- *
- * @return true pokud bulk je dokončený; false pokud čeká na ASK.
+ * @brief Zdroj hromadného Get nad adresářem panelu.
+ * @param c   Kontext (musí přežít použití zdroje).
+ * @param cfg Konfigurace (režim existujícího souboru).
+ * @return Naplněný zdroj.
  */
-static bool bulk_get_resume ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
-                               st_MZDISK_CONFIG *cfg )
+static st_PANEL_BULK_GET_SRC cpm_get_src ( st_CPM_GET_CTX *c, const st_MZDISK_CONFIG *cfg )
 {
-    st_PANEL_CPM_BULK_GET *b = &data->bulk_get;
-
-    for ( int i = b->next_idx; i < data->file_count; i++ ) {
-        if ( !data->selected[i] ) continue;
-
-        char fname[16];
-        format_fullname ( &data->files[i], fname, sizeof ( fname ) );
-        /* filepath > dirpath (2048) + fname (16) + ".mzf" (4) + 2; větší
-           buffer potlačuje -Wformat-truncation warning a zabrání ořezu. */
-        char filepath[2048 + 32];
-        snprintf ( filepath, sizeof ( filepath ), "%s/%s%s",
-                   b->dirpath, fname, b->is_mzf ? ".mzf" : "" );
-
-        int effective_mode = ( b->override_mode >= 0 )
-                           ? b->override_mode : cfg->export_dup_mode;
-
-        if ( effective_mode == MZDSK_EXPORT_DUP_ASK ) {
-            /* ASK: pokud cíl existuje, uložit stav a vyskočit. Render
-               zobrazí popup "File already exists: X" s tlačítky
-               Overwrite/Rename/Skip + Apply to all. */
-            FILE *f = fopen ( filepath, "rb" );
-            if ( f ) {
-                fclose ( f );
-                b->conflict_idx = i;
-                strncpy ( b->conflict_path, filepath, sizeof ( b->conflict_path ) - 1 );
-                b->conflict_path[ sizeof ( b->conflict_path ) - 1 ] = '\0';
-                b->ask_pending = true;
-                b->next_idx = i; /* popup tento soubor ještě zpracuje */
-                return false;
-            }
-            /* Cíl neexistuje - export přímo. */
-            bulk_get_do_export ( data, disc, i, filepath );
-        } else {
-            /* Non-ASK: standardní resolve (rename / skip / overwrite). */
-            int r = mzdisk_config_resolve_export_dup ( filepath, sizeof ( filepath ), effective_mode );
-            if ( r == 0 ) {
-                bulk_get_do_export ( data, disc, i, filepath );
-            } else if ( r == 1 ) {
-                /* skip - no op */
-            } else {
-                /* Chyba resolve (buffer overflow při rename) - zaznamenat. */
-                b->failed_count++;
-                int n = snprintf ( b->errors + b->err_len, sizeof ( b->errors ) - b->err_len,
-                                   "%s: dup resolve failed\n", fname );
-                if ( n > 0 ) b->err_len += n;
-            }
-        }
-    }
-
-    b->next_idx = data->file_count;
-    return true;
+    return { c->data->file_count, c->data->selected, cfg->export_dup_mode, cpm_get_name, cpm_get_write, c,
+             c->check, c->session_id };
 }
 
 
 /**
- * @brief Dokončí bulk export - sestaví summary do data->error_msg a uvolní shared_buf.
+ * @brief Ukončí hromadný Get: chyby do modálu panelu, uvolní sdílený buffer.
+ * @param data Model panelu.
  */
-static void bulk_get_finish ( st_PANEL_CPM_DATA *data )
+static void cpm_bulk_get_finish ( st_PANEL_CPM_DATA *data )
 {
     st_PANEL_CPM_BULK_GET *b = &data->bulk_get;
-    if ( b->failed_count > 0 ) {
-        /* Summary buffer je záměrně větší, aby se do něj bez warningu
-           vešel prefix + plná errors[2048]. Finální strncpy do
-           data->error_msg[2048] případný přesah ořízne. */
-        char summary[ sizeof ( data->error_msg ) + 64 ];
-        snprintf ( summary, sizeof ( summary ),
-                   "%s: %d OK, %d failed:\n%s",
-                   b->is_mzf ? _ ( "Export MZF" ) : _ ( "Export" ),
-                   b->ok_count, b->failed_count, b->errors );
-        strncpy ( data->error_msg, summary, sizeof ( data->error_msg ) - 1 );
-        data->error_msg[ sizeof ( data->error_msg ) - 1 ] = '\0';
+    if ( panel_bulk_get_finish ( &b->run, b->is_mzf ? _ ( "Export MZF" ) : _ ( "Export" ), data->error_msg,
+                                 (int) sizeof ( data->error_msg ) ) > 0 ) {
         data->has_error = true;
-        fprintf ( stderr, "CP/M %s: %d file(s) OK, %d failed:\n%s",
-                  b->is_mzf ? "Get MZF" : "Get",
-                  b->ok_count, b->failed_count, b->errors );
+        fprintf ( stderr, "CP/M %s\n", data->error_msg );
     }
     free ( b->shared_buf );
     b->shared_buf = NULL;
-    b->active = false;
 }
 
 
 /**
- * @brief Inicializuje bulk Get export a spustí první běh.
- *
- * @param is_mzf false = raw bulk, true = MZF bulk.
- * @param dirpath Cílový adresář.
- * @param mzf_opts NULL pro raw; jinak kopie MZF options.
+ * @brief Get výběru: jeden soubor do zvolené cesty, víc souborů do složky.
+ * @param c    Kontext; u MZF i volby.
+ * @param cfg  Konfigurace (režim existujícího souboru).
+ * @param file Zvolený cílový soubor (jeden vybraný; přepis potvrdil souborový dialog).
+ * @param dir  Zvolená složka (víc vybraných).
  */
-static void bulk_get_start ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
-                              st_MZDISK_CONFIG *cfg, bool is_mzf,
-                              const char *dirpath,
-                              const st_PANEL_CPM_MZF_EXPORT *mzf_opts )
+static void cpm_get_selected ( st_CPM_GET_CTX *c, const st_MZDISK_CONFIG *cfg, const char *file, const char *dir )
 {
-    st_PANEL_CPM_BULK_GET *b = &data->bulk_get;
-    memset ( b, 0, sizeof ( *b ) );
-    b->active = true;
-    b->is_mzf = is_mzf;
-    b->override_mode = -1;
-    strncpy ( b->dirpath, dirpath, sizeof ( b->dirpath ) - 1 );
-    b->dirpath[ sizeof ( b->dirpath ) - 1 ] = '\0';
-
-    if ( is_mzf && mzf_opts ) {
-        b->mzf_opts = *mzf_opts;
-    } else if ( !is_mzf ) {
-        /* Raw: sdílený buffer (Audit M-36). Fallback na per-soubor malloc
-           pokud alokace selže - bulk_get_do_export si vybere automaticky. */
-        b->shared_buf_size = panel_cpm_get_file_buffer_size ( &data->dpb );
-        b->shared_buf = b->shared_buf_size > 0
-                      ? (uint8_t *) malloc ( b->shared_buf_size )
-                      : NULL;
-    }
-
-    if ( bulk_get_resume ( data, disc, cfg ) ) {
-        bulk_get_finish ( data );
-    }
-}
-
-
-/**
- * @brief Vykreslí ASK popup pro bulk Get a po rozhodnutí resume/finish.
- *
- * POZOR: `BeginPopupModal` musí být volán každý snímek, dokud je popup
- * otevřen, jinak ImGui popup zavře (viz docs). Proto je struktura
- * shodná s ostatními modálními popupy (##cpm_error apod.): `OpenPopup`
- * je podmíněné (jen první frame po nastavení `ask_pending`), ale
- * `BeginPopupModal` je nepodmíněné.
- */
-static void render_bulk_get_ask_popup ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
-                                         st_MZDISK_CONFIG *cfg )
-{
-    st_PANEL_CPM_BULK_GET *b = &data->bulk_get;
-
-    if ( b->ask_pending ) {
-        ImGui::OpenPopup ( "##cpm_bulk_get_ask" );
-        b->ask_pending = false;
-    }
-
-    ImVec2 center = ImGui::GetMainViewport ()->GetCenter ();
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##cpm_bulk_get_ask", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        ImGui::Text ( "%s", _ ( "File already exists:" ) );
-        ImGui::Spacing ();
-        ImGui::TextWrapped ( "%s", b->conflict_path );
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        /* Per-file akce. */
-        int action = -1;          /* -1 = none, 0 = overwrite, 1 = rename, 2 = skip */
-        bool apply_all = false;
-        bool cancel = false;
-
-        if ( ButtonMinWidth ( _ ( "Overwrite" ) ) )           { action = 0; }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Rename" ) ) )              { action = 1; }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Skip" ) ) )                { action = 2; }
-
-        ImGui::Spacing ();
-        ImGui::TextDisabled ( "%s", _ ( "Apply to all remaining:" ) );
-        if ( ButtonMinWidth ( _ ( "Overwrite all" ) ) )       { action = 0; apply_all = true; }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Rename all" ) ) )          { action = 1; apply_all = true; }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Skip all" ) ) )            { action = 2; apply_all = true; }
-
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-        if ( ButtonMinWidth ( _ ( "Cancel" ) ) )              { cancel = true; }
-
-        if ( action >= 0 || cancel ) {
-            int idx = b->conflict_idx;
-            if ( !cancel ) {
-                char filepath[2048];
-                strncpy ( filepath, b->conflict_path, sizeof ( filepath ) - 1 );
-                filepath[ sizeof ( filepath ) - 1 ] = '\0';
-
-                if ( action == 0 ) {
-                    /* Overwrite: použít conflict_path jak je. */
-                    bulk_get_do_export ( data, disc, idx, filepath );
-                } else if ( action == 1 ) {
-                    /* Rename ~N pomocí resolve_export_dup. */
-                    if ( mzdisk_config_resolve_export_dup ( filepath, sizeof ( filepath ),
-                                                             MZDSK_EXPORT_DUP_RENAME ) == 0 ) {
-                        bulk_get_do_export ( data, disc, idx, filepath );
-                    } else {
-                        b->failed_count++;
-                        char fname[16];
-                        format_fullname ( &data->files[idx], fname, sizeof ( fname ) );
-                        int n = snprintf ( b->errors + b->err_len, sizeof ( b->errors ) - b->err_len,
-                                           "%s: rename failed\n", fname );
-                        if ( n > 0 ) b->err_len += n;
-                    }
-                } else {
-                    /* Skip - nic. */
-                }
-
-                if ( apply_all ) {
-                    b->override_mode = ( action == 0 ) ? MZDSK_EXPORT_DUP_OVERWRITE
-                                     : ( action == 1 ) ? MZDSK_EXPORT_DUP_RENAME
-                                                       : MZDSK_EXPORT_DUP_SKIP;
-                }
-
-                b->next_idx = idx + 1;
-                if ( bulk_get_resume ( data, disc, cfg ) ) {
-                    bulk_get_finish ( data );
-                }
-            } else {
-                /* Cancel: ukončit bulk bez dalšího zpracování. */
-                bulk_get_finish ( data );
+    st_PANEL_CPM_DATA *data = c->data;
+    const st_PANEL_BULK_GET_SRC src = cpm_get_src ( c, cfg );
+    if ( count_selected ( data ) == 1 ) {
+        for ( int i = 0; i < data->file_count; i++ ) {
+            if ( !data->selected[i] ) continue;
+            const char *reason = panel_bulk_get_one ( &src, i, file );
+            if ( reason ) {
+                char name[PANEL_BULK_GET_NAME_MAX];
+                cpm_get_name ( c, i, name, (int) sizeof ( name ) );
+                snprintf ( data->error_msg, sizeof ( data->error_msg ), "%s: %s", name, _ ( reason ) );
+                data->has_error = true;
             }
-            ImGui::CloseCurrentPopup ();
+            break;
         }
-        ImGui::EndPopup ();
+        return;
     }
+
+    st_PANEL_CPM_BULK_GET *b = &data->bulk_get;
+    free ( b->shared_buf );
+    b->shared_buf = NULL;
+    b->is_mzf = c->mzf;
+    if ( c->mzf ) {
+        b->mzf_opts = *c->opts;
+    } else {
+        /* společný buffer čtení (audit M-36); bez něj si ho alokuje každý soubor sám */
+        b->shared_buf_size = panel_cpm_get_file_buffer_size ( &data->dpb );
+        if ( b->shared_buf_size > 0 ) b->shared_buf = (uint8_t *) malloc ( b->shared_buf_size );
+    }
+    if ( panel_bulk_get_start ( &b->run, &src, dir ) ) cpm_bulk_get_finish ( data );
 }
 
 
@@ -1583,52 +1197,52 @@ static void render_bulk_get_ask_popup ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *
  * ========================================================================= */
 
 /**
- * @brief Zpracuje file dialogy.
+ * @brief Předá soubory Put do importu session s dotazem při existujícím jméně.
+ *
+ * Volá dnd_import_files() v režimu Ask (bug 2026-12-14-013); přenačtení panelů,
+ * příznak změn, stavový řádek a chybový modál řeší import. Prázdný seznam nic nedělá.
+ *
+ * @param owner_session_id Id session panelu (cíl).
+ * @param items            Položky importu.
+ */
+static void cpm_import ( uint64_t owner_session_id, const std::vector<st_DND_IMPORT_ITEM> &items )
+{
+    if ( items.empty () ) return;
+    char err[256];
+    if ( dnd_import_files ( owner_session_id, items.data (), (int) items.size (), MZDSK_EXPORT_DUP_ASK, err,
+                            sizeof ( err ) ) != MZDSK_RES_OK ) {
+        fprintf ( stderr, "CP/M Put: %s\n", err );
+    }
+}
+
+
+/**
+ * @brief Zpracuje souborové dialogy IGFD panelu (Get, Put, Get MZF, Put MZF) a modály MZF exportu a Put as.
+ *
+ * Dialogy se zobrazují jen pod klíči session (`keys`), takže dialog
+ * otevřený v jednom okně se neukáže v jiném okně se stejným FS. Put (hromadný
+ * i Put file as) zapisuje přes import session cpm_import() s dotazem při
+ * existujícím jméně; přenačtení adresáře a příznak změn řeší import. Get
+ * do souboru otevřeného v některém okně se odmítne.
+ *
+ * @param data     Datový model panelu.
+ * @param disc     Otevřený disk.
+ * @param cfg      Konfigurace (poslední adresáře, režim duplicit).
+ * @param keys     Klíče IGFD session.
+ * @param owner_session_id Id session panelu (cíl Put).
+ * @param check    Kontrola cíle Get; NULL = bez kontroly.
+ * @pre Uvnitř okna panelu, UI vlákno.
  */
 static void process_dialogs ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
-                              bool *is_dirty, st_MZDISK_CONFIG *cfg,
-                              st_MZDSK_DETECT_RESULT *detect )
+                              st_MZDISK_CONFIG *cfg,
+                              const st_CPM_DLG_KEYS *keys, uint64_t owner_session_id, mzdisk_target_check_cb check )
 {
     /* Get dialog */
-    SetNextWindowDefaultCentered ( 1200, 768 );
-    if ( ImGuiFileDialog::Instance ()->Display ( CPM_GET_DLG, ImGuiWindowFlags_NoCollapse ) ) {
+    if ( mzdisk_file_dialog_display ( keys->get, NULL ) ) {
         if ( ImGuiFileDialog::Instance ()->IsOk () ) {
-            int sel_count = count_selected ( data );
-
-            /* Kolekce chyb: dřívější multi-select tiše ignoroval
-             * návratovky `panel_cpm_get_file` → tichá ztráta dat při
-             * exportu. Audit M-38. */
-            char get_errors[1024] = "";
-            int get_err_len = 0;
-            int get_ok = 0, get_failed = 0;
-
-            if ( sel_count == 1 ) {
-                std::string path = ImGuiFileDialog::Instance ()->GetFilePathName ();
-                for ( int i = 0; i < data->file_count; i++ ) {
-                    if ( data->selected[i] ) {
-                        en_MZDSK_RES gr = panel_cpm_get_file ( disc, &data->dpb, &data->files[i], path.c_str () );
-                        if ( gr == MZDSK_RES_OK ) get_ok++;
-                        else {
-                            get_failed++;
-                            char fname[16];
-                            format_fullname ( &data->files[i], fname, sizeof ( fname ) );
-                            int n = snprintf ( get_errors + get_err_len, sizeof ( get_errors ) - get_err_len,
-                                               "%s: %s\n", fname, mzdsk_get_error ( gr ) );
-                            if ( n > 0 ) get_err_len += n;
-                        }
-                        break;
-                    }
-                }
-            } else {
-                /* Bulk raw Get - resumovatelný přes ASK popup, pokud je
-                   cfg->export_dup_mode == ASK. Viz bulk_get_* helpery. */
-                std::string dirpath = ImGuiFileDialog::Instance ()->GetCurrentPath ();
-                bulk_get_start ( data, disc, cfg, /*is_mzf=*/false,
-                                 dirpath.c_str (), /*mzf_opts=*/nullptr );
-                /* bulk_get_start už sám aplikuje get_errors logiku do
-                   data->error_msg + has_error (přes bulk_get_finish). */
-                (void) get_errors; (void) get_err_len; (void) get_ok; (void) get_failed;
-            }
+            st_CPM_GET_CTX gc = { data, disc, owner_session_id, check, false, nullptr };
+            cpm_get_selected ( &gc, cfg, ImGuiFileDialog::Instance ()->GetFilePathName ().c_str (),
+                               ImGuiFileDialog::Instance ()->GetCurrentPath ().c_str () );
 
             std::string dir = ImGuiFileDialog::Instance ()->GetCurrentPath ();
             strncpy ( cfg->last_get_dir, dir.c_str (), sizeof ( cfg->last_get_dir ) - 1 );
@@ -1639,38 +1253,39 @@ static void process_dialogs ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
     }
 
     /* Put dialog - po vybrání jednoho souboru otevře "Put file as..." popup
-       pro striktní validaci jména. Multi-select použije tolerantní cestu
-       (stejný vzor jako dřív - parse_cpm_name + panel_cpm_put_file). */
-    SetNextWindowDefaultCentered ( 1200, 768 );
-    if ( ImGuiFileDialog::Instance ()->Display ( CPM_PUT_DLG, ImGuiWindowFlags_NoCollapse ) ) {
+       pro striktní validaci jména. Multi-select použije tolerantní cestu:
+       parse_cpm_name, platná jména jdou do cpm_import() (dotaz při existujícím
+       jméně), neplatná hlásí chybový modál panelu. */
+    if ( mzdisk_file_dialog_display ( keys->put, NULL ) ) {
         if ( ImGuiFileDialog::Instance ()->IsOk () ) {
-            auto selection = ImGuiFileDialog::Instance ()->GetSelection ();
+            auto selection = mzdisk_file_dialog_selection (); /* i jméno napsané v poli (bug 2026-12-15-002) */
 
             if ( selection.size () == 1 ) {
                 /* Jediný soubor -> otevřít dialog s validací. */
                 auto it = selection.begin ();
-                strncpy ( g_cpm_put_src_path, it->second.c_str (),
-                          sizeof ( g_cpm_put_src_path ) - 1 );
-                g_cpm_put_src_path[sizeof ( g_cpm_put_src_path ) - 1] = '\0';
+                strncpy ( data->dlg.put_as.src_path, it->second.c_str (),
+                          sizeof ( data->dlg.put_as.src_path ) - 1 );
+                data->dlg.put_as.src_path[sizeof ( data->dlg.put_as.src_path ) - 1] = '\0';
 
                 /* Předvyplnit target name z basename souboru. */
                 const char *bname = strrchr ( it->first.c_str (), '/' );
                 if ( !bname ) bname = strrchr ( it->first.c_str (), '\\' );
                 if ( bname ) bname++; else bname = it->first.c_str ();
-                strncpy ( g_cpm_put_target_buf, bname,
-                          sizeof ( g_cpm_put_target_buf ) - 1 );
-                g_cpm_put_target_buf[sizeof ( g_cpm_put_target_buf ) - 1] = '\0';
+                strncpy ( data->dlg.put_as.target_buf, bname,
+                          sizeof ( data->dlg.put_as.target_buf ) - 1 );
+                data->dlg.put_as.target_buf[sizeof ( data->dlg.put_as.target_buf ) - 1] = '\0';
 
-                g_cpm_put_is_mzf = false;
-                g_cpm_put_auto_truncate = false;
+                data->dlg.put_as.is_mzf = false;
+                data->dlg.put_as.auto_truncate = false;
                 /* Výchozí target user: pokud filter je konkrétní, použij ho;
                    jinak (all) předvyplň 0. */
-                g_cpm_put_target_user = ( data->filter_user >= 0 )
+                data->dlg.put_as.target_user = ( data->filter_user >= 0 )
                                         ? data->filter_user : 0;
-                g_cpm_put_pending_open = true;
+                data->dlg.put_as.open = true;
             } else {
-                /* Multi-select -> tolerantní bulk put. */
-                bool any_ok = false;
+                /* Multi-select -> tolerantní bulk put; platná jména jdou do importu s dotazem
+                   při existujícím jméně (bug 2026-12-14-013), neplatná hlásí panel. */
+                std::vector<st_DND_IMPORT_ITEM> items;
                 char errors[512] = "";
                 int err_len = 0;
 
@@ -1681,9 +1296,8 @@ static void process_dialogs ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
 
                     char name[9], ext[4];
                     if ( !parse_cpm_name ( bname, name, ext ) ) {
-                        int n = snprintf ( errors + err_len, sizeof ( errors ) - err_len,
-                                           "%s: Invalid CP/M name\n", bname );
-                        if ( n > 0 ) err_len += n;
+                        (void) mzdisk_dlg_append_line ( errors, sizeof ( errors ), &err_len,
+                                                        "%s: %s\n", bname, _ ( "Invalid CP/M name" ) );
                         continue;
                     }
 
@@ -1691,21 +1305,17 @@ static void process_dialogs ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
                        určené filtrem - při filter=all (-1) do user 0. */
                     uint8_t batch_user = ( data->filter_user >= 0 )
                                          ? (uint8_t) data->filter_user : 0;
-                    en_MZDSK_RES res = panel_cpm_put_file ( disc, &data->dpb,
-                        sel.second.c_str (), name, ext, batch_user );
-                    if ( res == MZDSK_RES_OK ) {
-                        any_ok = true;
-                    } else {
-                        int n = snprintf ( errors + err_len, sizeof ( errors ) - err_len,
-                                           "%s: %s\n", bname, mzdsk_get_error ( res ) );
-                        if ( n > 0 ) err_len += n;
-                    }
+                    st_DND_IMPORT_ITEM it;
+                    memset ( &it, 0, sizeof ( it ) );
+                    it.kind = DND_IMPORT_RAW_NAMED;
+                    snprintf ( it.path, sizeof ( it.path ), "%s", sel.second.c_str () );
+                    snprintf ( it.name, sizeof ( it.name ), "%s", name );
+                    snprintf ( it.ext, sizeof ( it.ext ), "%s", ext );
+                    it.cpm_user = batch_user;
+                    items.push_back ( it );
                 }
 
-                if ( any_ok ) {
-                    *is_dirty = true;
-                    panel_cpm_load ( data, disc, detect );
-                }
+                cpm_import ( owner_session_id, items );
                 if ( err_len > 0 ) {
                     data->has_error = true;
                     strncpy ( data->error_msg, errors, sizeof ( data->error_msg ) - 1 );
@@ -1721,102 +1331,36 @@ static void process_dialogs ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
         ImGuiFileDialog::Instance ()->Close ();
     }
 
-    /* MZF Export Options popup */
-    if ( data->mzf_export.show_opts ) {
-        ImGui::OpenPopup ( _ ( "MZF Export Options" ) );
-        data->mzf_export.show_opts = false;
-    }
-
+    /* #15 MZF Export Options (buňka D, ui_hex_field); stav je per panel (data->mzf_export) */
     {
-        ImVec2 center = ImGui::GetMainViewport ()->GetCenter ();
-        ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-        ImGui::SetNextWindowSize ( ImVec2 ( 440, 0 ), ImGuiCond_Appearing );
+        st_PANEL_CPM_MZF_EXPORT *mo = &data->mzf_export;
+        const char *labels[3] = { _ ( "File type" ), _ ( "Exec address" ), _ ( "Load address" ) };
+        if ( mzdisk_dlg_form_begin ( "cpm_mzf_opts", &mo->show_opts, _ ( "MZF Export Options" ), labels, 3, 0.0f ) ) {
+            unsigned int v = (unsigned int) mo->ftype & 0xFF;
+            ui_form_row ( labels[0] );
+            if ( ui_hex_field ( "##mzf_ftype_hex", &v, 2 ) ) mo->ftype = (int) v;
+            ui_form_hint ( "(0x22 default)" );
+            v = (unsigned int) mo->exec_addr & 0xFFFF;
+            ui_form_row ( labels[1] );
+            if ( ui_hex_field ( "##mzf_exec", &v, 4 ) ) mo->exec_addr = (int) v;
+            /* Load address platí pro všechny ftype */
+            v = (unsigned int) mo->strt_addr & 0xFFFF;
+            ui_form_row ( labels[2] );
+            if ( ui_hex_field ( "##mzf_strt", &v, 4 ) ) mo->strt_addr = (int) v;
+
+            /* Encode attrs - jen pro ftype 0x22 (konvence SOKODI CMT.COM) */
+            const bool is_cpm_ic = ( mo->ftype == 0x22 );
+            ui_form_row_nolabel ();
+            ImGui::BeginDisabled ( !is_cpm_ic );
+            (void) ui_checkbox ( _L ( "Encode CP/M attrs" ), &mo->encode_attrs );
+            ImGui::EndDisabled ();
+            ui_form_hint ( "(0x22 only)" );
+
+            if ( mzdisk_dlg_form_end ( NULL, _L ( "Export.." ), true, false ) == 1 ) {
+                mo->open_file_dlg = true;
+            }
+        }
     }
-    ImGui::PushStyleVar ( ImGuiStyleVar_WindowPadding, ImVec2 ( 16, 12 ) );
-    if ( ImGui::BeginPopupModal ( _ ( "MZF Export Options" ), nullptr,
-                                   ImGuiWindowFlags_NoResize ) ) {
-
-        ImGui::Spacing ();
-
-        float lbl_w = 180.0f;
-        float inp_w = 80.0f;
-
-        /* File type - hex vstup (00-FF) */
-        ImGui::AlignTextToFramePadding ();
-        ImGui::Text ( "%s:", _ ( "File type" ) );
-        ImGui::SameLine ( lbl_w );
-        ImGui::SetNextItemWidth ( inp_w );
-        {
-            char hex_buf[3]; /* 2 hex + NUL */
-            std::snprintf ( hex_buf, sizeof ( hex_buf ), "%02X", (unsigned) data->mzf_export.ftype & 0xFF );
-            if ( ImGui::InputText ( "##mzf_ftype_hex", hex_buf, sizeof ( hex_buf ),
-                                     ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase ) ) {
-                unsigned val = 0;
-                if ( sscanf ( hex_buf, "%x", &val ) == 1 && val <= 0xFF ) {
-                    data->mzf_export.ftype = (int) val;
-                }
-            }
-        }
-        ImGui::SameLine ( 0, 10 );
-        ImGui::TextDisabled ( "(0x22 default)" );
-
-        /* Exec address - hex vstup (max 4 hex číslic) */
-        ImGui::AlignTextToFramePadding ();
-        ImGui::Text ( "%s:", _ ( "Exec address" ) );
-        ImGui::SameLine ( lbl_w );
-        ImGui::SetNextItemWidth ( inp_w );
-        {
-            char hex_buf[5]; /* 4 hex + NUL */
-            std::snprintf ( hex_buf, sizeof ( hex_buf ), "%04X", (unsigned) data->mzf_export.exec_addr & 0xFFFF );
-            if ( ImGui::InputText ( "##mzf_exec", hex_buf, sizeof ( hex_buf ),
-                                     ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase ) ) {
-                unsigned val = 0;
-                if ( sscanf ( hex_buf, "%x", &val ) == 1 && val <= 0xFFFF ) {
-                    data->mzf_export.exec_addr = (int) val;
-                }
-            }
-        }
-
-        /* Load address - hex vstup, platí pro všechny ftype */
-        ImGui::AlignTextToFramePadding ();
-        ImGui::Text ( "%s:", _ ( "Load address" ) );
-        ImGui::SameLine ( lbl_w );
-        ImGui::SetNextItemWidth ( inp_w );
-        {
-            char hex_buf[5]; /* 4 hex + NUL */
-            std::snprintf ( hex_buf, sizeof ( hex_buf ), "%04X", (unsigned) data->mzf_export.strt_addr & 0xFFFF );
-            if ( ImGui::InputText ( "##mzf_strt", hex_buf, sizeof ( hex_buf ),
-                                     ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase ) ) {
-                unsigned val = 0;
-                if ( sscanf ( hex_buf, "%x", &val ) == 1 && val <= 0xFFFF ) {
-                    data->mzf_export.strt_addr = (int) val;
-                }
-            }
-        }
-
-        /* Encode attrs - jen pro ftype 0x22 (konvence SOKODI CMT.COM) */
-        bool is_cpm_ic = ( data->mzf_export.ftype == 0x22 );
-        if ( !is_cpm_ic ) ImGui::BeginDisabled ();
-        ImGui::Checkbox ( _ ( "Encode CP/M attrs" ), &data->mzf_export.encode_attrs );
-        if ( !is_cpm_ic ) ImGui::EndDisabled ();
-        ImGui::SameLine ( 0, 10 );
-        ImGui::TextDisabled ( "(0x22 only)" );
-
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        if ( ButtonMinWidth ( _ ( "Export.." ) ) ) {
-            data->mzf_export.open_file_dlg = true;
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Cancel" ) ) ) {
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
-    }
-    ImGui::PopStyleVar (); /* WindowPadding */
 
     /* Po potvrzení options otevřít file dialog.
        Single-select: file picker s předvyplněným jménem a ConfirmOverwrite.
@@ -1837,45 +1381,27 @@ static void process_dialogs ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
                     format_fullname ( &data->files[i], fname, sizeof ( fname ) );
                     char mzfname[20];
                     std::snprintf ( mzfname, sizeof ( mzfname ), "%s.mzf", fname );
+                    mzdisk_fs_safe_name ( mzfname, sizeof ( mzfname ) );
                     config.fileName = mzfname;
                     break;
                 }
             }
-            ImGuiFileDialog::Instance ()->OpenDialog ( CPM_GET_MZF_DLG, _ ( "Export to MZF" ), ".mzf", config );
+            mzdisk_places_before_open ();
+            ImGuiFileDialog::Instance ()->OpenDialog ( keys->get_mzf, _ ( "Export to MZF" ), ".mzf", config );
         } else {
-            ImGuiFileDialog::Instance ()->OpenDialog ( CPM_GET_MZF_DLG, _ ( "Export MZFs to directory" ), nullptr, config );
+            mzdisk_places_before_open ();
+            ImGuiFileDialog::Instance ()->OpenDialog ( keys->get_mzf, _ ( "Export MZFs to directory" ), nullptr, config );
         }
     }
 
     /* Get MZF file dialog.
        Single: file picker → přímý export do zvoleného souboru.
-       Multi:  directory picker → bulk_get_start (s ASK podporou). */
-    SetNextWindowDefaultCentered ( 1200, 768 );
-    if ( ImGuiFileDialog::Instance ()->Display ( CPM_GET_MZF_DLG, ImGuiWindowFlags_NoCollapse ) ) {
+       Multi:  výběr složky, hromadný Get. */
+    if ( mzdisk_file_dialog_display ( keys->get_mzf, NULL ) ) {
         if ( ImGuiFileDialog::Instance ()->IsOk () ) {
-            int mzf_sel_count = count_selected ( data );
-
-            if ( mzf_sel_count == 1 ) {
-                std::string path = ImGuiFileDialog::Instance ()->GetFilePathName ();
-                for ( int i = 0; i < data->file_count; i++ ) {
-                    if ( data->selected[i] ) {
-                        en_MZDSK_RES gr = panel_cpm_get_file_mzf_ex ( disc, &data->dpb, &data->files[i],
-                                                                       path.c_str (), &data->mzf_export );
-                        if ( gr != MZDSK_RES_OK ) {
-                            char fname[16];
-                            format_fullname ( &data->files[i], fname, sizeof ( fname ) );
-                            snprintf ( data->error_msg, sizeof ( data->error_msg ),
-                                       "%s.mzf: %s", fname, mzdsk_get_error ( gr ) );
-                            data->has_error = true;
-                        }
-                        break;
-                    }
-                }
-            } else {
-                std::string dirpath = ImGuiFileDialog::Instance ()->GetCurrentPath ();
-                bulk_get_start ( data, disc, cfg, /*is_mzf=*/true,
-                                 dirpath.c_str (), &data->mzf_export );
-            }
+            st_CPM_GET_CTX gc = { data, disc, owner_session_id, check, true, &data->mzf_export };
+            cpm_get_selected ( &gc, cfg, ImGuiFileDialog::Instance ()->GetFilePathName ().c_str (),
+                               ImGuiFileDialog::Instance ()->GetCurrentPath ().c_str () );
 
             std::string dir = ImGuiFileDialog::Instance ()->GetCurrentPath ();
             strncpy ( cfg->last_get_dir, dir.c_str (), sizeof ( cfg->last_get_dir ) - 1 );
@@ -1887,74 +1413,53 @@ static void process_dialogs ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
 
     /* Put MZF dialog (CPM-IC import) - analogicky k Put: single-select
        otevře "Put as..." popup, multi-select tolerantní bulk put. */
-    SetNextWindowDefaultCentered ( 1200, 768 );
-    if ( ImGuiFileDialog::Instance ()->Display ( CPM_PUT_MZF_DLG, ImGuiWindowFlags_NoCollapse ) ) {
+    if ( mzdisk_file_dialog_display ( keys->put_mzf, NULL ) ) {
         if ( ImGuiFileDialog::Instance ()->IsOk () ) {
-            auto selection = ImGuiFileDialog::Instance ()->GetSelection ();
+            auto selection = mzdisk_file_dialog_selection (); /* i jméno napsané v poli (bug 2026-12-15-002) */
 
             if ( selection.size () == 1 ) {
                 auto it = selection.begin ();
-                strncpy ( g_cpm_put_src_path, it->second.c_str (),
-                          sizeof ( g_cpm_put_src_path ) - 1 );
-                g_cpm_put_src_path[sizeof ( g_cpm_put_src_path ) - 1] = '\0';
+                strncpy ( data->dlg.put_as.src_path, it->second.c_str (),
+                          sizeof ( data->dlg.put_as.src_path ) - 1 );
+                data->dlg.put_as.src_path[sizeof ( data->dlg.put_as.src_path ) - 1] = '\0';
 
                 /* Resetovat charset na EU default a pokusit se odvodit jméno
                    z MZF hlavičky. Při neúspěchu fallback na basename bez .mzf. */
-                g_cpm_put_charset = MZF_NAME_ASCII_EU;
-                bool derived = cpm_derive_name_from_mzf ( g_cpm_put_src_path,
-                    g_cpm_put_charset, g_cpm_put_target_buf,
-                    sizeof ( g_cpm_put_target_buf ) );
+                data->dlg.put_as.charset = MZF_NAME_ASCII_EU;
+                bool derived = cpm_derive_name_from_mzf ( data->dlg.put_as.src_path,
+                    data->dlg.put_as.charset, data->dlg.put_as.target_buf,
+                    sizeof ( data->dlg.put_as.target_buf ) );
 
                 if ( !derived ) {
                     const char *bname = strrchr ( it->first.c_str (), '/' );
                     if ( !bname ) bname = strrchr ( it->first.c_str (), '\\' );
                     if ( bname ) bname++; else bname = it->first.c_str ();
-                    strncpy ( g_cpm_put_target_buf, bname,
-                              sizeof ( g_cpm_put_target_buf ) - 1 );
-                    g_cpm_put_target_buf[sizeof ( g_cpm_put_target_buf ) - 1] = '\0';
-                    size_t tlen = strlen ( g_cpm_put_target_buf );
-                    if ( tlen > 4 && strcasecmp ( g_cpm_put_target_buf + tlen - 4, ".mzf" ) == 0 ) {
-                        g_cpm_put_target_buf[tlen - 4] = '\0';
+                    strncpy ( data->dlg.put_as.target_buf, bname,
+                              sizeof ( data->dlg.put_as.target_buf ) - 1 );
+                    data->dlg.put_as.target_buf[sizeof ( data->dlg.put_as.target_buf ) - 1] = '\0';
+                    size_t tlen = strlen ( data->dlg.put_as.target_buf );
+                    if ( tlen > 4 && strcasecmp ( data->dlg.put_as.target_buf + tlen - 4, ".mzf" ) == 0 ) {
+                        data->dlg.put_as.target_buf[tlen - 4] = '\0';
                     }
                 }
 
-                g_cpm_put_is_mzf = true;
-                g_cpm_put_auto_truncate = false;
-                g_cpm_put_target_user = ( data->filter_user >= 0 )
+                data->dlg.put_as.is_mzf = true;
+                data->dlg.put_as.auto_truncate = false;
+                data->dlg.put_as.target_user = ( data->filter_user >= 0 )
                                         ? data->filter_user : 0;
-                g_cpm_put_pending_open = true;
+                data->dlg.put_as.open = true;
             } else {
-                bool any_ok = false;
-                char errors[512] = "";
-                int err_len = 0;
-
+                /* hromadný Put MZF: jméno z hlavičky, dotaz při existujícím jméně (bug 2026-12-14-013) */
+                std::vector<st_DND_IMPORT_ITEM> items;
                 for ( auto &sel : selection ) {
-                    const char *bname = strrchr ( sel.first.c_str (), '/' );
-                    if ( !bname ) bname = strrchr ( sel.first.c_str (), '\\' );
-                    if ( bname ) bname++; else bname = sel.first.c_str ();
-
-                    uint8_t batch_mzf_user = ( data->filter_user >= 0 )
-                                              ? (uint8_t) data->filter_user : 0;
-                    en_MZDSK_RES res = panel_cpm_put_file_mzf ( disc, &data->dpb,
-                                          sel.second.c_str (), batch_mzf_user );
-                    if ( res == MZDSK_RES_OK ) {
-                        any_ok = true;
-                    } else {
-                        int n = snprintf ( errors + err_len, sizeof ( errors ) - err_len,
-                                           "%s: %s\n", bname, mzdsk_get_error ( res ) );
-                        if ( n > 0 ) err_len += n;
-                    }
+                    st_DND_IMPORT_ITEM it;
+                    memset ( &it, 0, sizeof ( it ) );
+                    it.kind = DND_IMPORT_MZF;
+                    snprintf ( it.path, sizeof ( it.path ), "%s", sel.second.c_str () );
+                    it.cpm_user = ( data->filter_user >= 0 ) ? (uint8_t) data->filter_user : 0;
+                    items.push_back ( it );
                 }
-
-                if ( any_ok ) {
-                    *is_dirty = true;
-                    panel_cpm_load ( data, disc, detect );
-                }
-                if ( err_len > 0 ) {
-                    data->has_error = true;
-                    strncpy ( data->error_msg, errors, sizeof ( data->error_msg ) - 1 );
-                    data->error_msg[sizeof ( data->error_msg ) - 1] = '\0';
-                }
+                cpm_import ( owner_session_id, items );
             }
 
             std::string dir = ImGuiFileDialog::Instance ()->GetCurrentPath ();
@@ -1965,364 +1470,291 @@ static void process_dialogs ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
         ImGuiFileDialog::Instance ()->Close ();
     }
 
-    /* === "Put file as..." dialog === */
-    if ( g_cpm_put_pending_open ) {
-        ImGui::OpenPopup ( _ ( "Put file as..." ) );
-        g_cpm_put_pending_open = false;
-        /* Reset validace pro čistý start. */
-        g_cpm_put_last_err = MZDSK_NAMEVAL_OK;
-        g_cpm_put_bad_char = 0;
-    }
-
+    /* === #16 "Put file as..." (buňka D, chyba validace v patičce) ===
+     * Stav je v data->dlg.put_as: kreslí panel, jehož dlg dialog vyvolal. */
     {
-        ImVec2 center = ImGui::GetMainViewport ()->GetCenter ();
-        ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-        ImGui::SetNextWindowSize ( ImVec2 ( 520, 0 ), ImGuiCond_Appearing );
+        const char *labels[4] = { _ ( "Source file" ), _ ( "Target name" ), _ ( "User" ),
+                                  _ ( "MZF fname charset" ) };
+        const int label_count = data->dlg.put_as.is_mzf ? 4 : 3;
+        const char *cs_items[2] = { "EU (MZ-700/800)", "JP (MZ-1500)" };
+        /* nejmenší šířka pole jména jako v modálu Rename (MZDISK_DLG_RENAME_FIELD_W v dialogs_imgui.cpp) */
+        float need = ui_px ( 200.0f );
+        if ( data->dlg.put_as.open ) {
+            float pw = 0.0f;
+            {
+                UiMonoFontScope mono;
+                pw = ImGui::CalcTextSize ( data->dlg.put_as.src_path ).x;
+            }
+            if ( pw > ui_px ( UI_CONFIRM_WRAP ) ) pw = ui_px ( UI_CONFIRM_WRAP );
+            if ( pw > need ) need = pw;
+            if ( data->dlg.put_as.is_mzf ) {
+                const float cw = ui_combo_fit_width ( cs_items, 2 );
+                if ( cw > need ) need = cw;
+            }
+        }
+        if ( mzdisk_dlg_form_begin ( "cpm_put_as", &data->dlg.put_as.open, _ ( "Put file as..." ), labels,
+                                     label_count, need ) ) {
+            const bool appearing = ImGui::IsWindowAppearing ();
+
+            /* zdrojový soubor: cesta jen pro čtení, zalomená na šířku sloupce prvků */
+            ui_form_row ( labels[0] );
+            ImGui::PushStyleColor ( ImGuiCol_Text, UI_COL_TEXT_SECONDARY );
+            ImGui::PushTextWrapPos ( ImGui::GetCursorPosX () + ui_form_control_width () );
+            {
+                UiMonoFontScope mono;
+                ImGui::TextUnformatted ( data->dlg.put_as.src_path );
+            }
+            ImGui::PopTextWrapPos ();
+            ImGui::PopStyleColor ();
+
+            /* Přepočítat validaci pro každý frame (po event změny textu). */
+            char tmp_name[9], tmp_ext[4];
+            data->dlg.put_as.last_err = mzdsk_validate_83_name ( data->dlg.put_as.target_buf,
+                MZDSK_NAMEVAL_FLAVOR_CPM, tmp_name, tmp_ext, &data->dlg.put_as.bad_char );
+
+            const bool is_valid = ( data->dlg.put_as.last_err == MZDSK_NAMEVAL_OK );
+            const bool length_only = ( data->dlg.put_as.last_err == MZDSK_NAMEVAL_NAME_TOO_LONG
+                                    || data->dlg.put_as.last_err == MZDSK_NAMEVAL_EXT_TOO_LONG );
+
+            /* Fokus a select-all buď při prvním zobrazení dialogu, nebo po změně
+               charset roletky (uživatel typicky chce celé jméno přepsat). */
+            ui_form_row ( labels[1] );
+            ImGuiInputTextFlags input_flags = ImGuiInputTextFlags_EnterReturnsTrue;
+            if ( appearing || data->dlg.put_as.refocus_name ) {
+                ImGui::SetKeyboardFocusHere ();
+                input_flags |= ImGuiInputTextFlags_AutoSelectAll;
+                data->dlg.put_as.refocus_name = false;
+            }
+            bool enter_pressed = false;
+            {
+                UiMonoFontScope mono;
+                enter_pressed = ImGui::InputText ( "##cpm_put_target", data->dlg.put_as.target_buf,
+                                                   sizeof ( data->dlg.put_as.target_buf ), input_flags );
+            }
+            ui_form_hint ( _ ( "Hint: 8 chars max for name, 3 for ext." ) );
+
+            /* cílový user (0-15) */
+            ui_form_row ( labels[2] );
+            {
+                static const char *const user_items[16] = {
+                    "0", "1", "2", "3", "4", "5", "6", "7",
+                    "8", "9", "10", "11", "12", "13", "14", "15"
+                };
+                int u_idx = data->dlg.put_as.target_user;
+                if ( u_idx < 0 ) u_idx = 0;
+                if ( u_idx > 15 ) u_idx = 15;
+                if ( ui_combo ( "##cpm_put_user", &u_idx, user_items, 16 ) ) {
+                    data->dlg.put_as.target_user = u_idx;
+                }
+            }
+
+            /* Varianta Sharp MZ znakové sady pro odvození jména z MZF hlavičky.
+               Zobrazuje se jen pro Put MZF (raw put žádnou konverzi nepotřebuje).
+               Po změně se jméno přegeneruje a v dalším frame se zaostří + vybere,
+               aby ho uživatel mohl rovnou přepsat. */
+            if ( data->dlg.put_as.is_mzf ) {
+                ui_form_row ( labels[3] );
+                int cs_idx = ( data->dlg.put_as.charset == MZF_NAME_ASCII_JP ) ? 1 : 0;
+                if ( ui_combo ( "##cpm_put_charset", &cs_idx, cs_items, 2 ) ) {
+                    data->dlg.put_as.charset = ( cs_idx == 1 )
+                        ? MZF_NAME_ASCII_JP : MZF_NAME_ASCII_EU;
+                    /* Přegenerovat jméno z MZF hlavičky s novou variantou.
+                       Při neúspěchu nech stávající buffer beze změny. */
+                    cpm_derive_name_from_mzf ( data->dlg.put_as.src_path,
+                        data->dlg.put_as.charset, data->dlg.put_as.target_buf,
+                        sizeof ( data->dlg.put_as.target_buf ) );
+                    data->dlg.put_as.refocus_name = true;
+                }
+            }
+
+            ui_form_row_nolabel ();
+            (void) ui_checkbox ( _L ( "Auto-truncate on overflow" ), &data->dlg.put_as.auto_truncate );
+
+            /* chyba validace v patičce; OK povolen pokud: validní jméno, NEBO (auto_truncate && jen délka) */
+            char err_msg[128] = "";
+            if ( !is_valid ) {
+                cpm_put_format_error ( data->dlg.put_as.last_err, data->dlg.put_as.bad_char, err_msg, sizeof ( err_msg ) );
+            }
+            const bool ok_enabled = is_valid || ( data->dlg.put_as.auto_truncate && length_only );
+            const int pr = mzdisk_dlg_form_end ( err_msg, _L ( "OK##cpm_put_ok" ), ok_enabled, enter_pressed );
+
+            if ( pr == 0 ) {
+                data->dlg.put_as.src_path[0] = '\0';
+            } else if ( pr == 1 ) {
+                char final_name[9], final_ext[4];
+                if ( is_valid ) {
+                    strncpy ( final_name, tmp_name, sizeof ( final_name ) );
+                    strncpy ( final_ext, tmp_ext, sizeof ( final_ext ) );
+                } else {
+                    /* length_only + auto_truncate: zkrátíme ručně. */
+                    cpm_truncate_name ( data->dlg.put_as.target_buf, final_name, final_ext );
+                }
+
+                /* zápis přes import: existující jméno vyvolá dotaz jako drag and drop (bug 2026-12-14-013) */
+                st_DND_IMPORT_ITEM it;
+                memset ( &it, 0, sizeof ( it ) );
+                it.kind = data->dlg.put_as.is_mzf ? DND_IMPORT_MZF_NAMED : DND_IMPORT_RAW_NAMED;
+                snprintf ( it.path, sizeof ( it.path ), "%s", data->dlg.put_as.src_path );
+                snprintf ( it.name, sizeof ( it.name ), "%s", final_name );
+                snprintf ( it.ext, sizeof ( it.ext ), "%s", final_ext );
+                it.cpm_user = (uint8_t) ( data->dlg.put_as.target_user & 0x0F );
+                cpm_import ( owner_session_id, std::vector<st_DND_IMPORT_ITEM> ( 1, it ) );
+
+                data->dlg.put_as.src_path[0] = '\0';
+            }
+        }
     }
-    ImGui::PushStyleVar ( ImGuiStyleVar_WindowPadding, ImVec2 ( 16, 12 ) );
-    if ( ImGui::BeginPopupModal ( _ ( "Put file as..." ), nullptr,
-                                   ImGuiWindowFlags_NoResize ) ) {
-
-        ImGui::Spacing ();
-        ImGui::TextUnformatted ( _ ( "Source file:" ) );
-        ImGui::SameLine ();
-        ImGui::TextDisabled ( "%s", g_cpm_put_src_path );
-
-        ImGui::Spacing ();
-        ImGui::TextUnformatted ( _ ( "Target name:" ) );
-        ImGui::SameLine ( 120 );
-        ImGui::SetNextItemWidth ( 180 );
-
-        /* Přepočítat validaci pro každý frame (po event změny textu). */
-        char tmp_name[9], tmp_ext[4];
-        g_cpm_put_last_err = mzdsk_validate_83_name ( g_cpm_put_target_buf,
-            MZDSK_NAMEVAL_FLAVOR_CPM, tmp_name, tmp_ext, &g_cpm_put_bad_char );
-
-        bool is_valid = ( g_cpm_put_last_err == MZDSK_NAMEVAL_OK );
-        bool length_only = ( g_cpm_put_last_err == MZDSK_NAMEVAL_NAME_TOO_LONG
-                          || g_cpm_put_last_err == MZDSK_NAMEVAL_EXT_TOO_LONG );
-
-        /* Barva rámečku: zelená = valid, červená = invalid. */
-        ImVec4 border_color = is_valid
-            ? ImVec4 ( 0.2f, 0.8f, 0.2f, 1.0f )
-            : ImVec4 ( 0.9f, 0.3f, 0.3f, 1.0f );
-        ImGui::PushStyleColor ( ImGuiCol_Border, border_color );
-        ImGui::PushStyleVar ( ImGuiStyleVar_FrameBorderSize, 2.0f );
-
-        /* Fokus a select-all buď při prvním zobrazení dialogu, nebo po změně
-           charset roletky (uživatel typicky chce celé jméno přepsat). */
-        ImGuiInputTextFlags input_flags = ImGuiInputTextFlags_EnterReturnsTrue;
-        if ( ImGui::IsWindowAppearing () || g_cpm_put_refocus_name ) {
-            ImGui::SetKeyboardFocusHere ();
-            input_flags |= ImGuiInputTextFlags_AutoSelectAll;
-            g_cpm_put_refocus_name = false;
-        }
-        bool enter_pressed = ImGui::InputText ( "##cpm_put_target",
-            g_cpm_put_target_buf, sizeof ( g_cpm_put_target_buf ),
-            input_flags );
-
-        ImGui::PopStyleVar ();
-        ImGui::PopStyleColor ();
-
-        /* User roletka (0-15) zarovnaná vpravo na stejném řádku. */
-        {
-            const float user_combo_w = 70.0f;
-            const char *lbl = _ ( "User:" );
-            float lbl_w = ImGui::CalcTextSize ( lbl ).x;
-            float gap = ImGui::GetStyle ().ItemInnerSpacing.x;
-            float total = lbl_w + gap + user_combo_w;
-
-            ImGui::SameLine ();
-            float cur_x = ImGui::GetCursorPosX ();
-            float right_x = ImGui::GetWindowContentRegionMax ().x;
-            float target_x = right_x - total;
-            if ( target_x > cur_x ) ImGui::SetCursorPosX ( target_x );
-
-            ImGui::AlignTextToFramePadding ();
-            ImGui::TextUnformatted ( lbl );
-            ImGui::SameLine ( 0, gap );
-            ImGui::SetNextItemWidth ( user_combo_w );
-            const char *user_items[16] = {
-                "0", "1", "2", "3", "4", "5", "6", "7",
-                "8", "9", "10", "11", "12", "13", "14", "15"
-            };
-            int u_idx = g_cpm_put_target_user;
-            if ( u_idx < 0 ) u_idx = 0;
-            if ( u_idx > 15 ) u_idx = 15;
-            if ( ImGui::Combo ( "##cpm_put_user", &u_idx,
-                                 user_items, IM_ARRAYSIZE ( user_items ) ) ) {
-                g_cpm_put_target_user = u_idx;
-            }
-        }
-
-        /* Tooltip s chybou při invalidním stavu. */
-        if ( !is_valid && ImGui::IsItemHovered () ) {
-            char err_msg[128];
-            cpm_put_format_error ( g_cpm_put_last_err, g_cpm_put_bad_char,
-                                    err_msg, sizeof ( err_msg ) );
-            ImGui::SetTooltip ( "%s", err_msg );
-        }
-
-        /* Varianta Sharp MZ znakové sady pro odvození jména z MZF hlavičky.
-           Zobrazuje se jen pro Put MZF (raw put žádnou konverzi nepotřebuje).
-           Po změně se jméno přegeneruje a v dalším frame se zaostří + vybere,
-           aby ho uživatel mohl rovnou přepsat. */
-        if ( g_cpm_put_is_mzf ) {
-            ImGui::Spacing ();
-            ImGui::TextUnformatted ( _ ( "MZF fname charset:" ) );
-            ImGui::SameLine ( 120 );
-            ImGui::SetNextItemWidth ( 180 );
-            const char *cs_items[] = { "EU (MZ-700/800)", "JP (MZ-1500)" };
-            int cs_idx = ( g_cpm_put_charset == MZF_NAME_ASCII_JP ) ? 1 : 0;
-            if ( ImGui::Combo ( "##cpm_put_charset", &cs_idx, cs_items,
-                                IM_ARRAYSIZE ( cs_items ) ) ) {
-                g_cpm_put_charset = ( cs_idx == 1 )
-                    ? MZF_NAME_ASCII_JP : MZF_NAME_ASCII_EU;
-                /* Přegenerovat jméno z MZF hlavičky s novou variantou.
-                   Při neúspěchu nech stávající buffer beze změny. */
-                cpm_derive_name_from_mzf ( g_cpm_put_src_path,
-                    g_cpm_put_charset, g_cpm_put_target_buf,
-                    sizeof ( g_cpm_put_target_buf ) );
-                g_cpm_put_refocus_name = true;
-            }
-        }
-
-        ImGui::Spacing ();
-        ImGui::Checkbox ( _ ( "Auto-truncate on overflow" ), &g_cpm_put_auto_truncate );
-
-        /* Inline hint nebo chybová hláška. */
-        ImGui::Spacing ();
-        if ( is_valid ) {
-            ImGui::TextDisabled ( "%s", _ ( "Hint: 8 chars max for name, 3 for ext." ) );
-        } else {
-            char err_msg[128];
-            cpm_put_format_error ( g_cpm_put_last_err, g_cpm_put_bad_char,
-                                    err_msg, sizeof ( err_msg ) );
-            ImGui::TextColored ( ImVec4 ( 0.9f, 0.3f, 0.3f, 1.0f ), "%s", err_msg );
-        }
-
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        /* OK povolen pokud: validní jméno, NEBO (auto_truncate && jen délka). */
-        bool ok_enabled = is_valid || ( g_cpm_put_auto_truncate && length_only );
-
-        if ( !ok_enabled ) ImGui::BeginDisabled ();
-        bool do_ok = ButtonMinWidth ( "OK" ) || ( ok_enabled && enter_pressed );
-        if ( !ok_enabled ) ImGui::EndDisabled ();
-
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Cancel" ) ) ) {
-            g_cpm_put_src_path[0] = '\0';
-            ImGui::CloseCurrentPopup ();
-        }
-
-        if ( do_ok ) {
-            char final_name[9], final_ext[4];
-            if ( is_valid ) {
-                strncpy ( final_name, tmp_name, sizeof ( final_name ) );
-                strncpy ( final_ext, tmp_ext, sizeof ( final_ext ) );
-            } else {
-                /* length_only + auto_truncate: zkrátíme ručně. */
-                cpm_truncate_name ( g_cpm_put_target_buf, final_name, final_ext );
-            }
-
-            uint8_t put_user = (uint8_t) ( g_cpm_put_target_user & 0x0F );
-            en_MZDSK_RES res;
-            if ( g_cpm_put_is_mzf ) {
-                res = panel_cpm_put_file_mzf_ex ( disc, &data->dpb, g_cpm_put_src_path,
-                    final_name, final_ext, put_user );
-            } else {
-                res = panel_cpm_put_file ( disc, &data->dpb, g_cpm_put_src_path,
-                    final_name, final_ext, put_user );
-            }
-
-            if ( res == MZDSK_RES_OK ) {
-                *is_dirty = true;
-                panel_cpm_load ( data, disc, detect );
-            } else {
-                const char *bname = strrchr ( g_cpm_put_src_path, '/' );
-                if ( !bname ) bname = strrchr ( g_cpm_put_src_path, '\\' );
-                if ( bname ) bname++; else bname = g_cpm_put_src_path;
-                data->has_error = true;
-                snprintf ( data->error_msg, sizeof ( data->error_msg ),
-                           "%.200s: %s", bname, mzdsk_get_error ( res ) );
-            }
-
-            g_cpm_put_src_path[0] = '\0';
-            ImGui::CloseCurrentPopup ();
-        }
-
-        ImGui::EndPopup ();
-    }
-    ImGui::PopStyleVar (); /* WindowPadding */
 }
 
 
 /**
- * @brief Zpracuje modální popupy (Delete, Rename, Error).
+ * @brief Zpracuje modální popupy panelu: Delete (#17), Rename (#18), Attributes..., dotaz bulk Get (#14) a chybu (#19).
+ *
+ * Delete, Rename, dotaz bulk Get i chyba mají stav per panel (`data->dlg`,
+ * `data->bulk_get`, `data->has_error`): modál se kreslí v okně svého panelu.
+ *
+ * @param data     Datový model panelu.
+ * @param disc     Otevřený disk.
+ * @param is_dirty Příznak neuložených změn session (nastaví se po změně disku).
+ * @param cfg      Konfigurace (režim duplicit bulk Get).
+ * @param owner_session_id Id session panelu (kontrola cíle Get).
+ * @param check    Kontrola cíle Get; NULL = bez kontroly.
+ * @pre Uvnitř okna panelu, UI vlákno.
  */
 static void process_popups ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc, bool *is_dirty,
-                              st_MZDISK_CONFIG *cfg )
+                              st_MZDISK_CONFIG *cfg, uint64_t owner_session_id, mzdisk_target_check_cb check )
 {
-    /* Delete confirmation */
-    if ( g_cpm_pending_delete ) {
-        ImGui::OpenPopup ( "##cpm_delete" );
-        g_cpm_pending_delete = false;
-    }
-
-    ImVec2 center = ImGui::GetMainViewport ()->GetCenter ();
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##cpm_delete", nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        int del_count = count_selected ( data );
-        ImGui::Text ( "%s %d %s?", _ ( "Delete" ), del_count, _ ( "file(s)" ) );
-        ImGui::Spacing ();
-
-        /* Velký počet zabalit do scrollable child regionu. */
-        const int inline_limit = 8;
-        bool use_scroll = ( del_count > inline_limit );
-        if ( use_scroll ) {
-            ImGui::BeginChild ( "##cpm_del_list",
-                                ImVec2 ( 420.0f, 180.0f ),
-                                ImGuiChildFlags_Borders );
-        }
-        for ( int i = 0; i < data->file_count; i++ ) {
-            if ( data->selected[i] ) {
+    /* #17 Delete N files (buňka F) - stav je v data->dlg.
+       s_del_names je jen pomocný buffer renderu (plní se každý snímek před modálem, nenese stav). */
+    {
+        static char s_del_names[PANEL_CPM_MAX_FILES][PANEL_CPM_DEL_NAME_MAX];
+        const char *del_items[PANEL_CPM_MAX_FILES];
+        int del_count = 0;
+        if ( data->dlg.pending_delete ) {
+            for ( int i = 0; i < data->file_count; i++ ) {
+                if ( !data->selected[i] ) continue;
                 char fn[16];
                 format_fullname ( &data->files[i], fn, sizeof ( fn ) );
-                ImGui::BulletText ( "%s (user %d)", fn, data->files[i].user );
+                /* ořez jen po celých znacích UTF-8 (překlad "user" bývá delší než anglický) */
+                int name_len = 0;
+                s_del_names[del_count][0] = '\0';
+                (void) mzdisk_dlg_append_line ( s_del_names[del_count], sizeof ( s_del_names[0] ), &name_len,
+                                                _ ( "%s (user %d)" ), fn, (int) data->files[i].user );
+                del_items[del_count] = s_del_names[del_count];
+                del_count++;
             }
         }
-        if ( use_scroll ) {
-            ImGui::EndChild ();
-        }
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        if ( ButtonMinWidth ( _ ( "Delete" ) ) ) {
+        char del_title[64];
+        snprintf ( del_title, sizeof ( del_title ), ngettext ( "Delete %d file?", "Delete %d files?", del_count ),
+                   del_count );
+        if ( mzdisk_dlg_confirm_list ( "cpm_delete", &data->dlg.pending_delete, del_title, del_items, del_count,
+                                       _L ( "Delete" ) ) == 1 ) {
+            const int attempted = count_selected ( data );
+            /* chybová hláška: řádek s vlastním důvodem pro každý soubor, který se smazat nepodařilo */
             char errors[512] = "";
-            int err_len = 0;
-            bool any_ok = false;
+            const int failed = panel_cpm_delete_selected ( data, disc, NULL, errors, (int) sizeof ( errors ) );
 
-            for ( int i = data->file_count - 1; i >= 0; i-- ) {
-                if ( !data->selected[i] ) continue;
-                en_MZDSK_RES res = panel_cpm_delete_file ( disc, &data->dpb, &data->files[i] );
-                if ( res == MZDSK_RES_OK ) {
-                    any_ok = true;
-                } else {
-                    char fn[16];
-                    format_fullname ( &data->files[i], fn, sizeof ( fn ) );
-                    int n = snprintf ( errors + err_len, sizeof ( errors ) - err_len,
-                                       "%s: %s\n", fn, mzdsk_get_error ( res ) );
-                    if ( n > 0 ) err_len += n;
-                }
-            }
-
-            if ( any_ok ) {
+            if ( failed < attempted ) {
                 *is_dirty = true;
-                st_MZDSK_DETECT_RESULT det;
-                memcpy ( &det.cpm_dpb, &data->dpb, sizeof ( st_MZDSK_CPM_DPB ) );
-                det.cpm_format = data->cpm_format;
-                panel_cpm_load ( data, disc, &det );
+                cpm_reload ( data, disc );
             }
-            if ( err_len > 0 ) {
+            if ( errors[0] ) {
                 data->has_error = true;
                 strncpy ( data->error_msg, errors, sizeof ( data->error_msg ) - 1 );
             }
-            ImGui::CloseCurrentPopup ();
         }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Cancel" ) ) ) {
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
     }
 
-    /* Rename popup */
-    if ( g_cpm_pending_rename ) {
-        ImGui::OpenPopup ( "##cpm_rename" );
-        g_cpm_pending_rename = false;
-    }
-
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##cpm_rename", nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        if ( g_cpm_rename_index >= 0 && g_cpm_rename_index < data->file_count ) {
-            st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[g_cpm_rename_index];
-            ImGui::Text ( "%s: %s.%s", _ ( "Current name" ), f->filename, f->extension );
-            ImGui::Spacing ();
-            ImGui::Text ( "%s:", _ ( "New name (NAME.EXT)" ) );
-            ImGui::SameLine ();
-            ImGui::SetNextItemWidth ( 200 );
-            if ( ImGui::IsWindowAppearing () ) ImGui::SetKeyboardFocusHere ();
-            bool enter = ImGui::InputText ( "##cpm_ren_input", g_cpm_rename_buf,
-                                            sizeof ( g_cpm_rename_buf ),
-                                            ImGuiInputTextFlags_EnterReturnsTrue );
-            ImGui::Spacing ();
-            ImGui::Separator ();
-            ImGui::Spacing ();
-
-            bool do_rename = enter || ButtonMinWidth ( "OK" );
-            if ( do_rename && g_cpm_rename_buf[0] != '\0' ) {
-                char new_name[9], new_ext[4];
-                if ( parse_cpm_name ( g_cpm_rename_buf, new_name, new_ext ) ) {
-                    en_MZDSK_RES res = panel_cpm_rename_file ( disc, &data->dpb, f, new_name, new_ext );
-                    if ( res == MZDSK_RES_OK ) {
-                        *is_dirty = true;
-                        st_MZDSK_DETECT_RESULT det;
-                        memcpy ( &det.cpm_dpb, &data->dpb, sizeof ( st_MZDSK_CPM_DPB ) );
-                        det.cpm_format = data->cpm_format;
-                        panel_cpm_load ( data, disc, &det );
-                    } else {
-                        data->has_error = true;
-                        snprintf ( data->error_msg, sizeof ( data->error_msg ),
-                                   "%s: %s", g_cpm_rename_buf, mzdsk_get_error ( res ) );
-                    }
+    /* #18 Rename (buňka D) - stav je v data->dlg */
+    {
+        const bool idx_ok = ( data->dlg.rename_index >= 0 && data->dlg.rename_index < data->file_count );
+        /* soubor mezitím zmizel (reload): nic k přejmenování */
+        if ( !idx_ok ) data->dlg.pending_rename = false;
+        char cur_name[16] = "";
+        if ( idx_ok ) {
+            const st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[data->dlg.rename_index];
+            snprintf ( cur_name, sizeof ( cur_name ), "%s.%s", f->filename, f->extension );
+        }
+        const int rr = mzdisk_dlg_rename ( "cpm_rename", &data->dlg.pending_rename, cur_name, _ ( "New name (NAME.EXT)" ),
+                                           data->dlg.rename_buf, (int) sizeof ( data->dlg.rename_buf ), NULL );
+        if ( rr == 1 && idx_ok ) {
+            st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[data->dlg.rename_index];
+            char new_name[9], new_ext[4];
+            if ( parse_cpm_name ( data->dlg.rename_buf, new_name, new_ext ) ) {
+                en_MZDSK_RES res = panel_cpm_rename_file ( disc, &data->dpb, f, new_name, new_ext );
+                if ( res == MZDSK_RES_OK ) {
+                    *is_dirty = true;
+                    const int user = f->user;
+                    cpm_reload ( data, disc );
+                    /* přejmenovaný soubor zůstane vybraný (indexy se po načtení mění) */
+                    const int ni = panel_cpm_find ( data, new_name, new_ext, user );
+                    if ( ni >= 0 && data->dir.visible[ni] ) panel_dir_select_only ( &data->dir, data->selected, ni );
                 } else {
                     data->has_error = true;
                     snprintf ( data->error_msg, sizeof ( data->error_msg ),
-                               "Invalid CP/M name: %s", g_cpm_rename_buf );
+                               "%s: %s", data->dlg.rename_buf, _ ( mzdisk_dlg_res_reason ( res ) ) );
                 }
-                g_cpm_rename_index = -1;
-                ImGui::CloseCurrentPopup ();
+            } else {
+                data->has_error = true;
+                snprintf ( data->error_msg, sizeof ( data->error_msg ),
+                           "%s: %s", _ ( "Invalid CP/M name" ), data->dlg.rename_buf );
             }
-            if ( !do_rename ) {
-                ImGui::SameLine ();
-                if ( ButtonMinWidth ( _ ( "Cancel" ) ) ) {
-                    g_cpm_rename_index = -1;
-                    ImGui::CloseCurrentPopup ();
+        }
+        if ( rr != -1 ) data->dlg.rename_index = -1;
+    }
+
+    /* Attributes... (d3-states E): hromadná změna usera a atributů, výběr >= 2 (K08) */
+    {
+        st_PANEL_CPM_ATTR_FORM *af = &data->dlg.attr;
+        const int n = count_selected ( data );
+        /* výběr mezitím zmizel (nové načtení): nic ke změně */
+        if ( af->open && n < 1 ) af->open = false;
+        const char *labels[4] = { _ ( "User" ), _ ( "Read-only" ), _ ( "System" ), _ ( "Archive" ) };
+        const char *tri[3] = { _ ( "Keep" ), _ ( "Set" ), _ ( "Clear" ) };
+        static const char *const nums[16] = { "0", "1", "2", "3", "4", "5", "6", "7",
+                                              "8", "9", "10", "11", "12", "13", "14", "15" };
+        const char *users[17];
+        users[0] = _ ( "Keep" );
+        for ( int u = 0; u < 16; u++ ) users[u + 1] = nums[u];
+        const float need = ImMax ( ui_segmented_fit_width ( tri, 3 ), ui_combo_fit_width ( users, 17 ) );
+        if ( mzdisk_dlg_form_begin ( "cpm_attrs", &af->open, _ ( "Attributes" ), labels, 4, need ) ) {
+            char sentence[96];
+            snprintf ( sentence, sizeof ( sentence ),
+                       ngettext ( "Change attributes of %d file.", "Change attributes of %d files.", n ), n );
+            ui_form_row_wide ();
+            ImGui::TextUnformatted ( sentence );
+            int uidx = ( af->user >= 0 && af->user <= 15 ) ? af->user + 1 : 0;
+            ui_form_row ( labels[0] );
+            if ( ui_combo ( "##cpm_attrs_user", &uidx, users, 17 ) ) af->user = uidx - 1;
+            ui_form_row ( labels[1] );
+            (void) ui_segmented ( "##cpm_attrs_ro", tri, 3, &af->ro );
+            ui_form_row ( labels[2] );
+            (void) ui_segmented ( "##cpm_attrs_sys", tri, 3, &af->sys );
+            ui_form_row ( labels[3] );
+            (void) ui_segmented ( "##cpm_attrs_arc", tri, 3, &af->arc );
+            if ( mzdisk_dlg_form_end ( NULL, _L ( "Apply##cpm_attrs" ), true, false ) == 1 ) {
+                char err[1024] = "";
+                int writes = 0;
+                const int failed = panel_cpm_apply_attr_form ( data, disc, af, &writes, err, (int) sizeof ( err ) );
+                /* příznak změny podle skutečných zápisů (i když u všech souborů něco selhalo) */
+                if ( writes > 0 ) *is_dirty = true;
+                if ( failed > 0 ) {
+                    data->has_error = true;
+                    snprintf ( data->error_msg, sizeof ( data->error_msg ), "%s", err );
                 }
             }
         }
-        ImGui::EndPopup ();
     }
 
-    /* Bulk Get ASK popup - musí být PŘED "Error popup", aby se nepřekrývaly. */
-    render_bulk_get_ask_popup ( data, disc, cfg );
-
-    /* Error popup */
-    if ( data->has_error ) {
-        ImGui::OpenPopup ( "##cpm_error" );
-        data->has_error = false;
+    /* #14 dotaz bulk Get - musí být PŘED chybou, aby se nepřekrývaly. */
+    {
+        st_CPM_GET_CTX gc = { data, disc, owner_session_id, check, data->bulk_get.is_mzf, &data->bulk_get.mzf_opts };
+        const st_PANEL_BULK_GET_SRC src = cpm_get_src ( &gc, cfg );
+        if ( panel_bulk_get_ask ( "cpm_bulk_get_ask", &data->bulk_get.run, &src ) ) cpm_bulk_get_finish ( data );
     }
 
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##cpm_error", nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        ImGui::TextColored ( ImVec4 ( 1.0f, 0.4f, 0.4f, 1.0f ), "%s", _ ( "Error" ) );
-        ImGui::Spacing ();
-        ImGui::TextUnformatted ( data->error_msg );
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-        if ( ButtonMinWidth ( "OK" ) ) {
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
-    }
+    /* #19 chyba operace (MM, bez řádku File); stav je per panel */
+    (void) mzdisk_dlg_message ( "cpm_error", &data->has_error, _ ( "Error" ), data->error_msg );
 }
 
 
@@ -2332,35 +1764,21 @@ static void process_popups ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc, bool 
 
 extern "C" void panel_cpm_render ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
                                     bool *is_dirty, st_MZDISK_CONFIG *cfg,
-                                    uint64_t owner_session_id )
+                                    uint64_t owner_session_id, bool busy, mzdisk_target_check_cb check )
 {
     if ( !data || !data->is_loaded ) {
         ImGui::TextDisabled ( "%s", _ ( "No CP/M directory data." ) );
         return;
     }
 
-    if ( ImGui::BeginTabBar ( "##cpm_tabs" ) ) {
+    st_CPM_DLG_KEYS keys;
+    cpm_dlg_keys_init ( &keys, owner_session_id );
 
-        if ( TabItemWithTooltip ( _ ( "Directory" ) ) ) {
-            render_directory_tab ( data, disc, is_dirty, cfg, owner_session_id );
-            ImGui::EndTabItem ();
-        }
+    render_directory_tab ( data, disc, is_dirty, cfg, owner_session_id, busy, &keys );
 
-        if ( TabItemWithTooltip ( _ ( "Alloc Map" ) ) ) {
-            render_alloc_map_tab ( data );
-            ImGui::EndTabItem ();
-        }
-
-        ImGui::EndTabBar ();
-    }
-
-    /* popupy a dialogy jsou na úrovni okna, ne uvnitř tabu */
-    process_popups ( data, disc, is_dirty, cfg );
-
-    st_MZDSK_DETECT_RESULT det;
-    memcpy ( &det.cpm_dpb, &data->dpb, sizeof ( st_MZDSK_CPM_DPB ) );
-    det.cpm_format = data->cpm_format;
-    process_dialogs ( data, disc, is_dirty, cfg, &det );
+    /* popupy a dialogy jsou na úrovni okna, za obsahem */
+    process_popups ( data, disc, is_dirty, cfg, owner_session_id, check );
+    process_dialogs ( data, disc, cfg, &keys, owner_session_id, check );
 }
 
 
@@ -2369,377 +1787,104 @@ extern "C" void panel_cpm_render ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
  * ========================================================================= */
 
 
-/** @brief Příznak: výsledky Check jsou k dispozici. */
-static bool g_cpm_check_done = false;
-
-/** @brief Log výsledků Check. */
-static char g_cpm_check_log[4096] = "";
-
-/** @brief Délka textu v check logu. */
-static int g_cpm_check_log_len = 0;
-
-/** @brief Počet souborů s chybami. */
-static int g_cpm_check_errors = 0;
-
-/** @brief Příznak: čekáme na potvrzení Defrag. */
-static bool g_cpm_pending_defrag = false;
-
-/** @brief Příznak: defragmentace právě probíhá. */
-static bool g_cpm_defrag_running = false;
-
-/** @brief Log defragmentace (progress callback). */
-static char g_cpm_defrag_log[4096] = "";
-
-/** @brief Délka textu v defrag logu. */
-static int g_cpm_defrag_log_len = 0;
-
-/* Async infrastruktura pro defrag (audit C-5): defrag běží ve worker
- * threadu, aby UI nezamrzlo. Hlavní smyčka každý frame kontroluje
- * `g_cpm_defrag_done` a když je nastaven na 1, `WaitThread` posbírá
- * výsledek a finalizuje UI state. */
-static SDL_Thread *g_cpm_defrag_thread = nullptr;
-static SDL_Mutex *g_cpm_defrag_mutex = nullptr;
-static SDL_AtomicInt g_cpm_defrag_done;
-static en_MZDSK_RES g_cpm_defrag_result = MZDSK_RES_OK;
-
-/** @brief Kontext předávaný do worker threadu. Kopie dpb, ne pointer
- *  do `data`, aby panel mohl žít svým životem během defragu. */
-static struct cpm_defrag_ctx {
-    st_MZDSK_DISC *disc;
-    st_MZDSK_CPM_DPB dpb;
-} g_cpm_defrag_ctx;
-
-/** @brief Příznak: čekáme na potvrzení Format File Area. */
-static bool g_cpm_pending_format = false;
-
-/** @brief Příznak: výsledek maintenance operace. */
-static bool g_cpm_maint_result = false;
-
-/** @brief Zpráva výsledku. */
-static char g_cpm_maint_msg[512] = "";
-
-/** @brief Příznak: výsledek je chyba. */
-static bool g_cpm_maint_is_error = false;
-
-
-/**
- * @brief Callback pro průběh defragmentace - ukládá zprávy do logu.
- *
- * Volán z worker threadu (audit C-5), proto zápis do `g_cpm_defrag_log`
- * chráníme `g_cpm_defrag_mutex`. UI render čte buffer pod stejným
- * lockem (viz render funkce).
- *
- * @param message Textová zpráva.
- * @param user_data Nepoužívá se.
- */
-static void cpm_defrag_progress_cb ( const char *message, void *user_data )
+extern "C" bool panel_cpm_maintenance_render ( st_PANEL_CPM_DATA *data,
+                                               st_MZDSK_DISC *disc,
+                                               st_MZDSK_DETECT_RESULT *detect,
+                                               bool *is_dirty,
+                                               st_MZDISK_BG_JOB *job,
+                                               bool busy )
 {
-    (void) user_data;
-    if ( g_cpm_defrag_mutex ) SDL_LockMutex ( g_cpm_defrag_mutex );
-    /* Ochrana proti heap overflow: pokud je buffer plný, další zprávy
-     * zahodit. Bez této kontroly mohl `snprintf` vrátit n > dostupné
-     * místo a následný `log_len += n` způsobil, že další volání počítalo
-     * `sizeof(log) - log_len` jako záporné/podteklé číslo a zapsalo
-     * mimo buffer. */
-    size_t capacity = sizeof ( g_cpm_defrag_log );
-    if ( (size_t) g_cpm_defrag_log_len < capacity - 1 ) {
-        size_t remaining = capacity - (size_t) g_cpm_defrag_log_len;
-        int n = snprintf ( g_cpm_defrag_log + g_cpm_defrag_log_len, remaining, "%s", message );
-        if ( n > 0 ) {
-            if ( (size_t) n >= remaining ) {
-                g_cpm_defrag_log_len = (int) ( capacity - 1 );
-            } else {
-                g_cpm_defrag_log_len += n;
-            }
-        }
+    bool start_defrag = false;
+
+    /* Karty pod sebou (koncept d3-maint-v2, buňky B, D, E, F); během úlohy
+       jsou tlačítka zakázaná a výsledek údržby ukazuje jen karta `job->op` (K06). */
+
+    /* Check Extents: výsledek patří datům panelu, každý zápis na disk ho smaže
+       (panel_cpm_load, K16); během defragmentace se neukazuje (disk se mění) */
+    if ( panel_maint_card_begin ( "cpm_maint_check", _ ( "Check Extents" ),
+                                  _ ( "Verifies extent consistency for all files. Read-only operation - no data is modified." ),
+                                  _L ( "Check" ), !busy ) ) {
+        panel_cpm_check_extents ( data, disc );
     }
-    if ( g_cpm_defrag_mutex ) SDL_UnlockMutex ( g_cpm_defrag_mutex );
-}
-
-
-/**
- * @brief Worker thread entry point pro defragmentaci.
- *
- * Běží mimo UI thread - volá synchronní `mzdsk_cpm_defrag()` s
- * progress callbackem a po dokončení nastaví atomic done flag, který
- * UI render loop poté zachytí.
- */
-static int cpm_defrag_thread_fn ( void *user_data )
-{
-    (void) user_data;
-    g_cpm_defrag_result = mzdsk_cpm_defrag ( g_cpm_defrag_ctx.disc,
-                                               &g_cpm_defrag_ctx.dpb,
-                                               cpm_defrag_progress_cb, nullptr );
-    SDL_SetAtomicInt ( &g_cpm_defrag_done, 1 );
-    return 0;
-}
-
-
-extern "C" void panel_cpm_maintenance_render ( st_PANEL_CPM_DATA *data,
-                                                st_MZDSK_DISC *disc,
-                                                st_MZDSK_DETECT_RESULT *detect,
-                                                bool *is_dirty )
-{
-    ImVec2 center = ImGui::GetMainViewport ()->GetCenter ();
-
-    ImGui::TextWrapped ( "%s", _ ( "CP/M disk maintenance operations." ) );
-    ImGui::Spacing ();
-    ImGui::Separator ();
-    ImGui::Spacing ();
-
-    /* --- Check --- */
-    ImGui::Text ( "%s", _ ( "Check Extents" ) );
-    ImGui::TextWrapped ( "%s", _ ( "Verifies extent consistency for all files. Read-only operation - no data is modified." ) );
-    ImGui::Spacing ();
-    if ( ImGui::Button ( _ ( "Check" ) ) ) {
-        g_cpm_check_log[0] = '\0';
-        g_cpm_check_log_len = 0;
-        g_cpm_check_errors = 0;
-        g_cpm_check_done = false;
-
-        int total_ok = 0;
-        for ( int i = 0; i < data->file_count; i++ ) {
-            st_MZDSK_CPM_FILE_INFO_EX *f = &data->files[i];
-            st_MZDSK_CPM_EXTENT_CHECK result;
-
-            char fname[9], ext_buf[4];
-            /* extrahovat jméno a příponu jako C řetězce */
-            snprintf ( fname, sizeof ( fname ), "%-8.8s", f->filename );
-            snprintf ( ext_buf, sizeof ( ext_buf ), "%-3.3s", f->extension );
-
-            int rc = mzdsk_cpm_check_extents ( disc, &data->dpb,
-                                                fname, ext_buf, f->user, &result );
-            if ( rc < 0 ) {
-                int n = snprintf ( g_cpm_check_log + g_cpm_check_log_len,
-                                   sizeof ( g_cpm_check_log ) - g_cpm_check_log_len,
-                                   "%s.%s (U%d): read error\n", f->filename, f->extension, f->user );
-                if ( n > 0 ) g_cpm_check_log_len += n;
-                g_cpm_check_errors++;
-            } else if ( result.count > 0 ) {
-                int n = snprintf ( g_cpm_check_log + g_cpm_check_log_len,
-                                   sizeof ( g_cpm_check_log ) - g_cpm_check_log_len,
-                                   "%s.%s (U%d): %d missing extent(s)\n",
-                                   f->filename, f->extension, f->user, result.count );
-                if ( n > 0 ) g_cpm_check_log_len += n;
-                g_cpm_check_errors++;
-            } else {
-                total_ok++;
-            }
-        }
-
-        /* shrnutí */
-        int n = snprintf ( g_cpm_check_log + g_cpm_check_log_len,
-                           sizeof ( g_cpm_check_log ) - g_cpm_check_log_len,
-                           "\n--- %d file(s) checked, %d OK, %d error(s) ---\n",
-                           data->file_count, total_ok, g_cpm_check_errors );
-        if ( n > 0 ) g_cpm_check_log_len += n;
-        g_cpm_check_done = true;
-    }
-
-    /* check log */
-    if ( g_cpm_check_done ) {
-        ImGui::Spacing ();
-        if ( g_cpm_check_errors == 0 ) {
-            ImGui::TextColored ( ImVec4 ( 0.4f, 1.0f, 0.4f, 1.0f ), "%s",
-                                _ ( "All files OK." ) );
+    if ( !busy && data->check.done ) {
+        char text[128];
+        const bool ok = ( data->check.errors == 0 );
+        if ( ok ) {
+            snprintf ( text, sizeof ( text ), "%s", _ ( "All files OK." ) );
+            panel_maint_result ( true, text );
         } else {
-            ImGui::TextColored ( ImVec4 ( 1.0f, 0.4f, 0.4f, 1.0f ), "%d %s",
-                                g_cpm_check_errors, _ ( "file(s) with errors" ) );
+            snprintf ( text, sizeof ( text ),
+                       ngettext ( "%d file with errors", "%d files with errors", data->check.errors ),
+                       data->check.errors );
+            /* nálezy nejsou selhání kontroly: jantarově, mezera jako u panel_maint_result() (D6) */
+            ui_gap ( UI_ROW_GAP );
+            panel_maint_result_tone ( UI_STATUS_WARN, text );
         }
-        ImGui::BeginChild ( "check_log", ImVec2 ( 0, 200 ), ImGuiChildFlags_Borders );
-        ImGui::TextUnformatted ( g_cpm_check_log );
-        ImGui::EndChild ();
+        /* log kontroly je anglický technický výpis (K20) */
+        panel_maint_log ( "check_log", data->check.log );
     }
+    panel_maint_card_end ();
 
-    ImGui::Spacing ();
-    ImGui::Separator ();
-    ImGui::Spacing ();
+    /* defragmentace běží jako úloha session, průběh a výsledek v `job` */
+    if ( panel_maint_card_begin ( "cpm_maint_defrag", _ ( "Defragmentation" ),
+                                  _ ( "Reads all files into memory, formats directory, and writes files sequentially without gaps. System tracks and attributes are preserved." ),
+                                  _L ( "Defragment" ), !busy ) ) {
+        data->dlg.pending_defrag = true;
+    }
+    panel_maint_job_view ( job, MZDISK_MAINT_OP_DEFRAG, busy, "defrag_log" );
+    panel_maint_card_end ();
 
-    /* --- Defrag --- */
-    ImGui::Text ( "%s", _ ( "Defragmentation" ) );
-    ImGui::TextWrapped ( "%s", _ ( "Reads all files into memory, formats directory, and writes files sequentially without gaps. System tracks and attributes are preserved." ) );
-    ImGui::Spacing ();
+    if ( panel_maint_card_begin ( "cpm_maint_format", _ ( "Format (File Area)" ),
+                                  _ ( "Erases directory (fills with 0xE5). System tracks (CCP+BDOS+BIOS) are preserved. All files become inaccessible." ),
+                                  _L ( "Format File Area" ), !busy ) ) {
+        data->dlg.pending_format = true;
+    }
+    panel_maint_job_view ( job, MZDISK_MAINT_OP_FORMAT, busy, "format_log" );
+    panel_maint_card_end ();
 
-    /* Polling worker threadu: každý frame kontrolujeme, jestli dokončil.
-     * Pokud ano, posbíráme výsledek přes SDL_WaitThread a finalizujeme
-     * UI state (reload panelu, maint_msg). Audit C-5. */
-    if ( g_cpm_defrag_running && SDL_GetAtomicInt ( &g_cpm_defrag_done ) ) {
-        if ( g_cpm_defrag_thread ) {
-            SDL_WaitThread ( g_cpm_defrag_thread, nullptr );
-            g_cpm_defrag_thread = nullptr;
+    /* ======= Potvrzovací dialogy (stav je v data->dlg, kreslí panel, jehož dlg je vyvolal) ======= */
+
+    /* #20 Defragmentation (buňka A): po potvrzení ji spustí volající jako úlohu session */
+    {
+        st_MZDISK_DLG_CONFIRM c;
+        memset ( &c, 0, sizeof ( c ) );
+        c.title = _ ( "Defragmentation" );
+        c.text = _ ( "This will read all files into memory, format the directory, and write files sequentially without gaps. System tracks, attributes and user numbers are preserved." );
+        c.warning = _ ( "WARNING: If the process is interrupted, data may be lost!" );
+        c.warning_tone = UI_FOOTER_TONE_ERROR;
+        c.confirm_label = _L ( "Defragment" );
+        c.destructive = true;
+        if ( mzdisk_dlg_confirm ( "cpm_defrag_confirm", &data->dlg.pending_defrag, &c ) == 1 && !busy ) {
+            start_defrag = true;
         }
-        g_cpm_defrag_running = false;
-        en_MZDSK_RES res = g_cpm_defrag_result;
-        if ( res == MZDSK_RES_OK ) {
-            *is_dirty = true;
-            panel_cpm_load ( data, disc, detect );
-            g_cpm_maint_is_error = false;
-            snprintf ( g_cpm_maint_msg, sizeof ( g_cpm_maint_msg ),
-                       "%s", _ ( "Defragmentation completed successfully." ) );
-        } else {
-            g_cpm_maint_is_error = true;
-            snprintf ( g_cpm_maint_msg, sizeof ( g_cpm_maint_msg ),
-                       "%s: %s", _ ( "Defragmentation failed" ), mzdsk_get_error ( res ) );
-        }
-        g_cpm_maint_result = true;
     }
 
-    if ( g_cpm_defrag_running ) ImGui::BeginDisabled ();
-    if ( ImGui::Button ( _ ( "Defragment" ) ) ) {
-        g_cpm_pending_defrag = true;
-    }
-    if ( g_cpm_defrag_running ) ImGui::EndDisabled ();
-
-    /* Indikátor běhu defragu - doplňuje disabled button. */
-    if ( g_cpm_defrag_running ) {
-        ImGui::SameLine ();
-        ImGui::TextColored ( ImVec4 ( 1.0f, 0.85f, 0.2f, 1.0f ),
-                             "%s", _ ( "Defragmentation in progress..." ) );
-    }
-
-    /* defrag log - čteme pod mutexem, worker thread do něj zapisuje
-     * z progress callbacku. */
-    bool have_log;
-    if ( g_cpm_defrag_mutex ) SDL_LockMutex ( g_cpm_defrag_mutex );
-    have_log = ( g_cpm_defrag_log_len > 0 );
-    if ( g_cpm_defrag_mutex ) SDL_UnlockMutex ( g_cpm_defrag_mutex );
-
-    if ( have_log ) {
-        ImGui::Spacing ();
-        ImGui::BeginChild ( "cpm_defrag_log", ImVec2 ( 0, 150 ), ImGuiChildFlags_Borders );
-        if ( g_cpm_defrag_mutex ) SDL_LockMutex ( g_cpm_defrag_mutex );
-        ImGui::TextUnformatted ( g_cpm_defrag_log );
-        if ( g_cpm_defrag_mutex ) SDL_UnlockMutex ( g_cpm_defrag_mutex );
-        ImGui::SetScrollHereY ( 1.0f );
-        ImGui::EndChild ();
-    }
-
-    ImGui::Spacing ();
-    ImGui::Separator ();
-    ImGui::Spacing ();
-
-    /* --- Format File Area --- */
-    ImGui::Text ( "%s", _ ( "Format (File Area)" ) );
-    ImGui::TextWrapped ( "%s", _ ( "Erases directory (fills with 0xE5). System tracks (CCP+BDOS+BIOS) are preserved. All files become inaccessible." ) );
-    ImGui::Spacing ();
-    if ( ImGui::Button ( _ ( "Format File Area" ) ) ) {
-        g_cpm_pending_format = true;
-    }
-
-    /* ======= Potvrzovací dialogy ======= */
-
-    /* Defrag potvrzení */
-    if ( g_cpm_pending_defrag ) {
-        ImGui::OpenPopup ( "##cpm_defrag_confirm" );
-        g_cpm_pending_defrag = false;
-    }
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##cpm_defrag_confirm", nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        ImGui::Text ( "%s", _ ( "Defragmentation" ) );
-        ImGui::Spacing ();
-        ImGui::TextWrapped ( "%s", _ ( "This will read all files into memory, format the directory, and write files sequentially without gaps. System tracks, attributes and user numbers are preserved." ) );
-        ImGui::Spacing ();
-        ImGui::TextColored ( ImVec4 ( 1.0f, 0.7f, 0.3f, 1.0f ), "%s",
-                            _ ( "WARNING: If the process is interrupted, data may be lost!" ) );
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        if ( ImGui::Button ( _ ( "Defragment" ), ImVec2 ( 160, 0 ) ) ) {
-            /* Asynchronní defrag: vyčistíme log, spustíme worker thread,
-             * zavřeme popup. UI render loop potom každý frame pollí
-             * `g_cpm_defrag_done` a finalizuje po dokončení. Audit C-5. */
-            g_cpm_defrag_log[0] = '\0';
-            g_cpm_defrag_log_len = 0;
-            g_cpm_defrag_running = true;
-            g_cpm_defrag_result = MZDSK_RES_OK;
-            SDL_SetAtomicInt ( &g_cpm_defrag_done, 0 );
-
-            if ( !g_cpm_defrag_mutex ) g_cpm_defrag_mutex = SDL_CreateMutex ();
-
-            g_cpm_defrag_ctx.disc = disc;
-            memcpy ( &g_cpm_defrag_ctx.dpb, &data->dpb, sizeof ( st_MZDSK_CPM_DPB ) );
-
-            g_cpm_defrag_thread = SDL_CreateThread ( cpm_defrag_thread_fn, "cpm_defrag", nullptr );
-            if ( !g_cpm_defrag_thread ) {
-                /* Fallback na synchronní cestu pokud thread nejde spustit. */
-                g_cpm_defrag_running = false;
-                g_cpm_defrag_result = mzdsk_cpm_defrag ( disc, &data->dpb,
-                                                          cpm_defrag_progress_cb, nullptr );
-                SDL_SetAtomicInt ( &g_cpm_defrag_done, 1 );
-            }
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::SameLine ();
-        if ( ImGui::Button ( _ ( "Cancel" ), ImVec2 ( 160, 0 ) ) ) {
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
-    }
-
-    /* Format File Area potvrzení */
-    if ( g_cpm_pending_format ) {
-        ImGui::OpenPopup ( "##cpm_format_confirm" );
-        g_cpm_pending_format = false;
-    }
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##cpm_format_confirm", nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        ImGui::Text ( "%s", _ ( "Format File Area" ) );
-        ImGui::Spacing ();
-        ImGui::TextWrapped ( "%s", _ ( "This will erase the entire CP/M directory. All files will become inaccessible. System tracks will be preserved." ) );
-        ImGui::Spacing ();
-        ImGui::TextColored ( ImVec4 ( 1.0f, 0.4f, 0.4f, 1.0f ), "%s",
-                            _ ( "WARNING: This operation cannot be undone!" ) );
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-
-        if ( ButtonMinWidth ( _ ( "Format" ) ) ) {
+    /* #21 Format File Area (buňka A) */
+    {
+        st_MZDISK_DLG_CONFIRM c;
+        memset ( &c, 0, sizeof ( c ) );
+        c.title = _ ( "Format File Area" );
+        c.text = _ ( "This will erase the entire CP/M directory. All files will become inaccessible. System tracks will be preserved." );
+        c.warning = _ ( "WARNING: This operation cannot be undone!" );
+        c.warning_tone = UI_FOOTER_TONE_ERROR;
+        c.confirm_label = _L ( "Format" );
+        c.destructive = true;
+        if ( mzdisk_dlg_confirm ( "cpm_format_confirm", &data->dlg.pending_format, &c ) == 1 && !busy ) {
             en_MZDSK_RES res = mzdsk_cpm_format_directory ( disc, &data->dpb );
+            /* výsledek v kartě a ve stavovém řádku (mzdisk_session_poll_job), K06 */
+            mzdisk_bg_job_set_result ( job, MZDISK_MAINT_OP_FORMAT, res );
+            /* i neúspěšný Format mohl adresář částečně přepsat: výsledek Check
+             * zahodit vždy (K16); úspěch označí a znovu načte panel, neúspěch
+             * mzdisk_session_poll_job() (dirty a obnova všech panelů) */
+            panel_cpm_check_invalidate ( data );
             if ( res == MZDSK_RES_OK ) {
                 *is_dirty = true;
                 panel_cpm_load ( data, disc, detect );
-                g_cpm_maint_is_error = false;
-                snprintf ( g_cpm_maint_msg, sizeof ( g_cpm_maint_msg ),
-                           "%s", _ ( "File area format completed successfully." ) );
-            } else {
-                g_cpm_maint_is_error = true;
-                snprintf ( g_cpm_maint_msg, sizeof ( g_cpm_maint_msg ),
-                           "%s: %s", _ ( "Format failed" ), mzdsk_get_error ( res ) );
             }
-            g_cpm_maint_result = true;
-            ImGui::CloseCurrentPopup ();
         }
-        ImGui::SameLine ();
-        if ( ButtonMinWidth ( _ ( "Cancel" ) ) ) {
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
     }
 
-    /* Výsledek operace */
-    if ( g_cpm_maint_result ) {
-        ImGui::OpenPopup ( "##cpm_maint_result" );
-        g_cpm_maint_result = false;
-    }
-    ImGui::SetNextWindowPos ( center, ImGuiCond_Appearing, ImVec2 ( 0.5f, 0.5f ) );
-    if ( ImGui::BeginPopupModal ( "##cpm_maint_result", nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar ) ) {
-        if ( g_cpm_maint_is_error ) {
-            ImGui::TextColored ( ImVec4 ( 1.0f, 0.4f, 0.4f, 1.0f ), "%s", _ ( "Error" ) );
-        } else {
-            ImGui::TextColored ( ImVec4 ( 0.4f, 1.0f, 0.4f, 1.0f ), "%s", _ ( "Success" ) );
-        }
-        ImGui::Spacing ();
-        ImGui::TextUnformatted ( g_cpm_maint_msg );
-        ImGui::Spacing ();
-        ImGui::Separator ();
-        ImGui::Spacing ();
-        if ( ButtonMinWidth ( "OK" ) ) {
-            ImGui::CloseCurrentPopup ();
-        }
-        ImGui::EndPopup ();
-    }
+    /* modál výsledku #22 zmizel (K06): výsledek je v kartě a ve stavovém řádku */
+    return start_defrag;
 }
+

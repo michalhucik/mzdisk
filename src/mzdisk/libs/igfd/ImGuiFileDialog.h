@@ -550,6 +550,10 @@ private:
     std::vector<std::string>::iterator m_PopupComposedPath;       // iterator on m_CurrentPathDecomposition for Current Path popup
     std::string m_LastSelectedFileName;                           // for shift multi selection
     std::set<std::string> m_SelectedFileNames;                    // the user selection of FilePathNames
+    /* mz800emu: táž jména jako m_SelectedFileNames v pořadí, v jakém do výběru přibyla (std::set pořadí zahodí);
+     * vede je m_AddFileNameInSelection(), m_RemoveFileNameInSelection() a m_ClearSelection().
+     * Invariant: stejná množina jmen jako m_SelectedFileNames, každé jméno jednou. */
+    std::vector<std::string> m_SelectedFileNamesOrder;
     bool m_CreateDirectoryMode = false;                           // for create directory widget
     std::string m_FileSystemName;
     std::unique_ptr<IFileSystem> m_FileSystemPtr = nullptr;
@@ -588,6 +592,7 @@ private:
     static void m_CompleteFileInfos(const std::shared_ptr<FileInfos>& vInfos);                    // set time and date infos of a file (detail view mode)
     void m_RemoveFileNameInSelection(const std::string& vFileName);                               // selection : remove a file name
     void m_AddFileNameInSelection(const std::string& vFileName, bool vSetLastSelectionFileName);  // selection : add a file name
+    void m_ClearSelection();                                                                      // mz800emu: selection : clear (set and order)
     void m_AddFile(const FileDialogInternal& vFileDialogInternal, const std::string& vPath, const std::string& vFileName,
                    const FileType& vFileType);  // add file called by scandir
     void m_AddPath(const FileDialogInternal& vFileDialogInternal, const std::string& vPath, const std::string& vFileName,
@@ -647,6 +652,7 @@ public:
     std::string GetResultingFileName(FileDialogInternal& vFileDialogInternal, IGFD_ResultMode vFlag);
     std::string GetResultingFilePathName(FileDialogInternal& vFileDialogInternal, IGFD_ResultMode vFlag);
     std::map<std::string, std::string> GetResultingSelection(FileDialogInternal& vFileDialogInternal, IGFD_ResultMode vFlag);
+    std::vector<std::string> GetResultingSelectionOrdered(FileDialogInternal& vFileDialogInternal, IGFD_ResultMode vFlag);  // mz800emu: výběr v pořadí přidání
 
     void DrawDirectoryCreation(const FileDialogInternal& vFileDialogInternal);  // draw directory creation widget
     void DrawPathComposer(const FileDialogInternal& vFileDialogInternal);
@@ -795,6 +801,7 @@ private:
         bool canBeSaved                              = false;  // defined by code, can be used for prevent serialization / deserialization
         size_t displayOrder                          = 0U;     // the display order will be usedf first, then alphanumeric
         bool defaultOpened                           = false;  // the group is opened by default
+        bool opened                                  = false;  // mz800emu: aktuální rozbalení skupiny (sdílené všemi dialogy, persistuje aplikace)
         bool canBeEdited                             = false;  // will show +/- button for add/remove place in the group
         char editBuffer[MAX_FILE_DIALOG_NAME_BUFFER] = "";     // temp buffer for name edition
         int32_t selectedPlaceForEdition              = -1;
@@ -935,6 +942,7 @@ public:
     bool IsOk() const;                                                                                       // true => Dialog Closed with Ok result / false : Dialog closed with cancel result
     std::map<std::string, std::string> GetSelection(IGFD_ResultMode vFlag = IGFD_ResultMode_KeepInputFile);  // Open File behavior : will return selection via a
                                                                                                              // map<FileName, FilePathName>
+    std::vector<std::string> GetSelectionOrdered(IGFD_ResultMode vFlag = IGFD_ResultMode_KeepInputFile);    // mz800emu: celé cesty výběru v pořadí, v jakém do něj soubory přibyly
     std::string GetFilePathName(IGFD_ResultMode vFlag = IGFD_ResultMode_AddIfNoFileExt);                     // Save File behavior : will return the current file path name
     std::string GetCurrentFileName(IGFD_ResultMode vFlag = IGFD_ResultMode_AddIfNoFileExt);                  // Save File behavior : will return the content file name
     std::string GetCurrentPath();                                                                            // will return current file path
@@ -988,6 +996,7 @@ protected:
     virtual bool m_DrawOkButton();                  // draw ok button
     virtual bool m_DrawCancelButton();              // draw cancel button
     virtual void m_DrawSidePane(float vHeight);     // draw side pane
+    bool m_DirOpenedByLastClick = false;            // mz800emu: the last accepted click of a row opened a directory (see m_SelectableItem)
     virtual bool m_Selectable(int vRowIdx, const char* vLabel, bool vSelected, ImGuiSelectableFlags vFlags, const ImVec2& vSizeArg);
     virtual void m_SelectableItem(int vRowIdx, std::shared_ptr<FileInfos> vInfos, bool vSelected, const char* vFmt, ...);  // draw a custom selectable behavior item
     virtual void m_drawColumnText(int vColIdx, const char* vLabel, bool vSelected, bool vHovered);

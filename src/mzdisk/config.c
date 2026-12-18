@@ -1,9 +1,11 @@
 /**
  * @file config.c
- * @brief Implementace konfigurace - čtení/zápis mzdisk.ini.
+ * @brief Implementace konfigurace - čtení/zápis mzdisk.ini v adresáři nastavení.
  *
  * Jednoduchý INI parser ve formátu [sekce] + klíč=hodnota.
- * Nepoužívá externí knihovnu.
+ * Nepoužívá externí knihovnu. Adresář nastavení (výchozí je pracovní
+ * adresář) se volí přes mzdisk_config_set_dir(); všechny souborové operace
+ * jdou přes fs_utf8, takže cesta smí obsahovat diakritiku (UTF-8).
  *
  * @par Licence:
  * GNU General Public License v3 (GPLv3)
@@ -13,10 +15,37 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #include "config.h"
-#include "panels/panel_settings.h"
+#include "dir_memory.h"
+#include "fs_utf8.h"
+
+
+/** @brief Plná cesta k mzdisk.ini odvozená z adresáře nastavení (viz mzdisk_config_set_dir); výchozí je holé jméno souboru. */
+static char s_config_path[MZDISK_CONFIG_PATH_MAX] = MZDISK_CONFIG_FILENAME;
+
+
+bool mzdisk_config_set_dir ( const char *dir )
+{
+    char path[MZDISK_CONFIG_PATH_MAX];
+    const char *d = ( dir != NULL ) ? dir : "";
+
+    if ( mzdisk_fs_path_join ( d, MZDISK_CONFIG_FILENAME, path, sizeof ( path ) ) != 0 ) return false;
+
+    /* Dočasný soubor zápisu "<cesta>.tmp.<pid>" se musí vejít do MZDISK_CONFIG_PATH_MAX. */
+    char suffix[40];
+    int sl = snprintf ( suffix, sizeof ( suffix ), ".tmp.%d", (int) getpid () );
+    if ( sl < 0 || strlen ( path ) + (size_t) sl >= MZDISK_CONFIG_PATH_MAX ) return false;
+
+    snprintf ( s_config_path, sizeof ( s_config_path ), "%s", path );
+    return true;
+}
+
+
+const char *mzdisk_config_file_path ( void )
+{
+    return s_config_path;
+}
 
 
 /** @brief Klíče pro tab visibility v INI souboru (odpovídá en_MZDISK_TAB). */
@@ -52,11 +81,20 @@ void mzdisk_config_init ( st_MZDISK_CONFIG *cfg )
         cfg->recent_files[i][0] = '\0';
     }
 
+    /* výchozí paměť souborového dialogu: prázdná, jen Devices rozbalené */
+    cfg->recent_dir_count = 0;
+    for ( int i = 0; i < MZDISK_CONFIG_RECENT_DIRS_MAX; i++ ) {
+        cfg->recent_dirs[i][0] = '\0';
+    }
+    cfg->bookmark_count = 0;
+    memset ( cfg->bookmarks, 0, sizeof ( cfg->bookmarks ) );
+    cfg->places_bookmarks_open = false;
+    cfg->places_recent_open = false;
+    cfg->places_devices_open = true;
+
     /* výchozí nastavení Settings */
     strncpy ( cfg->language, "auto", MZDISK_CONFIG_LANG_MAX );
-    cfg->font_family_idx = 0;
-    cfg->font_size = MZDISK_CONFIG_DEFAULT_FONT_SIZE;
-    cfg->theme_idx = 0;
+    cfg->ui_scale_percent = MZDISK_CONFIG_UI_SCALE_DEFAULT;
 
     /* výchozí kódování jmen: EU UTF-8 */
     cfg->boot_name_charset = MZDSK_NAME_CHARSET_EU_UTF8;
@@ -72,6 +110,7 @@ void mzdisk_config_init ( st_MZDISK_CONFIG *cfg )
     /* výchozí šířky splitterů */
     cfg->create_splitter_w = 220.0f;
     cfg->filebrowser_splitter_w = 200.0f;
+    cfg->dir_detail_visible = true;
 
     /* multi-window: ve výchozím stavu nahrazujeme disk v aktuálním okně
      * (klasické chování) */
@@ -93,16 +132,57 @@ static void trim_trailing ( char *s )
 }
 
 
+/**
+ * @brief Velikost bufferu řádku mzdisk.ini při čtení (včetně konce řádku a nuly).
+ *
+ * Záložka se jménem do 127 bajtů a cestou do 1023 bajtů se vejde vždy.
+ * Delší řádek se při načtení zahodí celý.
+ */
+#define CONFIG_LINE_MAX ( MZDISK_CONFIG_PATH_MAX + MZDISK_CONFIG_BOOKMARK_NAME_MAX + 64 )
+
+
+/**
+ * @brief Rozebere indexovaný klíč "<prefix><N>".
+ *
+ * @param key    Klíč z INI.
+ * @param prefix Očekávaná předpona (např. "bookmark_").
+ * @param max    Nejvyšší povolený index.
+ * @return N v rozsahu 1..max; 0, když klíč nemá předponu, za ní nejsou jen číslice
+ *         nebo je N mimo rozsah.
+ */
+static int config_key_index ( const char *key, const char *prefix, int max )
+{
+    size_t pl = strlen ( prefix );
+    if ( strncmp ( key, prefix, pl ) != 0 ) return 0;
+    const char *num = key + pl;
+    if ( *num == '\0' ) return 0;
+    char *end = NULL;
+    long v = strtol ( num, &end, 10 );
+    if ( *end != '\0' || v < 1 || v > max ) return 0;
+    return (int) v;
+}
+
+
 bool mzdisk_config_load ( st_MZDISK_CONFIG *cfg )
 {
-    FILE *f = fopen ( MZDISK_CONFIG_FILENAME, "r" );
+    FILE *f = mzdisk_fs_fopen ( s_config_path, "r" );
     if ( !f ) return false;
 
-    char line[MZDISK_CONFIG_PATH_MAX + 64];
+    char line[CONFIG_LINE_MAX];
     char current_section[64] = "";
     int recent_idx = 0;
+    int recent_dir_idx = 0;
+    int bookmark_idx = 0;
 
     while ( fgets ( line, sizeof ( line ), f ) ) {
+        /* řádek delší než buffer (bez konce řádku a ne poslední v souboru) se zahodí
+         * celý včetně zbytku, aby se zbytek nikdy nevyhodnotil jako další klíč */
+        size_t ll = strlen ( line );
+        if ( ll > 0 && line[ll - 1] != '\n' && !feof ( f ) ) {
+            int ch;
+            while ( ( ch = fgetc ( f ) ) != EOF && ch != '\n' ) {}
+            continue;
+        }
         trim_trailing ( line );
 
         /* přeskočit prázdné řádky a komentáře */
@@ -154,18 +234,20 @@ bool mzdisk_config_load ( st_MZDISK_CONFIG *cfg )
         } else if ( strcmp ( key, "language" ) == 0 ) {
             strncpy ( cfg->language, val, MZDISK_CONFIG_LANG_MAX - 1 );
             cfg->language[MZDISK_CONFIG_LANG_MAX - 1] = '\0';
-        } else if ( strcmp ( key, "font_family" ) == 0 ) {
-            /* Audit M-32: clamp do platného rozsahu; ručně upravené INI
-             * s font_family=99 by vedlo na OOB v s_font_file_paths[]. */
-            int v = atoi ( val );
-            if ( v >= 0 && v < PANEL_SETTINGS_FONT_COUNT ) cfg->font_family_idx = v;
-        } else if ( strcmp ( key, "font_size" ) == 0 ) {
-            int v = atoi ( val );
-            if ( v >= PANEL_SETTINGS_FONT_SIZE_MIN && v <= PANEL_SETTINGS_FONT_SIZE_MAX )
-                cfg->font_size = v;
-        } else if ( strcmp ( key, "theme" ) == 0 ) {
-            int v = atoi ( val );
-            if ( v >= 0 && v < PANEL_SETTINGS_THEME_COUNT ) cfg->theme_idx = v;
+        } else if ( strcmp ( key, "ui_scale_percent" ) == 0 ) {
+            /* Nečíselná hodnota = výchozí; číselná se ořízne do povoleného rozsahu.
+             * Staré klíče theme/font_family/font_size se ignorují (spadnou do else). */
+            char *end = NULL;
+            long v = strtol ( val, &end, 10 );
+            if ( end == val || *end != '\0' ) {
+                cfg->ui_scale_percent = MZDISK_CONFIG_UI_SCALE_DEFAULT;
+            } else if ( v < MZDISK_CONFIG_UI_SCALE_MIN ) {
+                cfg->ui_scale_percent = MZDISK_CONFIG_UI_SCALE_MIN;
+            } else if ( v > MZDISK_CONFIG_UI_SCALE_MAX ) {
+                cfg->ui_scale_percent = MZDISK_CONFIG_UI_SCALE_MAX;
+            } else {
+                cfg->ui_scale_percent = (int) v;
+            }
         } else if ( strcmp ( key, "boot_name_charset" ) == 0 ) {
             int v = atoi ( val );
             if ( v >= 0 && v < MZDSK_NAME_CHARSET_COUNT ) cfg->boot_name_charset = v;
@@ -186,8 +268,29 @@ bool mzdisk_config_load ( st_MZDISK_CONFIG *cfg )
         } else if ( strcmp ( key, "filebrowser_splitter_w" ) == 0 ) {
             float v = (float) atof ( val );
             if ( isfinite ( v ) && v >= 10.0f && v <= 2000.0f ) cfg->filebrowser_splitter_w = v;
+        } else if ( strcmp ( key, "dir_detail_visible" ) == 0 ) {
+            cfg->dir_detail_visible = ( atoi ( val ) != 0 );
         } else if ( strcmp ( key, "open_in_new_window" ) == 0 ) {
             cfg->open_in_new_window = ( atoi ( val ) != 0 );
+        } else if ( strcmp ( key, "places_bookmarks_open" ) == 0 ) {
+            cfg->places_bookmarks_open = ( atoi ( val ) != 0 );
+        } else if ( strcmp ( key, "places_recent_open" ) == 0 ) {
+            cfg->places_recent_open = ( atoi ( val ) != 0 );
+        } else if ( strcmp ( key, "places_devices_open" ) == 0 ) {
+            cfg->places_devices_open = ( atoi ( val ) != 0 );
+        } else if ( config_key_index ( key, "recent_dir_", MZDISK_CONFIG_RECENT_DIRS_MAX ) > 0 ) {
+            /* neplatná cesta (normalizace selže) se přeskočí, pořadí souboru se zachová */
+            if ( recent_dir_idx < MZDISK_CONFIG_RECENT_DIRS_MAX
+                 && mzdisk_dirs_normalize ( val, cfg->recent_dirs[recent_dir_idx], MZDISK_CONFIG_PATH_MAX ) ) {
+                recent_dir_idx++;
+            }
+        } else if ( config_key_index ( key, "bookmark_", MZDISK_CONFIG_BOOKMARKS_MAX ) > 0 ) {
+            /* formát "<jméno><TAB><cesta>"; bez TAB nebo s neplatnou cestou se přeskočí */
+            char *tab = strchr ( val, '\t' );
+            if ( tab != NULL && bookmark_idx < MZDISK_CONFIG_BOOKMARKS_MAX ) {
+                *tab = '\0';
+                if ( mzdisk_dirs_bookmark_set ( &cfg->bookmarks[bookmark_idx], val, tab + 1 ) ) bookmark_idx++;
+            }
         } else {
             /* tab visibility klíče */
             for ( int i = 0; i < MZDISK_TAB_COUNT; i++ ) {
@@ -200,24 +303,66 @@ bool mzdisk_config_load ( st_MZDISK_CONFIG *cfg )
     }
 
     cfg->recent_count = recent_idx;
+    cfg->recent_dir_count = recent_dir_idx;
+    cfg->bookmark_count = bookmark_idx;
 
     fclose ( f );
     return true;
 }
 
 
-bool mzdisk_config_save ( const st_MZDISK_CONFIG *cfg )
+/** @brief Potlačení zápisu konfigurace (viz mzdisk_config_set_save_suppressed). */
+static bool g_save_suppressed = false;
+
+
+void mzdisk_config_set_save_suppressed ( bool suppressed )
 {
-    /* Atomický zápis: nejprve do dočasného souboru s PID suffixem,
-     * pak rename() na cílové jméno. PID suffix zabrání kolizi, pokud
-     * současně zapisuje více instancí mzdisk. Čtenář (watch poll
-     * v jiné instanci) vidí vždy buď starý nebo nový soubor, nikdy
-     * částečně zapsaný. */
+    g_save_suppressed = suppressed;
+}
+
+
+/** @brief Registrovaný filtr zápisu (viz mzdisk_config_set_save_filter); NULL = bez filtru. */
+static mzdisk_config_save_filter_cb_t g_save_filter = NULL;
+
+/** @brief Ukazatel předávaný g_save_filter. */
+static void *g_save_filter_user = NULL;
+
+/** @brief Watch, jehož baseline se posouvá po zápisu (viz mzdisk_config_set_save_watch); NULL = žádný. */
+static st_MZDISK_CONFIG_WATCH *g_save_watch = NULL;
+
+
+void mzdisk_config_set_save_filter ( mzdisk_config_save_filter_cb_t fn, void *user )
+{
+    g_save_filter = fn;
+    g_save_filter_user = fn ? user : NULL;
+}
+
+
+void mzdisk_config_set_save_watch ( st_MZDISK_CONFIG_WATCH *w )
+{
+    g_save_watch = w;
+}
+
+
+/**
+ * @brief Zapíše konfiguraci do mzdisk.ini v adresáři nastavení (dočasný soubor + náhrada cíle přejmenováním).
+ *
+ * @param cfg Konfigurace k zápisu (už po filtru).
+ * @return true při úspěchu, false při chybě zápisu nebo přejmenování (dočasný soubor se smaže).
+ */
+static bool config_write_file ( const st_MZDISK_CONFIG *cfg )
+{
+    /* Zápis přes dočasný soubor: nejprve do souboru s PID suffixem,
+     * pak přejmenování na cílové jméno. PID suffix zabrání kolizi, pokud
+     * současně zapisuje více instancí mzdisk. Na POSIX rename() soubor
+     * nahradí atomicky; že čtenář (watch poll v jiné instanci) na Windows
+     * nikdy nevidí chybějící nebo částečně zapsaný soubor, není ověřeno
+     * [neověřeno]. */
     char tmp[MZDISK_CONFIG_PATH_MAX + 32];
     snprintf ( tmp, sizeof ( tmp ), "%s.tmp.%d",
-               MZDISK_CONFIG_FILENAME, (int) getpid () );
+               s_config_path, (int) getpid () );
 
-    FILE *f = fopen ( tmp, "w" );
+    FILE *f = mzdisk_fs_fopen ( tmp, "w" );
     if ( !f ) return false;
 
     fprintf ( f, "[paths]\n" );
@@ -238,11 +383,21 @@ bool mzdisk_config_save ( const st_MZDISK_CONFIG *cfg )
         }
     }
 
+    /* paměť souborového dialogu: Recent a záložky jen neprázdné, příznaky vždy */
+    fprintf ( f, "\n[places]\n" );
+    fprintf ( f, "places_bookmarks_open=%d\n", cfg->places_bookmarks_open ? 1 : 0 );
+    fprintf ( f, "places_recent_open=%d\n", cfg->places_recent_open ? 1 : 0 );
+    fprintf ( f, "places_devices_open=%d\n", cfg->places_devices_open ? 1 : 0 );
+    for ( int i = 0; i < cfg->recent_dir_count && i < MZDISK_CONFIG_RECENT_DIRS_MAX; i++ ) {
+        fprintf ( f, "recent_dir_%d=%s\n", i + 1, cfg->recent_dirs[i] );
+    }
+    for ( int i = 0; i < cfg->bookmark_count && i < MZDISK_CONFIG_BOOKMARKS_MAX; i++ ) {
+        fprintf ( f, "bookmark_%d=%s\t%s\n", i + 1, cfg->bookmarks[i].name, cfg->bookmarks[i].path );
+    }
+
     fprintf ( f, "\n[settings]\n" );
     fprintf ( f, "language=%s\n", cfg->language );
-    fprintf ( f, "font_family=%d\n", cfg->font_family_idx );
-    fprintf ( f, "font_size=%d\n", cfg->font_size );
-    fprintf ( f, "theme=%d\n", cfg->theme_idx );
+    fprintf ( f, "ui_scale_percent=%d\n", cfg->ui_scale_percent );
     fprintf ( f, "boot_name_charset=%d\n", cfg->boot_name_charset );
     fprintf ( f, "fsmz_name_charset=%d\n", cfg->fsmz_name_charset );
     fprintf ( f, "export_dup_mode=%d\n", cfg->export_dup_mode );
@@ -251,26 +406,42 @@ bool mzdisk_config_save ( const st_MZDISK_CONFIG *cfg )
     fprintf ( f, "\n[layout]\n" );
     fprintf ( f, "create_splitter_w=%.0f\n", cfg->create_splitter_w );
     fprintf ( f, "filebrowser_splitter_w=%.0f\n", cfg->filebrowser_splitter_w );
+    fprintf ( f, "dir_detail_visible=%d\n", cfg->dir_detail_visible ? 1 : 0 );
 
     fprintf ( f, "\n[window]\n" );
     fprintf ( f, "open_in_new_window=%d\n", cfg->open_in_new_window ? 1 : 0 );
 
     if ( fclose ( f ) != 0 ) {
-        remove ( tmp );
+        mzdisk_fs_remove ( tmp );
         return false;
     }
 
-    /* POSIX rename() cíl atomicky nahradí. MSVCRT rename() selže,
-     * pokud cíl existuje - fallback přes remove() + rename(). Malé
-     * okno mezi remove a rename, kdy soubor neexistuje, je přijatelné:
-     * čtenář v druhé instanci detekuje změnu v dalším pollu. */
-    if ( rename ( tmp, MZDISK_CONFIG_FILENAME ) != 0 ) {
-        remove ( MZDISK_CONFIG_FILENAME );
-        if ( rename ( tmp, MZDISK_CONFIG_FILENAME ) != 0 ) {
-            remove ( tmp );
-            return false;
-        }
+    /* mzdisk_fs_rename_replace() cíl nahradí (POSIX rename(), Windows
+     * MoveFileExW s MOVEFILE_REPLACE_EXISTING); atomicita náhrady na Windows
+     * je [neověřeno]. */
+    if ( mzdisk_fs_rename_replace ( tmp, s_config_path ) != 0 ) {
+        mzdisk_fs_remove ( tmp );
+        return false;
     }
+    return true;
+}
+
+
+bool mzdisk_config_save ( const st_MZDISK_CONFIG *cfg )
+{
+    if ( g_save_suppressed ) return true;
+    if ( !cfg ) return false;
+
+    const st_MZDISK_CONFIG *to_write = cfg;
+    if ( g_save_filter ) {
+        /* statická kopie: konfigurace je velká (seznam posledních souborů, cesty); UI je jednovláknové */
+        static st_MZDISK_CONFIG s_filtered;
+        g_save_filter ( cfg, &s_filtered, g_save_filter_user );
+        to_write = &s_filtered;
+    }
+    if ( !config_write_file ( to_write ) ) return false;
+    /* vlastní zápis se nesmí v pollu hlásit jako externí změna */
+    if ( g_save_watch ) mzdisk_config_watch_mark_saved ( g_save_watch );
     return true;
 }
 
@@ -279,48 +450,25 @@ void mzdisk_config_add_recent ( st_MZDISK_CONFIG *cfg, const char *filepath )
 {
     if ( !cfg || !filepath || filepath[0] == '\0' ) return;
 
-    /* zjistit, zda cesta už v seznamu je */
-    int existing = -1;
+    /* kopie předem: filepath smí ukazovat přímo do recent_files */
+    char path[MZDISK_CONFIG_PATH_MAX];
+    snprintf ( path, sizeof ( path ), "%s", filepath );
+
+    /* vyřadit všechny zápisy téhož souboru (i s jinými oddělovači) */
+    int count = 0;
     for ( int i = 0; i < cfg->recent_count; i++ ) {
-        if ( strcmp ( cfg->recent_files[i], filepath ) == 0 ) {
-            existing = i;
-            break;
-        }
+        if ( mzdisk_fs_paths_same ( cfg->recent_files[i], path ) ) continue;
+        if ( i != count ) memcpy ( cfg->recent_files[count], cfg->recent_files[i], MZDISK_CONFIG_PATH_MAX );
+        count++;
     }
 
-    if ( existing == 0 ) {
-        /* už je na prvním místě - nic nedělat */
-        return;
-    }
-
-    if ( existing > 0 ) {
-        /* posunout položky 0..existing-1 o jednu dolů.
-         * Audit M-41: strncpy nezajišťuje NUL terminaci pokud zdroj
-         * přesně vyplní buffer. Explicitní NUL na posledním bajtu. */
-        char tmp[MZDISK_CONFIG_PATH_MAX];
-        strncpy ( tmp, cfg->recent_files[existing], MZDISK_CONFIG_PATH_MAX - 1 );
-        tmp[MZDISK_CONFIG_PATH_MAX - 1] = '\0';
-        for ( int i = existing; i > 0; i-- ) {
-            strncpy ( cfg->recent_files[i], cfg->recent_files[i - 1], MZDISK_CONFIG_PATH_MAX - 1 );
-            cfg->recent_files[i][MZDISK_CONFIG_PATH_MAX - 1] = '\0';
-        }
-        strncpy ( cfg->recent_files[0], tmp, MZDISK_CONFIG_PATH_MAX - 1 );
-        cfg->recent_files[0][MZDISK_CONFIG_PATH_MAX - 1] = '\0';
-    } else {
-        /* nová položka - posunout vše o jednu dolů */
-        int count = cfg->recent_count;
-        if ( count >= MZDISK_CONFIG_RECENT_MAX ) {
-            count = MZDISK_CONFIG_RECENT_MAX - 1;
-        }
-        for ( int i = count; i > 0; i-- ) {
-            strncpy ( cfg->recent_files[i], cfg->recent_files[i - 1], MZDISK_CONFIG_PATH_MAX );
-        }
-        strncpy ( cfg->recent_files[0], filepath, MZDISK_CONFIG_PATH_MAX - 1 );
-        cfg->recent_files[0][MZDISK_CONFIG_PATH_MAX - 1] = '\0';
-        if ( cfg->recent_count < MZDISK_CONFIG_RECENT_MAX ) {
-            cfg->recent_count++;
-        }
-    }
+    /* vložit na začátek, z plného seznamu vypadne nejstarší */
+    if ( count >= MZDISK_CONFIG_RECENT_MAX ) count = MZDISK_CONFIG_RECENT_MAX - 1;
+    if ( count > 0 ) memmove ( cfg->recent_files[1], cfg->recent_files[0], (size_t) count * MZDISK_CONFIG_PATH_MAX );
+    memcpy ( cfg->recent_files[0], path, sizeof ( path ) );
+    count++;
+    for ( int i = count; i < cfg->recent_count; i++ ) cfg->recent_files[i][0] = '\0';
+    cfg->recent_count = count;
 }
 
 
@@ -337,7 +485,7 @@ void mzdisk_config_clear_recent ( st_MZDISK_CONFIG *cfg )
 /**
  * @brief Načte signaturu (mtime + size) zadaného souboru.
  *
- * Pokud soubor neexistuje nebo jej nelze zjistit přes `stat()`,
+ * Pokud soubor neexistuje nebo jej nelze zjistit přes mzdisk_fs_stat(),
  * výstupní parametry se nastaví na hodnoty indikující "neznámo"
  * (size = -1, mtime = 0).
  *
@@ -349,25 +497,11 @@ void mzdisk_config_clear_recent ( st_MZDISK_CONFIG *cfg )
 static void config_stat_file ( const char *path, long long *mtime_sec,
                                 long long *mtime_nsec, long long *size )
 {
-    struct stat st;
-    if ( stat ( path, &st ) != 0 ) {
+    if ( !mzdisk_fs_stat ( path, mtime_sec, mtime_nsec, size ) ) {
         *mtime_sec = 0;
         *mtime_nsec = 0;
         *size = -1;
-        return;
     }
-    *mtime_sec = (long long) st.st_mtime;
-#if defined(__APPLE__)
-    /* macOS: nanosekundová složka je v st_mtimespec, st_mtim tam není. */
-    *mtime_nsec = (long long) st.st_mtimespec.tv_nsec;
-#elif defined(__linux__)
-    /* struct timespec st_mtim dostupný na Linuxu. */
-    *mtime_nsec = (long long) st.st_mtim.tv_nsec;
-#else
-    /* MinGW/MSYS2: stat nemá nanosekundovou složku - nulujeme. */
-    *mtime_nsec = 0;
-#endif
-    *size = (long long) st.st_size;
 }
 
 
@@ -439,9 +573,47 @@ bool mzdisk_config_watch_poll ( st_MZDISK_CONFIG_WATCH *w, unsigned now_ms )
  */
 static int config_file_exists ( const char *path )
 {
-    FILE *f = fopen ( path, "rb" );
+    FILE *f = mzdisk_fs_fopen ( path, "rb" );
     if ( f ) { fclose ( f ); return 1; }
     return 0;
+}
+
+
+int mzdisk_config_export_rename_candidate ( const char *path, char *out, int out_size )
+{
+    if ( !path || !out || out_size <= 0 ) return -1;
+    out[0] = '\0';
+
+    /* Cesta delší než pracovní kopie by se ořízla - kandidát by byl jiný soubor. */
+    if ( strlen ( path ) >= MZDISK_CONFIG_PATH_MAX ) return -1;
+
+    /* Najít pozici poslední tečky (přípona) a posledního '/' (adresář) */
+    const char *last_slash = strrchr ( path, '/' );
+    const char *last_bslash = strrchr ( path, '\\' );
+    if ( last_bslash && ( !last_slash || last_bslash > last_slash ) ) last_slash = last_bslash;
+
+    const char *last_dot = strrchr ( path, '.' );
+    /* Tečka musí být za posledním separátorem (jinak je v adresáři) */
+    if ( last_dot && last_slash && last_dot < last_slash ) last_dot = NULL;
+
+    for ( int n = 2; n < 1000; n++ ) {
+        int len;
+        if ( last_dot ) {
+            /* NAME.EXT -> NAME~N.EXT */
+            int prefix_len = (int) ( last_dot - path );
+            len = snprintf ( out, out_size, "%.*s~%d%s", prefix_len, path, n, last_dot );
+        } else {
+            /* NAME -> NAME~N */
+            len = snprintf ( out, out_size, "%s~%d", path, n );
+        }
+        if ( len < 0 || len >= out_size ) {
+            out[0] = '\0';
+            return -1;
+        }
+        if ( !config_file_exists ( out ) ) return 0;
+    }
+    out[0] = '\0';
+    return -1;
 }
 
 
@@ -455,33 +627,16 @@ int mzdisk_config_resolve_export_dup ( char *path, int path_size, int dup_mode )
         case MZDSK_EXPORT_DUP_SKIP:
             return 1;
         case MZDSK_EXPORT_DUP_RENAME: {
-            /* Najít suffix ~N, který nevede ke kolizi */
+            /* Cesta, která se nevejde do pracovní kopie, by se ořízla a kandidát by patřil jinému souboru. */
+            if ( strlen ( path ) >= MZDISK_CONFIG_PATH_MAX ) {
+                if ( path_size > 0 ) path[0] = '\0';
+                return -1;
+            }
+            /* Kandidát ~N se počítá z kopie, path je zároveň výstup. */
             char orig[MZDISK_CONFIG_PATH_MAX];
             strncpy ( orig, path, sizeof ( orig ) - 1 );
             orig[sizeof ( orig ) - 1] = '\0';
-
-            /* Najít pozici poslední tečky (přípona) a posledního '/' (adresář) */
-            const char *last_slash = strrchr ( orig, '/' );
-            const char *last_bslash = strrchr ( orig, '\\' );
-            if ( last_bslash && ( !last_slash || last_bslash > last_slash ) ) last_slash = last_bslash;
-
-            const char *last_dot = strrchr ( orig, '.' );
-            /* Tečka musí být za posledním separátorem (jinak je v adresáři) */
-            if ( last_dot && last_slash && last_dot < last_slash ) last_dot = NULL;
-
-            for ( int n = 2; n < 1000; n++ ) {
-                if ( last_dot ) {
-                    /* NAME.EXT -> NAME~N.EXT */
-                    int prefix_len = (int) ( last_dot - orig );
-                    if ( snprintf ( path, path_size, "%.*s~%d%s",
-                                    prefix_len, orig, n, last_dot ) >= path_size ) return -1;
-                } else {
-                    /* NAME -> NAME~N */
-                    if ( snprintf ( path, path_size, "%s~%d", orig, n ) >= path_size ) return -1;
-                }
-                if ( !config_file_exists ( path ) ) return 0;
-            }
-            return -1;
+            return mzdisk_config_export_rename_candidate ( orig, path, path_size );
         }
         default:
             return 0;

@@ -14,7 +14,7 @@
 #  make uninstall       -> uninstall-cli + uninstall-cli-docs
 #  Cíle install* a uninstall* lze přepsat proměnnými PREFIX=,
 #  BINDIR=, DOCDIR=, DESTDIR=. GUI se neinstaluje - hledá zdroje
-#  (ui_resources/, locale/) relativně k pracovnímu adresáři, proto se
+#  (ui_resources/, locale/) v pracovním adresáři nebo vedle programu, proto se
 #  distribuuje jako samostatný adresář z `make portable-gui`.
 #  make gui           -> build-gui/    (GUI aplikace, závisí na libs)
 #  make test             -> build-tests/  (C unit testy + CLI shell testy)
@@ -23,15 +23,19 @@
 #                           (syntetické fixture disky, nezávislé na refdata/)
 #  make test-cli-refdata -> CLI testy, ale fixture disky brány z refdata/dsk/
 #  make all           -> libs + cli
-#  make portable      -> portable/ (GUI + CLI dohromady, bez HTML docs)
-#  make portable-gui  -> portable/mzdisk-gui-X.Y.Z/  (samostatně spustitelné GUI vč. DLL)
-#  make portable-cli  -> portable/mzdisk-cli-X.Y.Z/  (CLI binárky + docs .md)
-#  make portable-full -> portable/ včetně HTML docs (vyžaduje python3 + markdown)
+#  make portable      -> portable/ (GUI + CLI dohromady, vč. HTML docs)
+#  make portable-gui  -> portable/mzdisk-gui-X.Y.Z/  (samostatně spustitelné GUI vč. DLL
+#                        a příručky GUI docs/{cz,en}/gui-mzdisk.md + .html se snímky img/)
+#  make portable-cli  -> portable/mzdisk-cli-X.Y.Z/  (CLI binárky + docs .md a .html)
+#  make portable-full -> totéž co portable (zachováno kvůli kompatibilitě)
+#  Všechny portable* a release* cíle vyrábějí HTML přes docs-html, takže
+#  vyžadují python3 a Python modul 'markdown'; bez nich skončí chybou.
 #  make release-gui   -> portable/mzdisk-gui-X.Y.Z.zip
 #  make release-cli   -> portable/mzdisk-cli-X.Y.Z.zip
 #  make release       -> oba release archivy
-#  make docs-html     -> docs-html/  (HTML dokumentace z docs/*/*.md,
-#                        vyžaduje python3 a Python modul 'markdown')
+#  make docs-html     -> docs-html/  (HTML dokumentace z docs/*/*.md a kopie
+#                        obrázků docs/*/img/*.png, vyžaduje python3
+#                        a Python modul 'markdown')
 #  make clean         -> vyčistí vše (libs + cli + gui + testy + portable + docs-html)
 # ===========================================================================
 
@@ -48,11 +52,13 @@ endif
 CMAKE_CONFIGURE_LIBS  := cmake -S src/libs -B build-libs -G "$(CMAKE_GENERATOR)"
 CMAKE_CONFIGURE_CLI   := cmake -S src/tools -B build-cli -G "$(CMAKE_GENERATOR)"
 CMAKE_CONFIGURE_GUI   := cmake -S src/mzdisk -B build-gui -G "$(CMAKE_GENERATOR)"
+CMAKE_CONFIGURE_GUI_PROBE := cmake -S src/mzdisk -B build-gui-probe -G "$(CMAKE_GENERATOR)" -DMZDSK_UI_PROBE=ON
 CMAKE_CONFIGURE_TESTS := cmake -S tests -B build-tests -G "$(CMAKE_GENERATOR)"
 
 BUILD_LIBS_DIR    := build-libs
 BUILD_CLI_DIR     := build-cli
 BUILD_GUI_DIR     := build-gui
+BUILD_GUI_PROBE_DIR := build-gui-probe
 BUILD_TESTS_DIR   := build-tests
 
 # Release verze GUI a CLI (nezávislé release cykly). Verze se načítají
@@ -72,7 +78,7 @@ PORTABLE_CLI_ZIP  := portable/$(PORTABLE_CLI_NAME).zip
 # se použije sysctl, jinak konzervativní 2.
 JOBS              := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)
 
-.PHONY: all libs cli gui clean libs-clean cli-clean gui-clean \
+.PHONY: all libs cli gui clean libs-clean cli-clean gui-clean gui-probe gui-probe-clean \
         libs-rebuild cli-rebuild gui-rebuild rebuild \
         install uninstall \
         install-cli install-cli-docs uninstall-cli uninstall-cli-docs \
@@ -80,7 +86,7 @@ JOBS              := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null 
         portable portable-full portable-gui portable-gui-clean \
         portable-cli portable-cli-clean \
         release release-gui release-cli release-clean \
-        docs-html docs-html-clean
+        docs-html docs-html-deps docs-html-clean
 
 # --- Implicitní target: knihovny + CLI ---
 
@@ -140,7 +146,8 @@ cli-rebuild: cli-clean cli
 # `install` a `uninstall` jsou souhrnné cíle pro CLI nástroje a jejich
 # dokumentaci (install-cli + install-cli-docs, resp. uninstall-cli +
 # uninstall-cli-docs). GUI aplikaci neinstalují: ta hledá ui_resources/
-# a locale/ relativně k pracovnímu adresáři a zapisuje tam i nastavení,
+# a locale/ v pracovním adresáři nebo vedle programu (nastavení ukládá do
+# uživatelského adresáře, viz MZDISK_CONFIG_DIR a SDL_GetPrefPath),
 # takže se šíří jako samostatný adresář (`make portable-gui`), který si
 # uživatel zkopíruje, kam chce.
 
@@ -261,6 +268,19 @@ gui-clean:
 
 gui-rebuild: gui-clean gui
 
+# --- GUI se sondou UI pro harness devtools/gui-harness/ (build-gui-probe/) ---
+# Stejné zdroje jako `gui` a navíc src/mzdisk/ui_probe.cpp (CMake MZDSK_UI_PROBE=ON);
+# binárka zapisuje prvky UI do souboru z MZDISK_UI_PROBE_FILE. Nedistribuuje se.
+
+gui-probe: libs $(BUILD_GUI_PROBE_DIR)/Makefile locale
+	cmake --build $(BUILD_GUI_PROBE_DIR) -j$(JOBS)
+
+$(BUILD_GUI_PROBE_DIR)/Makefile:
+	$(CMAKE_CONFIGURE_GUI_PROBE)
+
+gui-probe-clean:
+	@if [ -d $(BUILD_GUI_PROBE_DIR) ]; then rm -rf $(BUILD_GUI_PROBE_DIR); fi
+
 # --- Testy (build-tests/, závisí na libs) ---
 
 test: test-libs test-cli
@@ -336,28 +356,40 @@ tests-clean:
 
 # --- Portable distribuce (vše) ---
 #
-# `portable`      - GUI + CLI, HTML dokumentace se nevytváří (nezávisí na
-#                   žádném Python modulu). Pokud ale adresář docs-html/
-#                   existuje (např. po samostatném `make docs-html`),
-#                   portable-cli ho přikopíruje do balíku.
-# `portable-full` - navíc nejdřív vygeneruje HTML dokumentaci. Tento target
-#                   vyžaduje python3 a Python modul `markdown`.
+# `portable`      - GUI + CLI včetně HTML dokumentace. HTML se vyrábí cílem
+#                   docs-html (aktuální vůči docs/*.md), balík bez HTML nevznikne:
+#                   bez python3 nebo modulu `markdown` build skončí chybou.
+# `portable-full` - alias `portable`, zachovaný kvůli starším postupům.
 
 portable: portable-gui portable-cli
 
-portable-full: docs-html portable
+portable-full: portable
 
-# --- Portable GUI bundle (portable/mzdisk/) ---
+# --- Portable GUI bundle (portable/mzdisk-gui-X.Y.Z/) ---
 #
 # Sestaví samostatně spustitelnou kopii GUI:
 #   - mzdisk binárka
 #   - ui_resources/ (fonty, ikony, vlajky)
 #   - locale/ (přeložené .mo soubory)
-#   - na MSYS2 navíc všechny DLL knihovny z MSYS2 prefixu (SDL3, libintl, ...)
+#   - docs/cz/, docs/en/ - příručka GUI (gui-mzdisk.md a gui-mzdisk.html,
+#     HTML vždy z cíle docs-html) se snímky v img/; nabídka Help > User Manual
+#     (F1) otevírá přednostně HTML
+#   - na MSYS2 navíc všechny DLL knihovny z MSYS2 prefixu (SDL3, libintl, ...);
+#     bez platné MSYSTEM_PREFIX se balík nesestaví, filtr DLL by s prázdnou
+#     hodnotou přibalil i systémové knihovny Windows
 #
 # Výsledek je přenosný adresář, který lze spustit i na stroji bez MSYS2.
+# Dokumentace CLI nástrojů (tools-*.md) patří do portable-cli, ne sem.
 
-portable-gui: gui
+portable-gui: gui docs-html
+ifneq ($(MSYSTEM),)
+	@case "$$MSYSTEM_PREFIX" in \
+		/?*) ;; \
+		*) echo "*** MSYSTEM_PREFIX is '$$MSYSTEM_PREFIX', expected a path like /ucrt64."; \
+		   echo "*** Run make from an MSYS2 shell, or add MSYSTEM_PREFIX=/ucrt64 to the command."; \
+		   exit 1 ;; \
+	esac
+endif
 	@echo ""
 	@echo "=== Building portable GUI in $(PORTABLE_GUI_DIR)/ ==="
 	@rm -rf $(PORTABLE_GUI_DIR)
@@ -365,6 +397,13 @@ portable-gui: gui
 	cp $(BUILD_GUI_DIR)/mzdisk$(EXE_SUFFIX) $(PORTABLE_GUI_DIR)/
 	cp -r ui_resources $(PORTABLE_GUI_DIR)/
 	cp -r $(LOCALE_DIST) $(PORTABLE_GUI_DIR)/
+	@mkdir -p $(PORTABLE_GUI_DIR)/docs/cz/img $(PORTABLE_GUI_DIR)/docs/en/img
+	cp docs/cz/gui-mzdisk.md $(PORTABLE_GUI_DIR)/docs/cz/
+	cp docs/en/gui-mzdisk.md $(PORTABLE_GUI_DIR)/docs/en/
+	cp docs/cz/img/*.png $(PORTABLE_GUI_DIR)/docs/cz/img/
+	cp docs/en/img/*.png $(PORTABLE_GUI_DIR)/docs/en/img/
+	cp docs-html/cz/gui-mzdisk.html $(PORTABLE_GUI_DIR)/docs/cz/
+	cp docs-html/en/gui-mzdisk.html $(PORTABLE_GUI_DIR)/docs/en/
 ifneq ($(MSYSTEM),)
 	@echo "--- Copying MSYS2 DLL libraries ($$MSYSTEM_PREFIX) ---"
 	@ldd $(PORTABLE_GUI_DIR)/mzdisk$(EXE_SUFFIX) \
@@ -383,19 +422,16 @@ portable-gui-clean:
 	@if [ -d $(PORTABLE_GUI_DIR) ]; then rm -rf $(PORTABLE_GUI_DIR); fi
 	@if [ -d portable ] && [ -z "$$(ls -A portable 2>/dev/null)" ]; then rmdir portable; fi
 
-# --- Portable CLI bundle (portable/mzdisk-cli/) ---
+# --- Portable CLI bundle (portable/mzdisk-cli-X.Y.Z/) ---
 #
 # Sestaví distribuční balík CLI nástrojů:
 #   - bin/         - všechny mzdsk-* binárky
-#   - docs/cz/     - .md dokumentace (česky), volitelně i .html
-#   - docs/en/     - .md dokumentace (anglicky), volitelně i .html
+#   - docs/cz/     - .md a .html dokumentace (česky)
+#   - docs/en/     - .md a .html dokumentace (anglicky)
 #
-# HTML dokumentace není závislostí - pokud adresář docs-html/ existuje
-# (typicky po `make docs-html` nebo `make portable-full`), přikopíruje se.
-# Jinak se přeskočí s informační hláškou. Tím `make portable-cli` a
-# `make portable` fungují i bez python3 a Python modulu `markdown`.
+# HTML dokumentace je závislost (cíl docs-html), balík bez ní nevznikne.
 
-portable-cli: cli
+portable-cli: cli docs-html
 	@echo ""
 	@echo "=== Building portable CLI in $(PORTABLE_CLI_DIR)/ ==="
 	@rm -rf $(PORTABLE_CLI_DIR)
@@ -405,13 +441,8 @@ portable-cli: cli
 	cp $(BUILD_CLI_DIR)/mzdsk-*$(EXE_SUFFIX) $(PORTABLE_CLI_DIR)/bin/
 	cp docs/cz/tools-*.md $(PORTABLE_CLI_DIR)/docs/cz/
 	cp docs/en/tools-*.md $(PORTABLE_CLI_DIR)/docs/en/
-	@if [ -d docs-html ]; then \
-		echo "--- Including HTML docs from docs-html/ ---"; \
-		cp docs-html/cz/tools-*.html $(PORTABLE_CLI_DIR)/docs/cz/ 2>/dev/null || true; \
-		cp docs-html/en/tools-*.html $(PORTABLE_CLI_DIR)/docs/en/ 2>/dev/null || true; \
-	else \
-		echo "--- HTML docs not present (run 'make docs-html' or 'make portable-full' to include them) ---"; \
-	fi
+	cp docs-html/cz/tools-*.html $(PORTABLE_CLI_DIR)/docs/cz/
+	cp docs-html/en/tools-*.html $(PORTABLE_CLI_DIR)/docs/en/
 	@echo ""
 	@echo "=== Done: $(PORTABLE_CLI_DIR)/ ==="
 
@@ -450,18 +481,38 @@ release-clean:
 
 DOCS_MD   := $(wildcard docs/*/*.md)
 DOCS_HTML := $(patsubst docs/%.md,docs-html/%.html,$(DOCS_MD))
+# Obrázky dokumentace (snímky příručky GUI) se kopírují vedle HTML,
+# aby relativní odkazy img/*.png fungovaly i v docs-html/.
+DOCS_IMG      := $(wildcard docs/*/img/*.png)
+DOCS_HTML_IMG := $(patsubst docs/%,docs-html/%,$(DOCS_IMG))
 
-docs-html: $(DOCS_HTML)
+docs-html: $(DOCS_HTML) $(DOCS_HTML_IMG)
+
+# Kontrola nástroje: srozumitelná chyba místo tracebacku. Volá se jen
+# v receptu převodu, takže aktuální docs-html/ python nepotřebuje.
+DOCS_HTML_CHECK = python3 -c "import markdown" 2>/dev/null || { \
+		echo "Error: HTML docs need python3 with the 'markdown' module" >&2; \
+		echo "       (MSYS2: pacman -S \$$MINGW_PACKAGE_PREFIX-python-markdown," >&2; \
+		echo "        elsewhere: python3 -m pip install markdown)" >&2; \
+		exit 1; }
+
+docs-html-deps:
+	@$(DOCS_HTML_CHECK)
 
 docs-html/%.html: docs/%.md tools/md2html.py
+	@$(DOCS_HTML_CHECK)
 	@mkdir -p $(dir $@)
 	python3 tools/md2html.py $< $@
+
+docs-html/%.png: docs/%.png
+	@mkdir -p $(dir $@)
+	cp $< $@
 
 docs-html-clean:
 	@if [ -d docs-html ]; then rm -rf docs-html; fi
 
 # --- Čištění ---
 
-clean: libs-clean cli-clean gui-clean tests-clean portable-gui-clean portable-cli-clean release-clean docs-html-clean
+clean: libs-clean cli-clean gui-clean gui-probe-clean tests-clean portable-gui-clean portable-cli-clean release-clean docs-html-clean
 
 rebuild: clean libs cli gui

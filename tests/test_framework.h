@@ -223,28 +223,45 @@ static int g_test_total = 0;
         } \
     } while ( 0 )
 
-/** @brief Assert rovnosti dvou řetězců (strcmp). */
+/**
+ * @brief Porovná dva řetězce pro TEST_ASSERT_EQ_STR a TEST_ASSERT_NEQ_STR a vypíše selhání.
+ *
+ * Makra ji volají v jediném výrazu, takže dočasné objekty v argumentech
+ * (např. `.c_str ()` dočasného `std::string` v C++) žijí po celou dobu
+ * porovnání i výpisu. Dřívější makra si ukazatel uložila do proměnné
+ * a dočasný řetězec zanikl dřív, než ho strcmp přečetl.
+ *
+ * @param a Skutečný řetězec (nesmí být NULL).
+ * @param b Očekávaný (want_eq != 0) nebo nechtěný (want_eq == 0) řetězec (nesmí být NULL).
+ * @param want_eq Nenulové = řetězce mají být shodné, nula = mají se lišit.
+ * @param file Zdrojový soubor assertu (__FILE__).
+ * @param line Řádek assertu (__LINE__).
+ * @return 0 když podmínka platí, 1 když neplatí (hláška FAIL je už na stderr).
+ */
+static inline int test_str_check ( const char *a, const char *b, int want_eq, const char *file, int line )
+{
+    const int equal = ( strcmp ( a, b ) == 0 );
+    if ( want_eq && !equal ) {
+        fprintf ( stderr, "    FAIL %s:%d: expected \"%s\", got \"%s\"\n", file, line, b, a );
+        return 1;
+    }
+    if ( !want_eq && equal ) {
+        fprintf ( stderr, "    FAIL %s:%d: got unwanted string \"%s\"\n", file, line, b );
+        return 1;
+    }
+    return 0;
+}
+
+/** @brief Assert rovnosti dvou řetězců (strcmp); argumenty mohou být i dočasné (viz test_str_check). */
 #define TEST_ASSERT_EQ_STR(actual, expected) \
     do { \
-        const char *_a = (actual); \
-        const char *_e = (expected); \
-        if ( strcmp ( _a, _e ) != 0 ) { \
-            fprintf ( stderr, "    FAIL %s:%d: expected \"%s\", got \"%s\"\n", \
-                      __FILE__, __LINE__, _e, _a ); \
-            return 1; \
-        } \
+        if ( test_str_check ( (actual), (expected), 1, __FILE__, __LINE__ ) ) return 1; \
     } while ( 0 )
 
-/** @brief Assert nerovnosti dvou řetězců (strcmp). */
+/** @brief Assert nerovnosti dvou řetězců (strcmp); argumenty mohou být i dočasné (viz test_str_check). */
 #define TEST_ASSERT_NEQ_STR(actual, unwanted) \
     do { \
-        const char *_a = (actual); \
-        const char *_u = (unwanted); \
-        if ( strcmp ( _a, _u ) == 0 ) { \
-            fprintf ( stderr, "    FAIL %s:%d: got unwanted string \"%s\"\n", \
-                      __FILE__, __LINE__, _u ); \
-            return 1; \
-        } \
+        if ( test_str_check ( (actual), (unwanted), 0, __FILE__, __LINE__ ) ) return 1; \
     } while ( 0 )
 
 /** @brief Bezpodmínečné selhání s popisem. */
