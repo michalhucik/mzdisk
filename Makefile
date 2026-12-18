@@ -84,6 +84,7 @@ JOBS              := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null 
         install-cli install-cli-docs uninstall-cli uninstall-cli-docs \
         test test-libs test-cli test-cli-refdata tests-clean \
         portable portable-full portable-gui portable-gui-clean \
+        portable-mac portable-mac-clean \
         portable-cli portable-cli-clean \
         release release-gui release-cli release-clean \
         docs-html docs-html-deps docs-html-clean
@@ -418,6 +419,19 @@ endif
 	@echo ""
 	@echo "=== Done: $(PORTABLE_GUI_DIR)/ ==="
 
+# --- Aplikace pro macOS (portable/mzdisk-gui-X.Y.Z-macos-<arch>.zip) ---
+#
+# mzdisk.app s přibalenými knihovnami, písmy, překlady a příručkou. Na rozdíl od
+# portable-gui ji jde otevřít z Finderu, pustit na ni obraz a běží i bez Homebrew.
+# Stavbu popisuje tools/macos_app.py. Jen na macOS.
+
+portable-mac: gui docs-html
+	python3 tools/macos_app.py $(BUILD_GUI_DIR)/mzdisk $(MZDISK_GUI_VERSION) screenshot/mzdisk-logo.png docs-html portable
+
+portable-mac-clean:
+	@rm -rf portable/mzdisk-gui-*-macos-*
+	@if [ -d portable ] && [ -z "$$(ls -A portable 2>/dev/null)" ]; then rmdir portable; fi
+
 portable-gui-clean:
 	@if [ -d $(PORTABLE_GUI_DIR) ]; then rm -rf $(PORTABLE_GUI_DIR); fi
 	@if [ -d portable ] && [ -z "$$(ls -A portable 2>/dev/null)" ]; then rmdir portable; fi
@@ -513,6 +527,6 @@ docs-html-clean:
 
 # --- Čištění ---
 
-clean: libs-clean cli-clean gui-clean gui-probe-clean tests-clean portable-gui-clean portable-cli-clean release-clean docs-html-clean
+clean: libs-clean cli-clean gui-clean gui-probe-clean tests-clean portable-mac-clean portable-gui-clean portable-cli-clean release-clean docs-html-clean
 
 rebuild: clean libs cli gui

@@ -47,6 +47,9 @@
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 /* IGFD ikony - compressed base85 font data (static, proto #include .cpp) */
@@ -844,11 +847,13 @@ static void create_new_window ( st_MZDISK_SESSION *origin )
  * @brief Spustí samostatný proces mzdisk (File > Duplicate Process).
  *
  * Předá mu `--new-process`, jinak by jen otevřel okno v tomto procesu.
+ *
+ * Na macOS bere cestu programu od systému: v aplikaci `.app` je SDL_GetBasePath() složka Resources, ne složka programu.
  */
 static void spawn_new_window ( void )
 {
-    const char *exe = SDL_GetBasePath ();
 #ifdef _WIN32
+    const char *exe = SDL_GetBasePath ();
     /* cesta od SDL je v UTF-8, úzké CreateProcessA by ji četlo v kódové stránce ANSI */
     char cmd[2048];
     wchar_t wcmd[2048];
@@ -870,7 +875,13 @@ static void spawn_new_window ( void )
      * (nepravděpodobné v praxi, ale zbytečné riziko). Bez shellu je
      * escape triviální - exec nezpracovává žádný path expansion. */
     char exe_path[1024];
+#ifdef __APPLE__
+    uint32_t exe_size = sizeof ( exe_path );
+    if ( _NSGetExecutablePath ( exe_path, &exe_size ) != 0 ) return;
+#else
+    const char *exe = SDL_GetBasePath ();
     snprintf ( exe_path, sizeof ( exe_path ), "%smzdisk", exe ? exe : "" );
+#endif
     pid_t pid = fork ();
     if ( pid == 0 ) {
         /* child: double-fork pro odpojení od parent process tree,
@@ -4132,10 +4143,18 @@ static void system_drop_set_pos ( const SDL_Event *event )
  * Tah z programu pod Waylandem přijde přes GNOME jako puštění bez polohy, platí pak poslední poloha tahu
  * (mzdisk_launch_drop_use_last_pos()).
  *
+ * Puštění bez okna (`windowID` 0) posílá SDL na macOS, když uživatel pustí soubor na ikonu programu nebo ho otevře
+ * z Finderu. Každý soubor má vlastní začátek i konec a uživatel se nemusí dívat na okno mzdisku. Takové soubory jdou
+ * proto rovnou do fronty g_open_files, kde pod otevřeným modálem počkají; puštění do okna se pod ním zahodí.
+ *
  * @param event Událost SDL.
  */
 static void system_drop_event ( const SDL_Event *event )
 {
+    if ( event->type >= SDL_EVENT_DROP_FILE && event->type <= SDL_EVENT_DROP_POSITION && event->drop.windowID == 0 ) {
+        if ( event->type == SDL_EVENT_DROP_FILE ) (void) mzdisk_paths_add ( &g_open_files, event->drop.data );
+        return;
+    }
     if ( event->type == SDL_EVENT_DROP_BEGIN ) {
         mzdisk_paths_clear ( &g_system_drop.files );
         g_system_drop.complete = false;
