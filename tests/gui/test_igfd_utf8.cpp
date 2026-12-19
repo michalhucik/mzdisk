@@ -7,6 +7,7 @@
  *  - výpis souboru s diakritikou a jeho velikost, výpis podadresáře (dirent: opendir, readdir, stat),
  *  - `IsFileExist()` a `IsDirectoryExist()` s cestou v UTF-8,
  *  - po konstrukci existuje editovatelná skupina Bookmarks (USE_PLACES_BOOKMARKS), zavřená.
+ * Jména s '%' a '##', Shift+klik a Ctrl+A (bug 2026-12-19-004) zkouší nad složkou st_IGFD_NAMES.
  *
  * Obdoba testu `ui-s31-filechooser-utf8` emulátoru mz800new. Adresář a soubory vznikají
  * a zanikají přes fs_utf8 (UTF-8 i na Windows).
@@ -20,6 +21,7 @@
 #include <string.h>
 #include <string>
 #include <memory>
+#include <vector>
 #include <unistd.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -385,6 +387,244 @@ static int test_igfd_no_doubled_separator ( void )
     return 0;
 }
 
+/**
+ * @brief Dočasná složka s danými soubory (1 bajt) a podsložkami; destruktor ji smaže.
+ *
+ * @invariant root je prázdný řetězec, nebo existující dočasný adresář. ok = vše se vytvořilo.
+ */
+struct st_IGFD_NAMES {
+    char root[512];                 /**< Složka z test_make_tmpdir(). */
+    std::vector<std::string> dirs;  /**< Podsložky, nadřazená před vnořenou. */
+    std::vector<std::string> files; /**< Soubory, cesta proti root s oddělovačem '/'. */
+    bool ok;                        /**< Složka, podsložky i soubory existují. */
+
+    /** @brief Založí složku. @param d Podsložky. @param f Soubory. */
+    st_IGFD_NAMES ( const std::vector<std::string> &d, const std::vector<std::string> &f ) : dirs ( d ), files ( f ), ok ( false )
+    {
+        if ( !test_make_tmpdir ( root, sizeof ( root ), "igfd_names" ) ) { root[0] = '\0'; return; }
+        ok = true;
+        for ( const std::string &n : dirs ) ok = mzdisk_fs_mkdir_p ( full ( n ).c_str () ) == 0 && ok;
+        for ( const std::string &n : files ) {
+            FILE *h = mzdisk_fs_fopen ( full ( n ).c_str (), "wb" );
+            if ( !h ) { ok = false; continue; }
+            fputc ( 'x', h );
+            fclose ( h );
+        }
+    }
+
+    /** @brief Smaže soubory, podsložky i složku. */
+    ~st_IGFD_NAMES ()
+    {
+        if ( !root[0] ) return;
+        for ( const std::string &n : files ) mzdisk_fs_remove ( full ( n ).c_str () );
+        for ( size_t i = dirs.size (); i > 0; i-- ) rmdir_utf8 ( full ( dirs[i - 1] ).c_str () );
+        rmdir_utf8 ( root );
+    }
+
+    /** @brief Složka se nekopíruje. */
+    st_IGFD_NAMES ( const st_IGFD_NAMES & ) = delete;
+    st_IGFD_NAMES &operator= ( const st_IGFD_NAMES & ) = delete;
+
+    /** @brief Celá cesta položky @p n. */
+    std::string full ( const std::string &n ) const { return std::string ( root ) + "/" + n; }
+};
+
+/** @brief Otevře dialog nad složkou @p dir v okně, do kterého se vejdou všechny řádky. @param max_sel 0 = více souborů. */
+static void open_names ( IGFD::FileDialog *d, const std::string &dir, int max_sel )
+{
+    IGFD::FileDialogConfig cfg;
+    cfg.path = dir;
+    cfg.countSelectionMax = max_sel;
+    cfg.flags = ImGuiFileDialogFlags_ReadOnlyFileNameField;
+    d->OpenDialog ( IGFD_T_KEY, "Test", ".dsk", cfg );
+    ImGui::GetIO ().DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame ();
+    ImGui::SetNextWindowSize ( ImVec2 ( 1200, 700 ) );
+    d->Display ( IGFD_T_KEY );
+    ImGui::EndFrame ();
+    for ( int i = 0; i < 4; i++ ) frame ( d );
+}
+
+/** @brief Text, který dialog vykreslí v jednom snímku (záznam textu ImGui). */
+static std::string shown_text ( IGFD::FileDialog *d )
+{
+    ImGui::NewFrame ();
+    ImGui::LogToBuffer ();
+    d->Display ( IGFD_T_KEY );
+    std::string s = GImGui->LogBuffer.c_str ();
+    ImGui::LogFinish ();
+    ImGui::EndFrame ();
+    return s;
+}
+
+/** @brief Vybraná jména v pořadí výběru, oddělená čárkou. */
+static std::string selected ( IGFD::FileDialog *d )
+{
+    std::string out;
+    for ( const std::string &path : d->GetSelectionOrdered () ) {
+        if ( !out.empty () ) out += ",";
+        out += path.substr ( path.find_last_of ( "/\\" ) + 1 );
+    }
+    return out;
+}
+
+/** @brief Klik na řádek se jménem @p name. @param shift Se Shiftem. @return false = řádek v seznamu není. */
+static bool pick ( IGFD::FileDialog *d, const char *name, bool shift )
+{
+    auto row = row_of ( d, name );
+    if ( !row ) return false;
+    IGFD::FileDialogInternal &in = internal_of ( d );
+    ImGui::GetIO ().AddKeyEvent ( ImGuiMod_Shift, shift );
+    ImGui::NewFrame ();
+    in.fileManager.SelectOrDeselectFileName ( in, row );
+    ImGui::EndFrame ();
+    ImGui::GetIO ().AddKeyEvent ( ImGuiMod_Shift, false );
+    frame ( d );
+    return true;
+}
+
+/** @brief Stiskne a pustí Ctrl+A. */
+static void press_ctrl_a ( IGFD::FileDialog *d )
+{
+    ImGuiIO &io = ImGui::GetIO ();
+    io.AddKeyEvent ( ImGuiMod_Ctrl, true );
+    io.AddKeyEvent ( ImGuiKey_A, true );
+    for ( int i = 0; i < 3; i++ ) frame ( d );
+    io.AddKeyEvent ( ImGuiKey_A, false );
+    io.AddKeyEvent ( ImGuiMod_Ctrl, false );
+    for ( int i = 0; i < 3; i++ ) frame ( d );
+}
+
+/**
+ * @brief Jména s '%' a '##' se zobrazí celá a nejsou formátem printf (bug 2026-12-19-004).
+ *
+ * Dřív šlo jméno do vsnprintf() jako formát: "%s" četlo neexistující argumenty a mohlo program shodit.
+ */
+static int test_igfd_special_names_shown ( void )
+{
+    st_IGFD_FIX fx;
+    const std::vector<std::string> files = { "100%d.dsk", "50%.dsk", "a##b.dsk", "c###d.dsk", "%s%s%s%s%s%s%s%s.dsk" };
+    st_IGFD_NAMES t ( { "sub##2 100%" }, files );
+    TEST_ASSERT ( t.ok, "fixture" );
+    IGFD::FileDialog d;
+    open_names ( &d, t.root, 1 );
+    const std::string text = shown_text ( &d );
+    d.Close ();
+    for ( const std::string &n : files ) TEST_ASSERT ( text.find ( n ) != std::string::npos, n.c_str () );
+    TEST_ASSERT ( text.find ( t.dirs[0] ) != std::string::npos, t.dirs[0].c_str () );
+    return 0;
+}
+
+/** @brief Jména se stejnou částí od "###" jdou kliknutím vybrat obě (bug 2026-12-19-004, dřív měla totéž ID). */
+static int test_igfd_hash_names_clickable ( void )
+{
+    st_IGFD_FIX fx;
+    st_IGFD_NAMES t ( {}, { "x###1.dsk", "y###1.dsk" } );
+    TEST_ASSERT ( t.ok, "fixture" );
+    IGFD::FileDialog d;
+    open_names ( &d, t.root, 1 );
+    ImGuiContext &g = *GImGui;
+    const ImGuiTable *table = NULL;
+    for ( int i = 0; i < g.Tables.GetMapSize (); i++ ) {
+        ImGuiTable *c = g.Tables.TryGetMapData ( i );
+        if ( c && c->LastFrameActive >= g.FrameCount - 1 ) table = c;
+    }
+    if ( !table ) d.Close ();
+    TEST_ASSERT ( table != NULL, "file list table" );
+    const float row = ImGui::GetTextLineHeightWithSpacing ();
+    const ImVec2 first ( table->WorkRect.Min.x + 40.0f, table->WorkRect.Min.y + row * 0.5f );
+    bool x = false, y = false;
+    for ( int r = 5; r >= 0 && !( x && y ); r-- ) { /* odspodu: první řádek ".." by složku opustil */
+        click ( &d, ImVec2 ( first.x, first.y + row * (float) r ) );
+        for ( int i = 0; i < 40; i++ ) frame ( &d );
+        const std::string s = selected ( &d );
+        x = x || s == "x###1.dsk";
+        y = y || s == "y###1.dsk";
+    }
+    d.Close ();
+    TEST_ASSERT ( x && y, "a click selects each of the two rows" );
+    return 0;
+}
+
+/** @brief Shift+klik, když začátek rozsahu není v seznamu, vybere jen kliknutý řádek, další už rozsah (bug 2026-12-19-004). */
+static int test_igfd_shift_without_anchor ( void )
+{
+    st_IGFD_FIX fx;
+    st_IGFD_NAMES t ( { "sub" }, { "a.dsk", "b.dsk", "sub/a.dsk", "sub/d.dsk", "sub/e.dsk", "sub/f.dsk" } );
+    TEST_ASSERT ( t.ok, "fixture" );
+    IGFD::FileDialog d;
+    open_names ( &d, t.root, 0 );
+    IGFD::FileDialogInternal &in = internal_of ( &d );
+    bool rows = pick ( &d, "b.dsk", false );
+    ImGui::NewFrame ();
+    in.fileManager.SetCurrentPath ( t.full ( "sub" ) );
+    in.fileManager.OpenCurrentPath ( in );
+    ImGui::EndFrame ();
+    frame ( &d );
+    /* druhý a třetí soubor zobrazení, pořadí řazení test nepředepisuje */
+    std::vector<std::string> list;
+    for ( size_t i = 0; i < in.fileManager.GetFilteredListSize (); i++ ) {
+        auto f = in.fileManager.GetFilteredFileAt ( i );
+        if ( f && !f->fileType.isDir () ) list.push_back ( f->fileNameExt );
+    }
+    if ( list.size () != 4 ) d.Close ();
+    TEST_ASSERT_EQ_UINT ( (unsigned) list.size (), 4 );
+    rows = pick ( &d, list[1].c_str (), true ) && rows;
+    const std::string one = selected ( &d );
+    rows = pick ( &d, list[2].c_str (), true ) && rows;
+    const std::string two = selected ( &d );
+    d.Close ();
+    TEST_ASSERT ( rows, "all clicked rows are listed" );
+    TEST_ASSERT_EQ_STR ( one.c_str (), list[1].c_str () );
+    TEST_ASSERT_EQ_STR ( two.c_str (), ( list[1] + "," + list[2] ).c_str () );
+    return 0;
+}
+
+/** @brief Ctrl+A v poli hledání patří textu, jinde označí soubory bez složek (bug 2026-12-19-004). */
+static int test_igfd_ctrl_a_files_only ( void )
+{
+    st_IGFD_FIX fx;
+    st_IGFD_NAMES t ( { "sub" }, { "a.dsk", "b.dsk", "c.dsk" } );
+    TEST_ASSERT ( t.ok, "fixture" );
+    IGFD::FileDialog d;
+    open_names ( &d, t.root, 0 );
+    ImGuiWindow *win = NULL;
+    const char *fields[] = { "##FileName", "##InputImGuiFileDialogSearchField" };
+    bool rows = pick ( &d, "b.dsk", false ), active = true;
+    std::string in_field[2];
+    for ( int k = 0; k < 2; k++ ) {
+        for ( ImGuiWindow *w : GImGui->Windows ) { /* pole leží v podokně, jehož ID je z titulku dialogu */
+            if ( w->ParentWindow && w->ChildId == w->ParentWindow->GetID ( "Test##" IGFD_T_KEY ) ) win = w;
+        }
+        if ( !win ) break;
+        const ImGuiID id = win->GetID ( fields[k] );
+        ImGui::NewFrame ();
+        ImGui::FocusWindow ( win );
+        ImGui::ActivateItemByID ( id );
+        d.Display ( IGFD_T_KEY );
+        ImGui::EndFrame ();
+        for ( int i = 0; i < 3; i++ ) frame ( &d );
+        active = active && GImGui->ActiveId == id;
+        press_ctrl_a ( &d );
+        in_field[k] = selected ( &d );
+        ImGui::NewFrame ();
+        ImGui::ClearActiveID ();
+        d.Display ( IGFD_T_KEY );
+        ImGui::EndFrame ();
+        frame ( &d );
+    }
+    press_ctrl_a ( &d );
+    const size_t count = d.GetSelectionOrdered ().size ();
+    const std::string all = selected ( &d );
+    d.Close ();
+    TEST_ASSERT ( rows && win != NULL && active, "the row is listed and both fields can be activated" );
+    TEST_ASSERT_EQ_STR ( in_field[0].c_str (), "b.dsk" );
+    TEST_ASSERT_EQ_STR ( in_field[1].c_str (), "b.dsk" );
+    TEST_ASSERT_EQ_UINT ( (unsigned) count, 3 );
+    TEST_ASSERT ( all.find ( "sub" ) == std::string::npos, "the folder is not selected" );
+    return 0;
+}
+
 int main ( void )
 {
     TEST_INIT ();
@@ -393,5 +633,9 @@ int main ( void )
     RUN_TEST ( test_igfd_ctrl_deselect_keeps_remaining_name );
     RUN_TEST ( test_igfd_double_click_enters_dir_only );
     RUN_TEST ( test_igfd_no_doubled_separator );
+    RUN_TEST ( test_igfd_hash_names_clickable );
+    RUN_TEST ( test_igfd_shift_without_anchor );
+    RUN_TEST ( test_igfd_ctrl_a_files_only );
+    RUN_TEST ( test_igfd_special_names_shown );
     TEST_SUMMARY ();
 }

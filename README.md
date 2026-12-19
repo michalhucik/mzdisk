@@ -344,7 +344,7 @@ make portable-mac
 # HTML documentation only (generated from docs/*/*.md)
 make docs-html
 
-# Tests (1811 tests - libraries, GUI logic, CLI integration)
+# Tests (1815 tests - libraries, GUI logic, CLI integration)
 make test
 
 # Install the CLI tools and their documentation (default /usr/local;
