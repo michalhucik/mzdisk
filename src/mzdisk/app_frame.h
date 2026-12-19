@@ -371,6 +371,24 @@ extern bool mzdisk_frame_dialog_key_is_panel ( const char *key, uint64_t session
  */
 extern bool mzdisk_frame_window_raise_wanted ( bool shot_mode, const char *env_no_raise );
 
+/** @brief Pauza po snímku v ms, když je hlavní okno minimalizované a jiné okno vidět (asi 60 snímků za sekundu). */
+#define MZDISK_FRAME_DELAY_OTHER_MS   16
+
+/** @brief Pauza po snímku v ms, když jsou minimalizovaná všechna okna. */
+#define MZDISK_FRAME_DELAY_HIDDEN_MS  100
+
+/**
+ * @brief Jak dlouho má hlavní smyčka po snímku čekat, když neukazuje hlavní okno (bug 2026-12-19-005).
+ *
+ * Tempo jinak dává výměna bufferů hlavního okna (VSync). Minimalizované okno se nekreslí, ale snímky běžet musí:
+ * kreslí se v nich odpojená okna, přebírají skončené úlohy a otevírají dotazy při ukončení.
+ *
+ * @param main_minimized Hlavní okno je minimalizované (v režimu snímků předej false, minimalizaci ignoruje).
+ * @param other_visible  Některé další okno programu je vidět.
+ * @return 0 = hlavní okno je vidět, tempo dá výměna bufferů; jinak počet milisekund.
+ */
+extern unsigned mzdisk_frame_minimized_delay_ms ( bool main_minimized, bool other_visible );
+
 /**
  * @brief Je po vynesení okna potřeba nechat SDL znovu vyhodnotit klávesový fokus?
  *

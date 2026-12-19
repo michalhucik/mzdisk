@@ -414,6 +414,17 @@ static int test_frame_dialog_key_is_panel ( void )
 }
 
 
+/** @brief Pauza po snímku: s viditelným hlavním oknem žádná, jinak podle toho, zda je vidět jiné okno (bug 2026-12-19-005). */
+static int test_frame_minimized_delay ( void )
+{
+    TEST_ASSERT ( mzdisk_frame_minimized_delay_ms ( false, false ) == 0, "visible main window is paced by the swap" );
+    TEST_ASSERT ( mzdisk_frame_minimized_delay_ms ( false, true ) == 0, "visible main window with others too" );
+    TEST_ASSERT ( mzdisk_frame_minimized_delay_ms ( true, true ) == 16, "another visible window keeps the usual pace" );
+    TEST_ASSERT ( mzdisk_frame_minimized_delay_ms ( true, false ) == 100, "everything minimized runs slowly" );
+    return 0;
+}
+
+
 /** @brief Vynesení okna nad konzoli: jen mimo režim snímků a bez MZDISK_NO_WINDOW_RAISE (neprázdné, ne "0"). */
 static int test_frame_window_raise_wanted ( void )
 {
@@ -637,6 +648,7 @@ int main ( void )
     RUN_TEST ( test_frame_tab_is_view );
     RUN_TEST ( test_frame_dialog_key_is_panel );
     RUN_TEST ( test_frame_window_raise_wanted );
+    RUN_TEST ( test_frame_minimized_delay );
     RUN_TEST ( test_frame_focus_resync_needed );
     RUN_TEST ( test_frame_initial_window_size );
     RUN_TEST ( test_frame_clamp_window_axis );

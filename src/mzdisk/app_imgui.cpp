@@ -1199,6 +1199,44 @@ static void raise_viewport_window ( ImGuiViewport *vp )
 
 
 /**
+ * @brief Je kromě hlavního okna vidět ještě jiné okno systému tohoto programu?
+ * @return true = aspoň jeden další viewport ImGui má okno systému a není minimalizovaný.
+ * @pre UI vlákno, po ImGui::UpdatePlatformWindows().
+ */
+static bool other_window_visible ( void )
+{
+    const ImGuiPlatformIO &pio = ImGui::GetPlatformIO ();
+    for ( int i = 1; i < pio.Viewports.Size; i++ ) {
+        const ImGuiViewport *vp = pio.Viewports[i];
+        if ( vp->PlatformWindowCreated && !( vp->Flags & ImGuiViewportFlags_IsMinimized ) ) return true;
+    }
+    return false;
+}
+
+
+/**
+ * @brief Obnoví minimalizované okno, ve kterém čeká modál (bug 2026-12-19-005).
+ *
+ * Modál blokuje všechna okna programu. V minimalizovaném okně by nebyl vidět a ostatní okna by vypadala zamrzle.
+ * Okno se obnoví, když se v něm modál právě otevřel (dotaz při ukončení, About z odpojeného okna) a při kliknutí
+ * do jiného okna programu. Minimalizovat okno s otevřeným modálem tedy jde.
+ *
+ * @pre UI vlákno, uvnitř snímku ImGui po vykreslení oken.
+ * @note Vedlejší efekt: raise_viewport_window().
+ */
+static void reveal_minimized_modal ( void )
+{
+    static ImGuiID s_last_modal = 0;
+    ImGuiWindow *modal = ImGui::GetTopMostPopupModal ();
+    const ImGuiID id = modal ? modal->ID : 0;
+    const bool appeared = id != s_last_modal;
+    s_last_modal = id;
+    if ( !modal || !modal->Viewport || !( modal->Viewport->Flags & ImGuiViewportFlags_IsMinimized ) ) return;
+    if ( appeared || ImGui::IsMouseClicked ( ImGuiMouseButton_Left ) ) raise_viewport_window ( modal->Viewport );
+}
+
+
+/**
  * @brief Přenese okno session do popředí, aby byl vidět modál, který se v něm otevře (bugy 2026-12-13-002 a 2026-12-17-002).
  *
  * Volá se po zavření Settings otevřeného z odpojeného okna, z request_exit() (#41 Hexdumpu, okno s čekajícím dotazem na
@@ -5681,18 +5719,16 @@ extern "C" int mzdisk_app_run ( int argc, char *argv[] )
             }
         }
 
-        /* zprávy dalších spuštění programu (na Windows už je doručil SDL_PollEvent() výše); minimalizované hlavní okno zastaví kreslení všech oken */
+        /* zprávy dalších spuštění programu (na Windows už je doručil SDL_PollEvent() výše); minimalizované hlavní okno se obnoví */
         mzdisk_instance_poll ( g_instance );
         if ( g_open_wake ) {
             g_open_wake = false;
             if ( SDL_GetWindowFlags ( window ) & SDL_WINDOW_MINIMIZED ) SDL_RestoreWindow ( window );
         }
 
-        /* Režim snímků minimalizaci ignoruje, jinak by se snímky nepočítaly. */
-        if ( !shot.enabled && ( SDL_GetWindowFlags ( window ) & SDL_WINDOW_MINIMIZED ) ) {
-            SDL_Delay ( 100 );
-            continue;
-        }
+        /* Minimalizované hlavní okno snímek nevynechá: kreslí se v něm i odpojená okna, přebírají úlohy a otevírají
+         * dotazy při ukončení (bug 2026-12-19-005). Režim snímků minimalizaci ignoruje. */
+        const bool main_minimized = !shot.enabled && ( SDL_GetWindowFlags ( window ) & SDL_WINDOW_MINIMIZED );
 
         /* Poll externí změny mzdisk.ini (jiná instance GUI zapsala
          * config). Throttlováno interně na ~2 Hz. Při detekci se načte
@@ -5918,6 +5954,8 @@ extern "C" int mzdisk_app_run ( int argc, char *argv[] )
             request_exit ( &running );
         }
 
+        reveal_minimized_modal ();
+
         /* --- OpenGL rendering --- */
 
         ImGui::Render ();
@@ -5964,9 +6002,14 @@ extern "C" int mzdisk_app_run ( int argc, char *argv[] )
             running = false;
         }
 
-        SDL_GL_SwapWindow ( window );
-        /* jednorázové vynesení nad spouštěcí konzoli až po prvním prezentovaném snímku */
-        app_window_raise_once ( window, raise_wanted );
+        if ( main_minimized ) {
+            /* výměna bufferů minimalizovaného okna podle systému nečeká, nebo naopak blokuje: tempo dá pauza */
+            SDL_Delay ( mzdisk_frame_minimized_delay_ms ( true, other_window_visible () ) );
+        } else {
+            SDL_GL_SwapWindow ( window );
+            /* jednorázové vynesení nad spouštěcí konzoli až po prvním prezentovaném snímku */
+            app_window_raise_once ( window, raise_wanted );
+        }
     }
 
     /* --- Úklid --- */

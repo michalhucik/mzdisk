@@ -328,6 +328,13 @@ bool mzdisk_frame_window_raise_wanted ( bool shot_mode, const char *env_no_raise
 }
 
 
+unsigned mzdisk_frame_minimized_delay_ms ( bool main_minimized, bool other_visible )
+{
+    if ( !main_minimized ) return 0;
+    return other_visible ? MZDISK_FRAME_DELAY_OTHER_MS : MZDISK_FRAME_DELAY_HIDDEN_MS;
+}
+
+
 bool mzdisk_frame_focus_resync_needed ( bool os_foreground_is_window, bool sdl_keyboard_focus_is_window )
 {
     return os_foreground_is_window && !sdl_keyboard_focus_is_window;
