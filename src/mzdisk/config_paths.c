@@ -111,7 +111,6 @@ void mzdisk_paths_resource_root ( const char *base_path, char *out, size_t out_s
 {
     if ( out_size == 0 ) return;
     out[0] = '\0';
-    if ( mzdisk_fs_is_dir ( "ui_resources" ) ) return;
     if ( !base_path || base_path[0] == '\0' ) return;
 
     char probe[MZDISK_CONFIG_PATH_MAX];
@@ -126,10 +125,6 @@ void mzdisk_paths_resource_root ( const char *base_path, char *out, size_t out_s
 void mzdisk_paths_locale_dir ( const char *base_path, char *out, size_t out_size )
 {
     if ( out_size == 0 ) return;
-    if ( mzdisk_fs_is_dir ( "locale" ) ) {
-        snprintf ( out, out_size, "%s", "locale" );
-        return;
-    }
     if ( base_path && base_path[0] != '\0' ) {
         char cand[MZDISK_CONFIG_PATH_MAX];
         if ( mzdisk_fs_path_join ( base_path, "locale", cand, sizeof ( cand ) ) == 0 &&
@@ -137,6 +132,10 @@ void mzdisk_paths_locale_dir ( const char *base_path, char *out, size_t out_size
             memcpy ( out, cand, strlen ( cand ) + 1 );
             return;
         }
+    }
+    if ( mzdisk_fs_is_dir ( "locale" ) ) {
+        snprintf ( out, out_size, "%s", "locale" );
+        return;
     }
     snprintf ( out, out_size, "%s", "src/locale" );
 }

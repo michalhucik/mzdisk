@@ -435,11 +435,10 @@ extern en_MZDISK_FRAME_TEXT_INPUT mzdisk_frame_text_input_action ( bool want, bo
  * využitelné plochy displeje (rezerva na rám, titulek a posun po vytvoření).
  * Režim snímků počítá velikost okna sám (z --shot-size) a funkci nevolá.
  *
- * Předpoklad: okno nemá SDL_WINDOW_HIGH_PIXEL_DENSITY, takže hustota pixelů
- * je 1 a SDL_GetWindowDisplayScale() (měřítko UI) se rovná content scale
- * displeje, ze kterého volající bere @p scale. S tímto příznakem by velikost
- * okna zůstala správná, ale měřítko UI by na macOS a nativním Waylandu
- * zahrnovalo i hustotu pixelů.
+ * Velikost okna i měřítko UI jsou v souřadnicích okna, hustota pixelů do nich nepatří. Okno
+ * se SDL_WINDOW_HIGH_PIXEL_DENSITY (macOS) ji má v SDL_GetWindowDisplayScale() navíc, aplikace ji
+ * proto dělí (app_monitor_scale() v app_imgui.cpp). Výsledek se pak rovná content scale displeje,
+ * ze kterého volající bere @p scale.
  *
  * @param base_w Výchozí šířka v logických px (MZDISK_DEFAULT_WINDOW_WIDTH), > 0.
  * @param base_h Výchozí výška v logických px (MZDISK_DEFAULT_WINDOW_HEIGHT), > 0.
@@ -478,6 +477,24 @@ extern void mzdisk_frame_initial_window_size ( int base_w, int base_h, float sca
  */
 extern int mzdisk_frame_clamp_window_axis ( int pos, int len, int border_lo, int border_hi,
                                             int usable_pos, int usable_len );
+
+/**
+ * @brief Počáteční poloha a rozměr dalšího okna disku na jedné ose.
+ *
+ * Nové okno je stejně velké jako hlavní, nejvýš MZDISK_FRAME_WINDOW_USABLE_PCT % plochy (hlavní přes celou obrazovku by jinak
+ * zakrylo úplně), a posunuté o @p offset tak, aby celé zůstalo na ploše.
+ *
+ * @param main_pos Začátek hlavního okna na této ose.
+ * @param main_len Rozměr hlavního okna; <= 0 (minimalizované) = použije se @p default_len.
+ * @param default_len Výchozí rozměr okna, > 0.
+ * @param work_pos Začátek plochy: využitelná plocha monitoru, bez samostatných oken systému (Wayland) vnitřek hlavního okna.
+ * @param work_len Délka plochy; <= 0 = neznámá, rozměr ani poloha se neomezují.
+ * @param offset Posun proti hlavnímu oknu.
+ * @param[out] pos Poloha nového okna (nesmí být NULL).
+ * @param[out] len Rozměr nového okna, aspoň 1 (nesmí být NULL).
+ */
+extern void mzdisk_frame_new_window_axis ( int main_pos, int main_len, int default_len, int work_pos, int work_len,
+                                           int offset, int *pos, int *len );
 
 #ifdef __cplusplus
 }

@@ -452,6 +452,24 @@ extern bool panel_dir_detail_narrow ( float content_w, float fixed_cols_w );
  */
 extern bool panel_dir_detail_shown ( bool pref_on, bool narrow, bool narrow_on );
 
+/**
+ * @brief Které sloupce adresáře skrýt v úzké tabulce, aby zůstalo vidět jméno (bug 2026-12-19-003).
+ *
+ * Skrývá podle @p order od nejméně důležitého, dokud se pevné sloupce a sloupec jména (nejméně @p name_min) nevejdou do
+ * @p table_w. Ostatní sloupce zůstanou, i kdyby se tabulka nevešla.
+ *
+ * @param table_w  Šířka tabulky (stejné jednotky jako ostatní šířky).
+ * @param col_w    Šířky sloupců bez odsazení buněk; sloupec s hodnotou 0 (jméno) se nepočítá.
+ * @param n_cols   Počet sloupců (nejvýš 32).
+ * @param pad      Vodorovné odsazení jedné buňky (obě strany dohromady).
+ * @param order    Indexy sloupců, které se smějí skrýt, od nejméně důležitého.
+ * @param n_order  Počet prvků @p order.
+ * @param name_min Nejmenší šířka sloupce jména.
+ * @return Bitová maska skrytých sloupců (bit = 1 << index); 0 při NULL nebo když se vše vejde.
+ */
+extern unsigned panel_dir_hidden_columns ( float table_w, const float *col_w, int n_cols, float pad,
+                                           const int *order, int n_order, float name_min );
+
 
 
 #ifdef __cplusplus

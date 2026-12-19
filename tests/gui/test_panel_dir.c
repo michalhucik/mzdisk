@@ -449,6 +449,20 @@ static int test_dir_detail_narrow ( void )
     return 0;
 }
 
+/** @brief Úzká tabulka skrývá sloupce podle důležitosti, jméno (šířka 0) má zaručené místo. */
+static int test_dir_hidden_columns ( void )
+{
+    const float w[5] = { 10.0f, 20.0f, 0.0f, 30.0f, 40.0f };    /* s odsazením 5: 15 + 25 + 35 + 45 = 120 */
+    const int order[2] = { 4, 3 };
+    TEST_ASSERT_EQ_INT ( (int) panel_dir_hidden_columns ( 220.0f, w, 5, 5.0f, order, 2, 100.0f ), 0 );
+    TEST_ASSERT_EQ_INT ( (int) panel_dir_hidden_columns ( 219.0f, w, 5, 5.0f, order, 2, 100.0f ), 1 << 4 );
+    TEST_ASSERT_EQ_INT ( (int) panel_dir_hidden_columns ( 174.0f, w, 5, 5.0f, order, 2, 100.0f ), ( 1 << 4 ) | ( 1 << 3 ) );
+    /* víc skrýt nejde */
+    TEST_ASSERT_EQ_INT ( (int) panel_dir_hidden_columns ( 1.0f, w, 5, 5.0f, order, 2, 100.0f ), ( 1 << 4 ) | ( 1 << 3 ) );
+    TEST_ASSERT_EQ_INT ( (int) panel_dir_hidden_columns ( 1.0f, NULL, 5, 5.0f, order, 2, 100.0f ), 0 );
+    return 0;
+}
+
 /** @brief Viditelnost detailu: v úzkém okně rozhoduje dočasné zapnutí, jinak volba uživatele. */
 static int test_dir_detail_shown ( void )
 {
@@ -479,6 +493,7 @@ int main ( void )
     RUN_TEST ( test_dir_toolbar_level );
     RUN_TEST ( test_dir_detail_narrow );
     RUN_TEST ( test_dir_detail_shown );
+    RUN_TEST ( test_dir_hidden_columns );
     RUN_TEST ( test_dir_click_plain );
     RUN_TEST ( test_dir_click_ctrl_toggles );
     RUN_TEST ( test_dir_click_shift_range );

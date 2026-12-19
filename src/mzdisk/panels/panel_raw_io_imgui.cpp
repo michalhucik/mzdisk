@@ -344,6 +344,8 @@ extern "C" void panel_raw_io_render ( st_PANEL_RAW_IO_DATA *data, st_MZDSK_DISC 
 
     /* nad oknem session, horní hrana na 12 % jeho výšky; při změně Mode horní hrana drží (K20) */
     mzdisk_dlg_place_next_window ( &data->recenter_frames, 0.12f );
+    /* okno disku jiná okna nehostí: bez třídy by ImGui Raw I/O vložil do hlavního okna, pod okno disku */
+    mzdisk_dlg_window_class ();
 
     bool open = data->is_open;
     bool browse = false;

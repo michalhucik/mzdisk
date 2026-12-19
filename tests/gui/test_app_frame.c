@@ -487,6 +487,33 @@ static int test_frame_initial_window_size ( void )
 }
 
 
+/** @brief Poloha a rozměr dalšího okna disku: jako hlavní, s posunem a celé na ploše. */
+static int test_frame_new_window_axis ( void )
+{
+    int pos, len;
+    /* stejně velké, posunuté */
+    mzdisk_frame_new_window_axis ( 100, 1280, 1280, 0, 2560, 51, &pos, &len );
+    TEST_ASSERT_EQ_INT ( len, 1280 );
+    TEST_ASSERT_EQ_INT ( pos, 151 );
+    /* hlavní u pravého okraje: nové zůstane na ploše */
+    mzdisk_frame_new_window_axis ( 1270, 1280, 1280, 0, 2560, 51, &pos, &len );
+    TEST_ASSERT_EQ_INT ( pos, 1280 );
+    /* hlavní přes celou plochu druhého monitoru: 90 % a uvnitř */
+    mzdisk_frame_new_window_axis ( 1920, 1920, 1280, 1920, 1920, 51, &pos, &len );
+    TEST_ASSERT_EQ_INT ( len, 1728 );
+    TEST_ASSERT_EQ_INT ( pos, 1971 );
+    /* minimalizované hlavní okno: výchozí rozměr */
+    mzdisk_frame_new_window_axis ( 0, 0, 800, 0, 1080, 34, &pos, &len );
+    TEST_ASSERT_EQ_INT ( len, 800 );
+    TEST_ASSERT_EQ_INT ( pos, 34 );
+    /* neznámá plocha: bez omezení */
+    mzdisk_frame_new_window_axis ( 5000, 900, 800, 0, 0, 34, &pos, &len );
+    TEST_ASSERT_EQ_INT ( len, 900 );
+    TEST_ASSERT_EQ_INT ( pos, 5034 );
+    return 0;
+}
+
+
 /** @brief Poloha okna po posunu zůstane i s rámem ve využitelné ploše; titulek má přednost. */
 static int test_frame_clamp_window_axis ( void )
 {
@@ -613,6 +640,7 @@ int main ( void )
     RUN_TEST ( test_frame_focus_resync_needed );
     RUN_TEST ( test_frame_initial_window_size );
     RUN_TEST ( test_frame_clamp_window_axis );
+    RUN_TEST ( test_frame_new_window_axis );
     RUN_TEST ( test_frame_text_input_action );
     RUN_TEST ( test_frame_qd_tabs );
     TEST_SUMMARY();

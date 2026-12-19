@@ -318,7 +318,8 @@ Předpoklady:
   vývojové balíčky X11; viz "Linux: samostatná okna a Wayland" v `docs/cz/gui-mzdisk.md`
 - Linux, Windows (MSYS2 / MinGW-w64) nebo macOS
 - Na macOS: z Homebrew nainstalujte `sdl3`, `gettext` a GNU `coreutils`
-  a nastavte `CMAKE_PREFIX_PATH="$(brew --prefix gettext)"`. Aplikaci `mzdisk.app`, která
+  a nastavte `CMAKE_PREFIX_PATH="$(brew --prefix gettext)"`. Pro `make test` přidejte na začátek `PATH`
+  i `$(brew --prefix coreutils)/libexec/gnubin`, se systémovými `stat`, `wc` a `od` část testů CLI selže. Aplikaci `mzdisk.app`, která
   jde spustit z Finderu a Homebrew nepotřebuje, vyrobí `make portable-mac`
 
 ```bash
@@ -341,7 +342,7 @@ make portable-mac
 # Samostatná HTML dokumentace (generovaná z docs/*/*.md)
 make docs-html
 
-# Testy (1809 testů - knihovny, GUI logika, CLI integrační)
+# Testy (1811 testů - knihovny, GUI logika, CLI integrační)
 make test
 
 # Instalace CLI nástrojů a jejich dokumentace (výchozí /usr/local;

@@ -473,8 +473,12 @@ static int test_paths_resource_root ( void )
     ok &= ( strcmp ( out, base ) == 0 );
     mzdisk_paths_resource_root ( "", out, sizeof ( out ) );
     ok &= ( strcmp ( out, "" ) == 0 );
-    /* cwd má přednost */
+    /* zdroje vedle programu mají přednost před cizími v pracovním adresáři (bug 2026-12-19-002) */
     ok &= mzdisk_fs_mkdir_p ( cwd_res ) == 0;
+    mzdisk_paths_resource_root ( base, out, sizeof ( out ) );
+    ok &= ( strcmp ( out, base ) == 0 );
+    /* jen v pracovním adresáři (vývoj: build-gui/ zdroje nemá) */
+    test_rmdir_utf8 ( base_res );
     mzdisk_paths_resource_root ( base, out, sizeof ( out ) );
     ok &= ( strcmp ( out, "" ) == 0 );
 
@@ -489,7 +493,7 @@ static int test_paths_resource_root ( void )
 }
 
 
-/** @brief Adresář překladů: pracovní adresář, base_path, výchozí src/locale. */
+/** @brief Adresář překladů: base_path, pracovní adresář, výchozí src/locale. */
 static int test_paths_locale_dir ( void )
 {
     char orig[1024];
@@ -514,6 +518,9 @@ static int test_paths_locale_dir ( void )
     mzdisk_paths_locale_dir ( "", out, sizeof ( out ) );
     ok &= ( strcmp ( out, "src/locale" ) == 0 );
     ok &= mzdisk_fs_mkdir_p ( cwd_loc ) == 0;
+    mzdisk_paths_locale_dir ( base, out, sizeof ( out ) );
+    ok &= ( strcmp ( out, base_loc ) == 0 );
+    test_rmdir_utf8 ( base_loc );
     mzdisk_paths_locale_dir ( base, out, sizeof ( out ) );
     ok &= ( strcmp ( out, "locale" ) == 0 );
 

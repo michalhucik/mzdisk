@@ -899,15 +899,19 @@ static void render_directory_tab ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse );
     {
         const bool any = data->dir.visible_count > 0;
+        /* úzká tabulka: skrýt Ext#, Attr, Size (v tomto pořadí), jméno musí zůstat vidět */
+        static const int hide_order[] = { 6, 5, 4 };
+        const unsigned hidden = panel_dir_hidden_columns ( table_w, col_w, CPM_DIR_COLUMNS, 2.0f * ui_px ( UI_TOOL_CELL_PAD_X ),
+                                                           hide_order, IM_ARRAYSIZE ( hide_order ), ui_px ( PANEL_DIR_NAME_MIN_W ) );
         if ( ui_tool_table_begin_ex ( "cpm_dir", CPM_DIR_COLUMNS, ImGuiTableFlags_NoSavedSettings, any ) ) {
             ImGui::TableSetupColumn ( "##sel", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize,
                                       col_w[0] );
             ImGui::TableSetupColumn ( _ ( "User" ), ImGuiTableColumnFlags_WidthFixed, col_w[1] );
             ImGui::TableSetupColumn ( _ ( "Name" ), ImGuiTableColumnFlags_WidthStretch );
             ImGui::TableSetupColumn ( _ ( "Ext" ), ImGuiTableColumnFlags_WidthFixed, col_w[3] );
-            ImGui::TableSetupColumn ( _ ( "Size" ), ImGuiTableColumnFlags_WidthFixed, col_w[4] );
-            ImGui::TableSetupColumn ( _ ( "Attr" ), ImGuiTableColumnFlags_WidthFixed, col_w[5] );
-            ImGui::TableSetupColumn ( _ ( "Ext#" ), ImGuiTableColumnFlags_WidthFixed, col_w[6] );
+            ImGui::TableSetupColumn ( _ ( "Size" ), panel_dir_column_flags ( hidden, 4 ), col_w[4] );
+            ImGui::TableSetupColumn ( _ ( "Attr" ), panel_dir_column_flags ( hidden, 5 ), col_w[5] );
+            ImGui::TableSetupColumn ( _ ( "Ext#" ), panel_dir_column_flags ( hidden, 6 ), col_w[6] );
             ui_tool_table_headers ();
             ImGui::TableSetColumnIndex ( 0 );
             const int sa = ui_select_all_header ( "##cpm_select_all", (size_t) sel, (size_t) data->dir.visible_count );

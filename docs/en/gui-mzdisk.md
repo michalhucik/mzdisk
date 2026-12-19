@@ -30,8 +30,8 @@ this manual with the CLI tools (`mzdsk-create`, `mzdsk-fsmz`, `mzdsk-cpm`, `mzds
 ## 1. Starting mzdisk
 
 Run `mzdisk` (on Windows `mzdisk.exe`). The application looks for its fonts and icons
-(`ui_resources/`) and translations (`locale/`) first in the current working directory and,
-if they are not there, in the program directory. The portable package can therefore also be
+(`ui_resources/`) and translations (`locale/`) first in the program directory and,
+if they are not there, in the current working directory. The portable package can therefore also be
 started from a shortcut or from another directory. mzdisk is not installed system wide.
 
 Disks are opened from the menu, from the start screen, by dropping a file on a window, or as
@@ -436,7 +436,8 @@ On the right side of the toolbar:
   The counter shows visible / all files.
 - **Details** - shows or hides the detail column.
 
-In a narrow window the buttons shrink to icons; their tooltips keep the names.
+In a narrow window the buttons shrink to icons; their tooltips keep the names. The table then hides
+less important columns so that the file name stays visible; the hidden values are shown in Details.
 
 **Selection.**
 
@@ -856,7 +857,7 @@ window closes with **Close**, Esc or the cross in its title bar.
 
 Help > User Manual (F1) opens this manual in the language of the user interface: Czech for
 Czech, English for every other language (other manuals do not exist). mzdisk looks for these
-files, first relative to the working directory and then in the program directory:
+files, first in the program directory and then relative to the working directory:
 
 1. `docs/cz/gui-mzdisk.html` or `docs/en/gui-mzdisk.html`,
 2. `docs-html/cz/gui-mzdisk.html` or `docs-html/en/gui-mzdisk.html`,
@@ -877,7 +878,7 @@ needs a click on the red button.
 ## 5. More windows and drag and drop
 
 One mzdisk process can show up to 16 disks at the same time. File > New Window (Ctrl+N)
-opens a new window with its own menu, toolbar, panels and status line. Each window works with
+opens a new separate window with its own menu, toolbar, panels and status line, as large as the main one. Each window works with
 its own disk and remembers its own panel. With Settings > Windows > **Open disks in new
 window** every opened disk gets its own window.
 

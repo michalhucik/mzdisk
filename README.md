@@ -320,7 +320,8 @@ Prerequisites:
   development packages; see "Linux: separate windows and Wayland" in `docs/en/gui-mzdisk.md`
 - Linux, Windows (MSYS2 / MinGW-w64) or macOS
 - On macOS: install `sdl3`, `gettext` and GNU `coreutils` from Homebrew
-  and set `CMAKE_PREFIX_PATH="$(brew --prefix gettext)"`. `make portable-mac` builds
+  and set `CMAKE_PREFIX_PATH="$(brew --prefix gettext)"`. For `make test` also put
+  `$(brew --prefix coreutils)/libexec/gnubin` first in `PATH`; some CLI tests fail with the system `stat`, `wc` and `od`. `make portable-mac` builds
   `mzdisk.app`, which starts from Finder and does not need Homebrew
 
 ```bash
@@ -343,7 +344,7 @@ make portable-mac
 # HTML documentation only (generated from docs/*/*.md)
 make docs-html
 
-# Tests (1809 tests - libraries, GUI logic, CLI integration)
+# Tests (1811 tests - libraries, GUI logic, CLI integration)
 make test
 
 # Install the CLI tools and their documentation (default /usr/local;

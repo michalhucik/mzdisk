@@ -144,8 +144,8 @@ static inline void i18n_crt_utf8 ( void )
  * s adresářem @p localedir a nastaví UTF-8 kódování (ImGui vyžaduje
  * UTF-8; bez toho by gettext převáděl překlady do znakové sady locale).
  * Adresář vybírá
- * volající (mzdisk_paths_locale_dir(): locale/ v pracovním adresáři,
- * locale/ vedle programu, nebo src/locale/ ve zdrojovém stromu).
+ * volající (mzdisk_paths_locale_dir(): locale/ vedle programu,
+ * locale/ v pracovním adresáři, nebo src/locale/ ve zdrojovém stromu).
  * i18n_set_language() doménu znovu neváže, takže @p localedir platí
  * po celý běh.
  *

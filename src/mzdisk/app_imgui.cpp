@@ -1413,8 +1413,8 @@ static void app_open_url ( const char *url, st_MZDISK_SESSION *origin )
 /**
  * @brief Otevře uživatelskou příručku GUI v systémovém prohlížeči (Help > User Manual, F1).
  *
- * Soubor hledá mzdisk_paths_manual() v kořenech "" (pracovní adresář)
- * a SDL_GetBasePath() pro jazyk z app_ui_language(); relativní nález se
+ * Soubor hledá mzdisk_paths_manual() v kořenech SDL_GetBasePath()
+ * a "" (pracovní adresář) pro jazyk z app_ui_language(); relativní nález se
  * převede na absolutní (app_abs_display()), file: URI vyrobí
  * mzdisk_paths_file_uri() a otevře SDL_OpenURL(). V režimu snímků nic.
  *
@@ -1431,7 +1431,7 @@ static void app_open_manual ( st_MZDISK_SESSION *origin )
     char lang[MZDISK_CONFIG_LANG_MAX];
     app_ui_language ( lang, sizeof ( lang ) );
     const char *base = SDL_GetBasePath ();
-    const char *roots[2] = { "", base };
+    const char *roots[2] = { base ? base : "", "" };
     char found[MZDISK_CONFIG_PATH_MAX];
     char abs_path[MZDISK_CONFIG_PATH_MAX];
     static char uri[MZDISK_CONFIG_PATH_MAX * 3 + 16];
@@ -3832,18 +3832,28 @@ static void render_session_window ( st_MZDISK_SESSION *s, bool *running )
 {
     if ( !s || !s->is_open || s->is_primary ) return;
 
-    /* Počáteční pozice: drobně odsazená od levého horního rohu viditelné
-     * oblasti hlavního viewportu. Offset ladí každou další detached
-     * session podle id, aby se nepřekrývaly. Multi-viewport ImGui si sám
-     * odpojí okno do samostatného OS okna, jakmile ho uživatel přetáhne
-     * mimo hranice main viewportu; dřívější přístup (spawn přímo mimo
-     * viewport) končil na single-monitor setupech mimo viditelnou plochu. */
-    ImGuiViewport *main_vp = ImGui::GetMainViewport ();
-    float offset = ui_px ( 17 ) * (float) ( s->id % 6 );
-    float init_x = main_vp->WorkPos.x + ui_px ( 34 ) + offset;
-    float init_y = main_vp->WorkPos.y + ui_px ( 34 ) + offset;
-    ImGui::SetNextWindowSize ( ImVec2 ( ui_px ( 571 ), ui_px ( 400 ) ), ImGuiCond_FirstUseEver );
-    ImGui::SetNextWindowPos ( ImVec2 ( init_x, init_y ), ImGuiCond_FirstUseEver );
+    /* Okno disku je od začátku samostatné okno systému (NoAutoMerge), stejně velké jako hlavní a posunuté podle id, aby
+     * další okna neležela přesně na sobě (bug 2026-12-19-003). Kde samostatná okna nejdou (Wayland bez X11), zůstane
+     * uvnitř hlavního a plochou je jeho vnitřek. */
+    const ImGuiViewport *main_vp = ImGui::GetMainViewport ();
+    const bool os_windows = ( ImGui::GetIO ().BackendFlags & ImGuiBackendFlags_PlatformHasViewports ) != 0;
+    ImVec2 work_pos = main_vp->WorkPos, work_size = main_vp->WorkSize;
+    if ( os_windows ) {
+        ImGuiWindowClass wc;
+        wc.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
+        ImGui::SetNextWindowClass ( &wc );
+        const ImGuiPlatformMonitor *mon = ImGui::GetViewportPlatformMonitor ( ImGui::GetMainViewport () );
+        work_pos = mon->WorkSize.x > 0.0f ? mon->WorkPos : mon->MainPos;
+        work_size = mon->WorkSize.x > 0.0f ? mon->WorkSize : mon->MainSize;
+    }
+    const int offset = (int) ui_px ( 34.0f + 17.0f * (float) ( s->id % 6 ) );
+    int x, y, w, h;
+    mzdisk_frame_new_window_axis ( (int) main_vp->Pos.x, (int) main_vp->Size.x, (int) ui_px ( MZDISK_DEFAULT_WINDOW_WIDTH ),
+                                   (int) work_pos.x, (int) work_size.x, offset, &x, &w );
+    mzdisk_frame_new_window_axis ( (int) main_vp->Pos.y, (int) main_vp->Size.y, (int) ui_px ( MZDISK_DEFAULT_WINDOW_HEIGHT ),
+                                   (int) work_pos.y, (int) work_size.y, offset, &y, &h );
+    ImGui::SetNextWindowSize ( ImVec2 ( (float) w, (float) h ), ImGuiCond_FirstUseEver );
+    ImGui::SetNextWindowPos ( ImVec2 ( (float) x, (float) y ), ImGuiCond_FirstUseEver );
 
     /* Titulek: viditelná část ("mzdisk #NN [- name.dsk]") + ### +
      * klíč pro ImGui state. Klíč je odvozen ze session->id, které
@@ -5078,6 +5088,24 @@ static const st_MZDISK_BG_BACKEND g_bg_sdl_backend = {
 
 
 /**
+ * @brief Měřítko UI podle monitoru okna, bez hustoty pixelů.
+ *
+ * SDL_GetWindowDisplayScale() je u okna se SDL_WINDOW_HIGH_PIXEL_DENSITY součin měřítka obsahu a hustoty pixelů (Retina
+ * 2,0). Rozměry UI jsou v souřadnicích okna a hustotu do nich přidá až ImGui při kreslení (DisplayFramebufferScale),
+ * jinak by se UI zvětšilo dvakrát. Okno bez příznaku má hustotu 1 a hodnota se nemění.
+ *
+ * @param window Okno (nesmí být NULL).
+ * @return Měřítko; při chybě SDL 0 (ui_scale_set_monitor() ho bere jako 1,0).
+ */
+static float app_monitor_scale ( SDL_Window *window )
+{
+    const float density = SDL_GetWindowPixelDensity ( window );
+    const float scale = SDL_GetWindowDisplayScale ( window );
+    return density > 0.0f ? scale / density : scale;
+}
+
+
+/**
  * @brief Bezpečnostní limit režimu snímků v ms od startu smyčky.
  *
  * Pokud do této doby nedojde k pořízení snímku (např. okno se nevykresluje),
@@ -5177,11 +5205,17 @@ extern "C" int mzdisk_app_run ( int argc, char *argv[] )
                                            scale, usable.w, usable.h, &win_w, &win_h );
     }
 
+    SDL_WindowFlags win_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
+#ifdef __APPLE__
+    /* Retina: bez příznaku by systém obraz v poloviční hustotě zvětšil a text by byl rozmazaný. Velikost okna, poloha
+     * myši i měřítko UI zůstávají v bodech (app_monitor_scale()), viewporty si příznak berou z hlavního okna. */
+    win_flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#endif
     SDL_Window *window = SDL_CreateWindow (
         MZDISK_APP_NAME " v" MZDISK_VERSION,
         win_w,
         win_h,
-        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE
+        win_flags
     );
     if ( !window ) {
         fprintf ( stderr, "Error: SDL_CreateWindow failed: %s\n", SDL_GetError () );
@@ -5326,7 +5360,7 @@ extern "C" int mzdisk_app_run ( int argc, char *argv[] )
     ui_theme_apply ( 1.0f );
     ui_scale_set_user_percent ( g_config.ui_scale_percent );
     float monitor_scale = shot.dpi_scale;
-    if ( monitor_scale <= 0.0f ) monitor_scale = SDL_GetWindowDisplayScale ( window );
+    if ( monitor_scale <= 0.0f ) monitor_scale = app_monitor_scale ( window );
     ui_scale_set_monitor ( monitor_scale );
     ui_scale_apply_to_imgui ();
     /* šířka Places panelu z konfigurace ("staré" px) přepočtená aktuálním měřítkem */
@@ -5642,7 +5676,7 @@ extern "C" int mzdisk_app_run ( int argc, char *argv[] )
             if ( event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED
                  && event.window.windowID == SDL_GetWindowID ( window )
                  && shot.dpi_scale <= 0.0f ) {
-                ui_scale_set_monitor ( SDL_GetWindowDisplayScale ( window ) );
+                ui_scale_set_monitor ( app_monitor_scale ( window ) );
                 apply_ui_scale_keep_places ();
             }
         }
@@ -5889,7 +5923,8 @@ extern "C" int mzdisk_app_run ( int argc, char *argv[] )
         ImGui::Render ();
         /* textový vstup SDL pro editaci ASCII sloupce Hexdumpu (AltGr, bug 2026-12-10-002) */
         if ( !g_shot_mode ) text_input_sync ();
-        glViewport ( 0, 0, (int) io.DisplaySize.x, (int) io.DisplaySize.y );
+        glViewport ( 0, 0, (int) ( io.DisplaySize.x * io.DisplayFramebufferScale.x ),
+                     (int) ( io.DisplaySize.y * io.DisplayFramebufferScale.y ) );
         {
             const ImVec4 clear = ImGui::ColorConvertU32ToFloat4 ( UI_COL_PANEL );
             glClearColor ( clear.x, clear.y, clear.z, 1.0f );

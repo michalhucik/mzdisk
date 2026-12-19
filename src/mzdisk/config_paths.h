@@ -96,8 +96,9 @@ extern en_MZDISK_MIGRATE mzdisk_paths_migrate_config ( const char *config_dir, c
 /**
  * @brief Určí kořen zdrojů (adresář, ve kterém leží ui_resources).
  *
- * Pořadí: "ui_resources" v pracovním adresáři dává "" (zdroje se hledají
- * relativně); jinak "<base_path>/ui_resources" dává @p base_path; jinak "".
+ * "<base_path>/ui_resources" dává @p base_path, jinak "" (zdroje se hledají relativně
+ * v pracovním adresáři, tak běží `build-gui/mzdisk` z kořene repozitáře). Zdroje vedle programu
+ * mají přednost: pracovní adresář může patřit jinému programu se složkou téhož jména (emulátor mz800emu).
  *
  * @param base_path Adresář programu (např. SDL_GetBasePath, UTF-8); NULL nebo ""
  *                  = neznámý (pak se zkouší jen pracovní adresář).
@@ -111,8 +112,8 @@ extern void mzdisk_paths_resource_root ( const char *base_path, char *out, size_
 /**
  * @brief Určí adresář s přeloženými katalogy (.mo).
  *
- * Pořadí: "locale" v pracovním adresáři dává "locale"; jinak
- * "<base_path>/locale" (mzdisk_fs_path_join()) když existuje; jinak "src/locale".
+ * Pořadí: "<base_path>/locale" (mzdisk_fs_path_join()), když existuje; jinak "locale"
+ * v pracovním adresáři; jinak "src/locale". Důvod pořadí viz mzdisk_paths_resource_root().
  *
  * @param base_path Adresář programu (UTF-8); NULL nebo "" = neznámý (vynechá se).
  * @param[out] out  Vybraná cesta; při oříznutí varianty s @p base_path se použije další.

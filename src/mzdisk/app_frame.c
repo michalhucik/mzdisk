@@ -376,3 +376,17 @@ int mzdisk_frame_clamp_window_axis ( int pos, int len, int border_lo, int border
     if ( pos < lo ) pos = lo;
     return pos;
 }
+
+
+void mzdisk_frame_new_window_axis ( int main_pos, int main_len, int default_len, int work_pos, int work_len,
+                                    int offset, int *pos, int *len )
+{
+    int l = main_len > 0 ? main_len : default_len;
+    if ( work_len > 0 ) {
+        const int max = (int) ( (long long) work_len * MZDISK_FRAME_WINDOW_USABLE_PCT / 100 );
+        if ( l > max ) l = max;
+    }
+    if ( l < 1 ) l = 1;
+    *len = l;
+    *pos = mzdisk_frame_clamp_window_axis ( main_pos + offset, l, 0, 0, work_pos, work_len );
+}

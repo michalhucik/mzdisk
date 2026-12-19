@@ -282,4 +282,17 @@ bool panel_dir_imgui_hdr_field ( const char *id, st_PANEL_DIR_HDR_EDIT *e, int f
                                  bool discard );
 
 
+/**
+ * @brief Příznaky pevného sloupce tabulky adresáře: sloupec z masky @p hidden je vypnutý.
+ * @param hidden Maska z panel_dir_hidden_columns().
+ * @param col    Index sloupce.
+ * @return ImGuiTableColumnFlags_WidthFixed, u skrytého navíc ImGuiTableColumnFlags_Disabled.
+ */
+static inline ImGuiTableColumnFlags panel_dir_column_flags ( unsigned hidden, int col )
+{
+    return ImGuiTableColumnFlags_WidthFixed
+           | ( ( hidden & ( 1u << col ) ) ? ImGuiTableColumnFlags_Disabled : ImGuiTableColumnFlags_None );
+}
+
+
 #endif /* MZDISK_PANEL_DIR_IMGUI_H */

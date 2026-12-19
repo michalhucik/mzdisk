@@ -32,8 +32,8 @@ Příručka uvádí názvy prvků tak, jak je GUI zobrazuje v češtině.
 ## 1. Spuštění
 
 Spusťte `mzdisk` (na Windows `mzdisk.exe`). Aplikace hledá písma a ikony (`ui_resources/`)
-a překlady (`locale/`) nejdřív v aktuálním pracovním adresáři a když tam nejsou, v adresáři
-programu. Portable balík proto jde spustit i zástupcem nebo z jiného adresáře. mzdisk se do
+a překlady (`locale/`) nejdřív v adresáři programu a když tam nejsou, v aktuálním pracovním
+adresáři. Portable balík proto jde spustit i zástupcem nebo z jiného adresáře. mzdisk se do
 systému neinstaluje.
 
 Disky se otevírají z menu, z úvodní obrazovky, puštěním souboru do okna nebo jako parametr:
@@ -424,7 +424,8 @@ Vpravo na liště:
   na velikosti). Počítadlo ukazuje zobrazené / všechny soubory.
 - **Podrobnosti** - zobrazí nebo skryje sloupec detailu.
 
-V úzkém okně se tlačítka zkrátí na ikony; jejich bubliny názvy zachovají.
+V úzkém okně se tlačítka zkrátí na ikony; jejich bubliny názvy zachovají. Tabulka pak skryje méně důležité sloupce, aby
+zůstalo vidět jméno souboru; skryté údaje ukazují Podrobnosti.
 
 **Výběr.**
 
@@ -833,7 +834,7 @@ needituje se žádné pole. Když se seznam do okna nevejde, posouvá se. Okno s
 
 Nápověda > Uživatelská příručka (F1) otevře tuto příručku v jazyce rozhraní: pro češtinu
 českou, pro každý jiný jazyk anglickou (jiné příručky nejsou). mzdisk hledá tyto soubory,
-nejdřív relativně k pracovnímu adresáři a pak v adresáři programu:
+nejdřív v adresáři programu a pak relativně k pracovnímu adresáři:
 
 1. `docs/cz/gui-mzdisk.html` nebo `docs/en/gui-mzdisk.html`,
 2. `docs-html/cz/gui-mzdisk.html` nebo `docs-html/en/gui-mzdisk.html`,
@@ -852,7 +853,7 @@ Enter ho nepotvrdí: Enter i Esc potvrzení zruší, destruktivní akce tedy vy�
 ## 5. Více oken a drag and drop
 
 Jeden proces mzdisk umí ukázat až 16 disků najednou. Soubor > Nové okno (Ctrl+N) otevře nové
-okno s vlastním menu, lištou, panely a stavovým řádkem. Každé okno pracuje se svým diskem
+samostatné okno s vlastním menu, lištou, panely a stavovým řádkem, stejně velké jako hlavní. Každé okno pracuje se svým diskem
 a pamatuje si svůj panel. S volbou Nastavení > Okna > **Otevírat disky v novém okně** dostane
 každý otevřený disk vlastní okno.
 

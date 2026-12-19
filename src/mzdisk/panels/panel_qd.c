@@ -799,17 +799,9 @@ unsigned panel_qd_hidden_columns ( float table_w, const float *fixed_w, float ot
 {
     if ( !fixed_w ) return 0;
     static const int order[3] = { PANEL_QD_COL_BLOCKS, PANEL_QD_COL_EXEC, PANEL_QD_COL_START };
-    unsigned hidden = 0;
-    for ( int step = 0; step <= 3; step++ ) {
-        float need = other_w + name_min;
-        for ( int c = 0; c < PANEL_QD_COL_COUNT; c++ ) {
-            if ( c == PANEL_QD_COL_NAME || ( hidden & ( 1u << c ) ) ) continue;
-            need += fixed_w[c];
-        }
-        if ( need <= table_w || step == 3 ) break;
-        hidden |= 1u << order[step];
-    }
-    return hidden;
+    float w[PANEL_QD_COL_COUNT];
+    for ( int c = 0; c < PANEL_QD_COL_COUNT; c++ ) w[c] = c == PANEL_QD_COL_NAME ? 0.0f : fixed_w[c];
+    return panel_dir_hidden_columns ( table_w - other_w, w, PANEL_QD_COL_COUNT, 0.0f, order, 3, name_min );
 }
 
 

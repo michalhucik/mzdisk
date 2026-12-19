@@ -620,6 +620,8 @@ void panel_create_render ( st_PANEL_CREATE_DATA *data, st_MZDISK_CONFIG *cfg, pa
                                               ImVec2 ( work.x > 0.0f ? work.x : FLT_MAX, max_h ) );
     }
 
+    /* jako Raw I/O: nad samostatným oknem disku musí mít vlastní okno systému */
+    mzdisk_dlg_window_class ();
     bool open = data->is_open;
     bool browse = false;
     if ( ui_window_begin ( &spec, &open ) ) {

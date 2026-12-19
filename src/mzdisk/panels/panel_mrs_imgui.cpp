@@ -879,16 +879,20 @@ static void render_directory_tab ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *con
                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse );
     {
         const bool any = data->dir.visible_count > 0;
+        /* úzká tabulka: skrýt Exec, Start, Blocks, Size (v tomto pořadí), jméno musí zůstat vidět */
+        static const int hide_order[] = { 7, 6, 4, 5 };
+        const unsigned hidden = panel_dir_hidden_columns ( table_w, col_w, MRS_DIR_COLUMNS, 2.0f * ui_px ( UI_TOOL_CELL_PAD_X ),
+                                                           hide_order, IM_ARRAYSIZE ( hide_order ), ui_px ( PANEL_DIR_NAME_MIN_W ) );
         if ( ui_tool_table_begin_ex ( "mrs_dir", MRS_DIR_COLUMNS, ImGuiTableFlags_NoSavedSettings, any ) ) {
             ImGui::TableSetupColumn ( "##sel", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize,
                                       col_w[0] );
             ImGui::TableSetupColumn ( _ ( "ID" ), ImGuiTableColumnFlags_WidthFixed, col_w[1] );
             ImGui::TableSetupColumn ( _ ( "Name" ), ImGuiTableColumnFlags_WidthStretch );
             ImGui::TableSetupColumn ( _ ( "Ext" ), ImGuiTableColumnFlags_WidthFixed, col_w[3] );
-            ImGui::TableSetupColumn ( _ ( "Blocks" ), ImGuiTableColumnFlags_WidthFixed, col_w[4] );
-            ImGui::TableSetupColumn ( _ ( "Size" ), ImGuiTableColumnFlags_WidthFixed, col_w[5] );
-            ImGui::TableSetupColumn ( _ ( "Start" ), ImGuiTableColumnFlags_WidthFixed, col_w[6] );
-            ImGui::TableSetupColumn ( _ ( "Exec" ), ImGuiTableColumnFlags_WidthFixed, col_w[7] );
+            ImGui::TableSetupColumn ( _ ( "Blocks" ), panel_dir_column_flags ( hidden, 4 ), col_w[4] );
+            ImGui::TableSetupColumn ( _ ( "Size" ), panel_dir_column_flags ( hidden, 5 ), col_w[5] );
+            ImGui::TableSetupColumn ( _ ( "Start" ), panel_dir_column_flags ( hidden, 6 ), col_w[6] );
+            ImGui::TableSetupColumn ( _ ( "Exec" ), panel_dir_column_flags ( hidden, 7 ), col_w[7] );
             ui_tool_table_headers ();
             ImGui::TableSetColumnIndex ( 0 );
             const int sa = ui_select_all_header ( "##mrs_select_all", (size_t) sel, (size_t) data->dir.visible_count );

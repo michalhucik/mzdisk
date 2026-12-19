@@ -359,3 +359,20 @@ bool panel_dir_detail_shown ( bool pref_on, bool narrow, bool narrow_on )
 {
     return narrow ? narrow_on : pref_on;
 }
+
+
+unsigned panel_dir_hidden_columns ( float table_w, const float *col_w, int n_cols, float pad,
+                                    const int *order, int n_order, float name_min )
+{
+    if ( !col_w || !order ) return 0;
+    float need = name_min;
+    for ( int c = 0; c < n_cols; c++ ) {
+        if ( col_w[c] > 0.0f ) need += col_w[c] + pad;
+    }
+    unsigned hidden = 0;
+    for ( int k = 0; k < n_order && need > table_w; k++ ) {
+        hidden |= 1u << order[k];
+        need -= col_w[order[k]] + pad;
+    }
+    return hidden;
+}

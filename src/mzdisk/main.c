@@ -69,8 +69,8 @@ static void attach_console ( void )
  * parametr --console (alokuje konzolové okno),
  * inicializuje lokalizaci a spustí hlavní aplikační smyčku.
  *
- * Adresář překladů vybere mzdisk_paths_locale_dir(): "locale" v pracovním
- * adresáři, jinak "locale" vedle programu (SDL_GetBasePath()), jinak
+ * Adresář překladů vybere mzdisk_paths_locale_dir(): "locale" vedle programu
+ * (SDL_GetBasePath()), jinak "locale" v pracovním adresáři, jinak
  * "src/locale". SDL_GetBasePath() se volá před SDL_Init() (ta je až
  * v mzdisk_app_run()); hlavička SDL_filesystem.h o potřebě SDL_Init()
  * mlčí, takže je to [neověřeno] dokumentací. Při NULL (chyba SDL) se
