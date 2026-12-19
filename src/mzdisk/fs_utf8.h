@@ -155,6 +155,19 @@ extern int mzdisk_fs_mkdir_p ( const char *path );
 
 
 /**
+ * @brief Zavře zapisovaný soubor a řekne, jestli se zapsalo všechno.
+ *
+ * Samotný úspěch fclose() nestačí: chyba dřívějšího zápisu (plný disk) zůstane jen v příznaku ferror(), když se zbytek
+ * bufferu zapíše. Volat po zápisech, jejichž návratová hodnota se nekontroluje (fprintf()).
+ *
+ * @param f Soubor otevřený pro zápis; NULL = chyba.
+ * @return 0 = všechny zápisy i zavření uspěly, -1 = některý selhal (errno nemusí odpovídat příčině).
+ * @post Soubor je zavřený i při chybě, @p f už není platný.
+ */
+extern int mzdisk_fs_close_written ( FILE *f );
+
+
+/**
  * @brief Zkopíruje soubor bajtově, cíl se nahradí přejmenováním dočasného souboru.
  *
  * Data se zapíšou do "<to>.tmp.<pid>" a teprve po úspěšném zápisu se dočasný

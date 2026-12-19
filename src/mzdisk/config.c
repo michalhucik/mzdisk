@@ -411,7 +411,8 @@ static bool config_write_file ( const st_MZDISK_CONFIG *cfg )
     fprintf ( f, "\n[window]\n" );
     fprintf ( f, "open_in_new_window=%d\n", cfg->open_in_new_window ? 1 : 0 );
 
-    if ( fclose ( f ) != 0 ) {
+    /* zápisy výše návratovou hodnotu nekontrolují; neúplný soubor nesmí nahradit dosavadní nastavení */
+    if ( mzdisk_fs_close_written ( f ) != 0 ) {
         mzdisk_fs_remove ( tmp );
         return false;
     }

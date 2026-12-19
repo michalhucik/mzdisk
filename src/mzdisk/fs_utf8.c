@@ -281,6 +281,14 @@ int mzdisk_fs_mkdir_p ( const char *path )
 }
 
 
+int mzdisk_fs_close_written ( FILE *f )
+{
+    if ( !f ) return -1;
+    const bool failed = ferror ( f ) != 0;
+    return ( fclose ( f ) != 0 || failed ) ? -1 : 0;
+}
+
+
 int mzdisk_fs_copy_file ( const char *from, const char *to )
 {
     if ( !from || !to ) return -1;

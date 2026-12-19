@@ -353,6 +353,32 @@ static int test_fs_utf8_id_and_safe_name ( void )
 }
 
 
+/** @brief mzdisk_fs_close_written(): úspěšný zápis 0, dřívější chyba zápisu -1, i když samotné fclose() uspěje. */
+static int test_fs_utf8_close_written ( void )
+{
+    char dir[512], path[640];
+    TEST_ASSERT ( test_make_tmpdir ( dir, sizeof ( dir ), "fs_close" ), "temporary directory" );
+    snprintf ( path, sizeof ( path ), "%s/a.ini", dir );
+    FILE *f = mzdisk_fs_fopen ( path, "w" );
+    TEST_ASSERT ( f != NULL, "open for writing" );
+    fprintf ( f, "x=1\n" );
+    const int good = mzdisk_fs_close_written ( f );
+    /* zápis do souboru otevřeného jen pro čtení nastaví ferror(), zavření pak uspěje */
+    f = mzdisk_fs_fopen ( path, "r" );
+    TEST_ASSERT ( f != NULL, "open for reading" );
+    fprintf ( f, "x=2\n" );
+    const bool flagged = ferror ( f ) != 0;
+    const int bad = mzdisk_fs_close_written ( f );
+    mzdisk_fs_remove ( path );
+    test_rmdir_utf8 ( dir );
+    TEST_ASSERT_EQ_INT ( good, 0 );
+    TEST_ASSERT ( flagged, "the failed write sets the error flag" );
+    TEST_ASSERT_EQ_INT ( bad, -1 );
+    TEST_ASSERT_EQ_INT ( mzdisk_fs_close_written ( NULL ), -1 );
+    return 0;
+}
+
+
 int main ( void )
 {
     TEST_INIT();
@@ -360,6 +386,7 @@ int main ( void )
     RUN_TEST ( test_fs_utf8_roundtrip_nonascii );
     RUN_TEST ( test_fs_utf8_rename_replace );
     RUN_TEST ( test_fs_utf8_copy_file );
+    RUN_TEST ( test_fs_utf8_close_written );
     RUN_TEST ( test_fs_utf8_print );
     RUN_TEST ( test_fs_utf8_stat_missing );
     RUN_TEST ( test_fs_utf8_paths_same );
