@@ -2,7 +2,12 @@
 build-libs/
 build-cli/
 build-gui/
+build-gui-probe/
+__pycache__/
 build-tests/
+
+# Ukázkové disky pro snímky dokumentace
+build-samples/
 
 # Distribuce
 portable/
@@ -19,11 +24,15 @@ docs-html/
 # referenční DSK a MZF soubory pro testování
 refdata/
 
-# Dočasné soubory testů
+# Nastavení GUI v pracovním adresáři (starší verze, nouzová cesta bez uživatelského adresáře)
 mzdisk.ini
 mzdisk-imgui.ini
-./temp/
-test_work/
+
+# Místní nastavení Claude Code (oprávnění tohoto počítače)
+/.claude/settings.local.json
+
+# Soubory, které zakládá Finder na macOS
+.DS_Store
 
 # backup soubory
 *~
