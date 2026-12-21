@@ -36,7 +36,10 @@
 #  make docs-html     -> docs-html/  (HTML dokumentace z docs/*/*.md a kopie
 #                        obrázků docs/*/img/*.png, vyžaduje python3
 #                        a Python modul 'markdown')
-#  make clean         -> vyčistí vše (libs + cli + gui + testy + portable + docs-html)
+#  make clean         -> vyčistí vše, co build vyrábí: build-*/, locale/, adresáře balíků
+#                        v portable/ (všech verzí), docs-html/, build-samples/ a __pycache__/;
+#                        zipy v portable/ nechá (maže je jen release-clean)
+#  make help          -> seznam cílů (anglicky)
 # ===========================================================================
 
 # Detekce platformy: MSYS2/MinGW vs Linux/POSIX
@@ -87,11 +90,62 @@ JOBS              := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null 
         portable-mac portable-mac-clean \
         portable-cli portable-cli-clean \
         release release-gui release-cli release-clean \
-        docs-html docs-html-deps docs-html-clean
+        docs-html docs-html-deps docs-html-clean \
+        portable-clean samples-clean pycache-clean help
 
 # --- Implicitní target: knihovny + CLI ---
 
 all: cli
+
+# --- Nápověda: seznam cílů ---
+#
+# Výpis je anglicky jako ostatní výstup nástrojů. Při přidání nebo změně cíle
+# uprav i tento seznam a úvodní komentář souboru.
+
+help:
+	@echo "mzdisk build targets (default: cli)"
+	@echo ""
+	@echo "Build:"
+	@echo "  libs               shared libraries -> build-libs/"
+	@echo "  cli                CLI tools -> build-cli/ (default target, same as 'all')"
+	@echo "  gui                GUI application -> build-gui/ (also compiles translations)"
+	@echo "  gui-probe          GUI with the UI probe for devtools/gui-harness/ -> build-gui-probe/"
+	@echo "  locale             compile translations (.po -> locale/ and build-gui/locale/)"
+	@echo "  docs-html          HTML documentation -> docs-html/ (python3 + markdown)"
+	@echo "  libs-rebuild, cli-rebuild, gui-rebuild, rebuild"
+	@echo "                     clean build of one part; rebuild = clean + libs + cli + gui"
+	@echo ""
+	@echo "Tests:"
+	@echo "  test               all tests (test-libs + test-cli)"
+	@echo "  test-libs          C unit tests of the libraries and the GUI logic"
+	@echo "  test-cli           CLI integration tests on synthetic disks"
+	@echo "  test-cli-refdata   CLI integration tests on refdata/dsk/ (not in the repository)"
+	@echo ""
+	@echo "Packages (portable/, X.Y.Z from the version headers):"
+	@echo "  portable           portable-gui + portable-cli ('portable-full' is an alias)"
+	@echo "  portable-gui       portable/mzdisk-gui-X.Y.Z/ (GUI, DLLs on MSYS2, manual)"
+	@echo "  portable-cli       portable/mzdisk-cli-X.Y.Z/ (CLI tools and their docs)"
+	@echo "  portable-mac       macOS only: mzdisk.app -> portable/mzdisk-gui-X.Y.Z-macos-<arch>.zip"
+	@echo "  release            release-gui + release-cli"
+	@echo "  release-gui        portable/mzdisk-gui-X.Y.Z.zip"
+	@echo "  release-cli        portable/mzdisk-cli-X.Y.Z.zip"
+	@echo ""
+	@echo "Install (CLI only; PREFIX=, BINDIR=, DOCDIR=, DESTDIR=):"
+	@echo "  install            install-cli + install-cli-docs"
+	@echo "  uninstall          uninstall-cli + uninstall-cli-docs"
+	@echo ""
+	@echo "Cleaning:"
+	@echo "  clean              everything the build makes; ZIP archives in portable/ stay"
+	@echo "  libs-clean, cli-clean, gui-clean, gui-probe-clean, tests-clean"
+	@echo "                     remove one build directory"
+	@echo "  locale-clean       remove compiled translations"
+	@echo "  docs-html-clean    remove docs-html/"
+	@echo "  portable-clean     remove package directories of all versions in portable/"
+	@echo "  portable-gui-clean, portable-cli-clean, portable-mac-clean"
+	@echo "                     remove the package directory of the current version"
+	@echo "  release-clean      remove the ZIP archives in portable/"
+	@echo "  samples-clean      remove build-samples/ (devtools/sample-disks/)"
+	@echo "  pycache-clean      remove Python __pycache__/ directories"
 
 # --- Knihovny (build-libs/) ---
 
@@ -429,7 +483,7 @@ portable-mac: gui docs-html
 	python3 tools/macos_app.py $(BUILD_GUI_DIR)/mzdisk $(MZDISK_GUI_VERSION) screenshot/mzdisk-logo.png docs-html portable
 
 portable-mac-clean:
-	@rm -rf portable/mzdisk-gui-*-macos-*
+	@rm -rf $(PORTABLE_GUI_DIR)-macos-*/
 	@if [ -d portable ] && [ -z "$$(ls -A portable 2>/dev/null)" ]; then rmdir portable; fi
 
 portable-gui-clean:
@@ -526,7 +580,26 @@ docs-html-clean:
 	@if [ -d docs-html ]; then rm -rf docs-html; fi
 
 # --- Čištění ---
+#
+# `clean` maže jen to, co vyrábí build. Zipy v portable/ nechává: mohou to být
+# kopie vydaných balíků; maže je jen `release-clean`. Mimo build zůstává také
+# refdata/ a nastavení GUI (mzdisk.ini).
 
-clean: libs-clean cli-clean gui-clean gui-probe-clean tests-clean portable-mac-clean portable-gui-clean portable-cli-clean release-clean docs-html-clean
+# Adresáře balíků všech verzí v portable/ (GUI, CLI i macOS), soubory ne.
+portable-clean:
+	@if [ -d portable ]; then \
+		find portable -mindepth 1 -maxdepth 1 -type d -name 'mzdisk-*' -exec rm -rf {} +; \
+		if [ -z "$$(ls -A portable 2>/dev/null)" ]; then rmdir portable; fi; \
+	fi
+
+# Ukázkové disky pro snímky dokumentace (devtools/sample-disks/make-sample-disks.sh).
+samples-clean:
+	@rm -rf build-samples
+
+# Mezipaměť Pythonu ze skriptů v devtools/, tools/ a tests/.
+pycache-clean:
+	@find devtools tools tests -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null; true
+
+clean: libs-clean cli-clean gui-clean gui-probe-clean tests-clean locale-clean portable-clean docs-html-clean samples-clean pycache-clean
 
 rebuild: clean libs cli gui
