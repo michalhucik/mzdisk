@@ -93,6 +93,19 @@ extern void mzdisk_paths_clear ( st_MZDISK_PATHS *list );
 extern void mzdisk_launch_parse ( int argc, char **argv, st_MZDISK_LAUNCH *out );
 
 /**
+ * @brief Zda se má jen vypsat verze programu (`mzdisk --version`).
+ *
+ * Platí jen tehdy, když je `--version` jediný parametr (stejně jako v TapeMZ).
+ * S dalšími parametry se program spustí normálně a `--version` je neznámá volba
+ * (mzdisk_launch_parse() ji zapíše do `unknown`).
+ *
+ * @param argc Počet parametrů.
+ * @param argv Parametry (argv[0] se přeskakuje).
+ * @return true = vypsat verzi a skončit bez okna.
+ */
+extern bool mzdisk_launch_wants_version ( int argc, char **argv );
+
+/**
  * @brief Převede cesty na absolutní podle pracovního adresáře procesu.
  * @param list Seznam; cesta, kterou převést nejde, zůstane beze změny.
  * @return false, když v seznamu zůstala relativní cesta (jinému procesu se předat nesmí, vyložil by ji po svém).

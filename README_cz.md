@@ -342,7 +342,7 @@ make portable-mac
 # Samostatná HTML dokumentace (generovaná z docs/*/*.md)
 make docs-html
 
-# Testy (1817 testů - knihovny, GUI logika, CLI integrační)
+# Testy (1818 testů - knihovny, GUI logika, CLI integrační)
 make test
 
 # Instalace CLI nástrojů a jejich dokumentace (výchozí /usr/local;

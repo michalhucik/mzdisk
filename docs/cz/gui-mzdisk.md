@@ -58,6 +58,7 @@ v tomto okně, při shodě jmen se mzdisk zeptá. Jinde MZF otevřít nejde.
 | Volba | Popis |
 |-------|-------|
 | `--new-process` | Spustí samostatný program i tehdy, když už mzdisk běží. |
+| `--version` | Jen vypíše verzi (`mzdisk 0.9.0`) a skončí, okno neotevře. Platí, jen když je jediným parametrem. |
 | `--` | Konec voleb: vše za ním jsou soubory, i když začínají pomlčkou. |
 | `--console` | Jen Windows: otevře konzolové okno pro diagnostický výstup (chyby a varování jdou na stderr). |
 | `--ui-dpi-scale X` | Nastaví měřítko displeje 0.5 až 4.0 místo hodnoty, kterou hlásí monitor. Měřítko UI z Nastavení se uplatní navíc. |

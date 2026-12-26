@@ -98,6 +98,12 @@ void mzdisk_launch_parse ( int argc, char **argv, st_MZDISK_LAUNCH *out )
 }
 
 
+bool mzdisk_launch_wants_version ( int argc, char **argv )
+{
+    return argc == 2 && argv != NULL && argv[1] != NULL && strcmp ( argv[1], "--version" ) == 0;
+}
+
+
 #ifdef _WIN32
 /**
  * @brief Převede UTF-16 na nově alokovaný řetězec UTF-8.

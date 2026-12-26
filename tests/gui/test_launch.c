@@ -230,6 +230,30 @@ static int test_launch_drop_use_last_pos ( void )
 }
 
 
+/** @brief --version platí jen jako jediný parametr, jinak se program spustí normálně. */
+static int test_launch_wants_version ( void )
+{
+    char *ver[] = { "mzdisk", "--version" };
+    char *none[] = { "mzdisk" };
+    char *more[] = { "mzdisk", "--version", "a.dsk" };
+    char *file[] = { "mzdisk", "--version.dsk" };
+    char *upper[] = { "mzdisk", "--Version" };
+    TEST_ASSERT ( mzdisk_launch_wants_version ( 2, ver ), "only --version" );
+    TEST_ASSERT ( !mzdisk_launch_wants_version ( 1, none ), "no parameters" );
+    TEST_ASSERT ( !mzdisk_launch_wants_version ( 3, more ), "with a file" );
+    TEST_ASSERT ( !mzdisk_launch_wants_version ( 2, file ), "other word" );
+    TEST_ASSERT ( !mzdisk_launch_wants_version ( 2, upper ), "case sensitive" );
+
+    st_MZDISK_LAUNCH l;
+    mzdisk_launch_parse ( 3, more, &l );
+    TEST_ASSERT_NOT_NULL ( l.unknown );
+    TEST_ASSERT_EQ_STR ( l.unknown, "--version" );
+    TEST_ASSERT_EQ_INT ( l.files.count, 1 );
+    mzdisk_paths_clear ( &l.files );
+    return 0;
+}
+
+
 int main ( void )
 {
     TEST_INIT ();
@@ -242,5 +266,6 @@ int main ( void )
     RUN_TEST ( test_launch_make_absolute );
     RUN_TEST ( test_launch_drop_text_path );
     RUN_TEST ( test_launch_drop_use_last_pos );
+    RUN_TEST ( test_launch_wants_version );
     TEST_SUMMARY ();
 }

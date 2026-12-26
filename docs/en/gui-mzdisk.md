@@ -59,6 +59,7 @@ MZF file cannot be opened.
 | Option | Description |
 |--------|-------------|
 | `--new-process` | Starts a separate program even if mzdisk is already running. |
+| `--version` | Only prints the version (`mzdisk 0.9.0`) and exits without opening a window. Works only as the sole option. |
 | `--` | End of options: everything after it is a file, even if it starts with a dash. |
 | `--console` | Windows only: opens a console window for diagnostic output (errors and warnings go to stderr). |
 | `--ui-dpi-scale X` | Sets the display scale from 0.5 to 4.0 instead of the value reported by the monitor. The UI scale from Settings is applied on top of it. |
