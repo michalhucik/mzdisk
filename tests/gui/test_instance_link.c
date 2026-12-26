@@ -189,10 +189,57 @@ static int test_instance_crash_and_silent_client ( void )
     snprintf ( addr.sun_path, sizeof ( addr.sun_path ), "%.90s/mzdisk.sock", a );
     const int fd = socket ( AF_UNIX, SOCK_STREAM, 0 );
     TEST_ASSERT ( fd >= 0 && connect ( fd, (struct sockaddr *) &addr, sizeof ( addr ) ) == 0, "silent client" );
-    mzdisk_instance_poll ( l );     /* vrátí se po INSTANCE_SERVE_MS */
+    mzdisk_instance_poll ( l );     /* vrátí se po INSTANCE_SERVE_IDLE_MS */
     TEST_ASSERT_EQ_INT ( r.count, 0 );
     close ( fd );
     TEST_ASSERT ( send_to ( a, l, "ok", 3 ), "the next message goes through" );
+    mzdisk_instance_close ( l );
+    free ( r.data );
+    return 0;
+}
+
+
+/**
+ * @brief POSIX: odesílatel, který posílá pomalu, ale průběžně, se dočte celý (bug 2026-12-26-001).
+ *
+ * Zpráva jde po čtyřech částech s pauzou 150 ms. Každá pauza je kratší než čekání na další data (250 ms),
+ * celé odeslání trvá déle. Dřív vedoucí po 250 ms od začátku přestal číst a zprávu odmítl.
+ */
+static int test_instance_slow_sender ( void )
+{
+    char a[TEST_TMP_PATH_MAX];
+    TEST_ASSERT_NOT_NULL ( test_make_tmpdir ( a, sizeof ( a ), "inst_slow" ) );
+    st_RECEIVED r = { 0 };
+    r.accept = true;
+    st_MZDISK_INSTANCE *l = NULL;
+    TEST_ASSERT_EQ_INT ( mzdisk_instance_open ( a, receive, &r, &l ), MZDISK_INSTANCE_LEADER );
+
+    static const char msg[] = "part1part2part3part4";
+    const pid_t pid = fork ();
+    if ( pid == 0 ) {
+        struct sockaddr_un addr;
+        memset ( &addr, 0, sizeof ( addr ) );
+        addr.sun_family = AF_UNIX;
+        snprintf ( addr.sun_path, sizeof ( addr.sun_path ), "%.90s/mzdisk.sock", a );
+        const int fd = socket ( AF_UNIX, SOCK_STREAM, 0 );
+        if ( fd < 0 || connect ( fd, (struct sockaddr *) &addr, sizeof ( addr ) ) != 0 ) _exit ( 2 );
+        for ( int i = 0; i < 4; i++ ) {
+            if ( i > 0 ) (void) poll ( NULL, 0, 150 );
+            if ( send ( fd, msg + i * 5, 5, 0 ) != 5 ) _exit ( 3 );
+        }
+        char reply = 0;
+        if ( shutdown ( fd, SHUT_WR ) != 0 || recv ( fd, &reply, 1, 0 ) != 1 ) _exit ( 4 );
+        _exit ( reply == 'K' ? 0 : 5 );
+    }
+    TEST_ASSERT ( pid > 0, "fork" );
+    int st = 0;
+    while ( waitpid ( pid, &st, WNOHANG ) == 0 ) {
+        mzdisk_instance_poll ( l );
+        (void) poll ( NULL, 0, 5 );
+    }
+    TEST_ASSERT ( WIFEXITED ( st ) && WEXITSTATUS ( st ) == 0, "slow sender accepted" );
+    TEST_ASSERT_EQ_INT ( r.count, 1 );
+    TEST_ASSERT ( r.size == 20 && memcmp ( r.data, msg, 20 ) == 0, "whole message" );
     mzdisk_instance_close ( l );
     free ( r.data );
     return 0;
@@ -209,6 +256,7 @@ int main ( void )
     RUN_TEST ( test_instance_poll_leaves_messages );
 #else
     RUN_TEST ( test_instance_crash_and_silent_client );
+    RUN_TEST ( test_instance_slow_sender );
 #endif
     TEST_SUMMARY ();
 }

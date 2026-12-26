@@ -214,8 +214,16 @@ void mzdisk_instance_close ( st_MZDISK_INSTANCE *link )
 /** @brief Pauza mezi pokusy o spojení s vedoucím, který se teprve spouští (ms). */
 #define INSTANCE_RETRY_MS 50
 
-/** @brief Nejdelší čtení jedné zprávy vedoucím (ms), aby odesílatel, který nic nepošle, nezastavil okno. */
-#define INSTANCE_SERVE_MS 250
+/** @brief Nejdelší čekání vedoucího na další data jedné zprávy (ms), aby odesílatel, který nic nepošle, nezastavil okno. */
+#define INSTANCE_SERVE_IDLE_MS 250
+
+/**
+ * @brief Nejdelší čtení jedné zprávy vedoucím celkem (ms), i když data průběžně přicházejí.
+ *
+ * Velká zpráva (až MZDISK_LAUNCH_MSG_MAX) jde Unix soketem po kouscích; na pomalém stroji se nemusí vejít
+ * do INSTANCE_SERVE_IDLE_MS (bug 2026-12-26-001). Strop drží okno živé i u odesílatele, který posílá po kapkách.
+ */
+#define INSTANCE_SERVE_MAX_MS 2000
 
 
 /** @brief Spojení vedoucího na POSIX. Invariant: oba deskriptory jsou otevřené. */
@@ -387,18 +395,24 @@ bool mzdisk_instance_send ( const char *config_dir, const void *data, size_t siz
 
 
 /**
- * @brief Přečte zprávu z přijatého spojení, předá ji a odpoví; celé čtení trvá nejvýš INSTANCE_SERVE_MS.
+ * @brief Přečte zprávu z přijatého spojení, předá ji a odpoví.
+ *
+ * Čtení skončí, když odesílatel INSTANCE_SERVE_IDLE_MS nic nepošle, a nejpozději po INSTANCE_SERVE_MAX_MS
+ * od začátku. Zprávu, která do té doby nedojde celá, vedoucí zahodí a neodpoví (odesílatel to bere jako odmítnutí).
+ *
  * @param link Spojení vedoucího.
  * @param fd   Přijaté spojení (zavírá volající).
+ * @note Blokuje volající vlákno (hlavní smyčku) nejvýš INSTANCE_SERVE_MAX_MS.
  */
 static void instance_serve ( const st_MZDISK_INSTANCE *link, int fd )
 {
-    const int64_t end = instance_now_ms () + INSTANCE_SERVE_MS;
+    const int64_t hard_end = instance_now_ms () + INSTANCE_SERVE_MAX_MS;
+    int64_t idle_end = instance_now_ms () + INSTANCE_SERVE_IDLE_MS;
     char *buf = NULL;
     size_t len = 0, cap = 0;
     bool ok = false;
     for ( ;; ) {
-        const int64_t left = end - instance_now_ms ();
+        const int64_t left = ( idle_end < hard_end ? idle_end : hard_end ) - instance_now_ms ();
         if ( left <= 0 || len > MZDISK_LAUNCH_MSG_MAX ) break;
         if ( len == cap ) {
             const size_t bigger_cap = cap ? cap * 2 : 4096;
@@ -416,6 +430,7 @@ static void instance_serve ( const st_MZDISK_INSTANCE *link, int fd )
             break;
         }
         len += (size_t) n;
+        idle_end = instance_now_ms () + INSTANCE_SERVE_IDLE_MS;
     }
     if ( ok && link->cb ( buf, len, link->user ) ) {
         const char reply = INSTANCE_ACCEPTED;
