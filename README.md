@@ -403,6 +403,9 @@ of this file; individual runs are listed on the
 ## License and disclaimer
 
 The project is distributed under the **GPLv3** license without any warranty.
+The GUI packages also contain third-party code, libraries and fonts under their
+own licenses; the list and the license texts are in `licenses/README.txt`
+inside the package.
 
 > ⚠️ **Always work on a copy of the DSK image, never on the original.**
 > The author of the project provides no warranty and is not liable for any

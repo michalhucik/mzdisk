@@ -50,9 +50,11 @@ Ostatní načítané soubory (SHA-256 spočteno `sha256sum` 2026-12-09):
 
 | Soubor | Co to je | Licence | Zdroj | SHA-256 |
 |---|---|---|---|---|
-| `NotoSansJP-Regular.ttf` | japonské znaky slučované do písem UI (verze souboru [neověřeno]) | [neověřeno] (v repu není text licence ani poznámka o původu) | [neověřeno] | `68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5` |
-| `DroidSans.ttf` | záloha za znaky, které dřívější zdroje základního písma nemají; `ui_fonts_load()` ji sloučí jako poslední zdroj v rozsazích U+0020 až U+024F a U+0400 až U+04FF (verze souboru [neověřeno]) | [neověřeno] (v repu není text licence ani poznámka o původu) | [neověřeno] | `4e2371bc0e4cf6983342e150412f140da79d674c9be0b56458401f581072ecd3` |
-| `../symbols/mzglyphs.ttf` | znaky Sharp MZ (CG-ROM EU1, EU2, JP1, JP2 v Unicode PUA) a ikona kazety | dílo autora projektu; README zdroje uvádí jen "(c) 2025, Michal", podmínky užití [neověřeno] | `~/projects/sharpmz-symbols/fonts/mzglyphs/mzglyphs.ttf` (repo sharpmz-symbols, commit 830c0df) | `1a832748118075158b46eb23a90f04f21ad60df0163c5d87e2b988debf77a08c` |
+| `NotoSansJP-Regular.ttf` | japonské znaky slučované do písem UI; Noto Sans CJK JP 2.004 (© 2014-2021 Adobe), podle tabulky `name` písma | SIL OFL 1.1 (tabulka `name`, záznam 13), text `NotoSansJP-OFL.txt` (z https://github.com/notofonts/noto-cjk, `Sans/LICENSE`, staženo 2026-12-26) | Noto CJK, přesný zdroj souboru [neověřeno] | `68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5` |
+| `DroidSans.ttf` | záloha za znaky, které dřívější zdroje základního písma nemají; `ui_fonts_load()` ji sloučí jako poslední zdroj v rozsazích U+0020 až U+024F a U+0400 až U+04FF; Droid Sans 1.00 (© 2007 Google), podle tabulky `name` písma | Apache License 2.0 (tabulka `name`, záznam 13), text `DroidSans-LICENSE.txt` (z https://www.apache.org/licenses/LICENSE-2.0.txt, staženo 2026-12-26) | Droid Sans, přesný zdroj souboru [neověřeno] | `4e2371bc0e4cf6983342e150412f140da79d674c9be0b56458401f581072ecd3` |
+| `../symbols/mzglyphs.ttf` | znaky Sharp MZ (CG-ROM EU1, EU2, JP1, JP2 v Unicode PUA) a ikona kazety | dílo autora projektu, GNU GPL v3 (rozhodnutí autora 2026-12-26), text `LICENSE` v kořeni repozitáře | `~/projects/sharpmz-symbols/fonts/mzglyphs/mzglyphs.ttf` (repo sharpmz-symbols, commit 830c0df) | `1a832748118075158b46eb23a90f04f21ad60df0163c5d87e2b988debf77a08c` |
 
-Hodnoty `[neověřeno]` (v tabulkách výše) je nutné doplnit před dalším
-vydáním, protože distribuce písem vyžaduje znát jejich licenci.
+Licence všech písem jsou od 2026-12-26 známé (u NotoSansJP a DroidSans z tabulky `name` písma, `mzglyphs.ttf`
+GPLv3 podle autora); `[neověřeno]` zůstává jen přesný zdroj stažení. Vlajky jazyků v `../images/flags/` jsou
+z flagcdn.com (Flagpedia.net, podle jejich stránky About volné dílo), viz `../images/flags/LICENSE.txt`. Texty licencí balí GUI s `ui_resources/`
+a soupis `licenses/README.txt` je odkazuje (`tools/package_licenses.py`, seznam `RESOURCES`).

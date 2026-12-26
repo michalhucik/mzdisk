@@ -15,10 +15,11 @@
 #              a aplikace mzdisk.app (make portable-mac): snímky okna
 #              a otevření souborů stejnou cestou jako z Finderu. SDL3,
 #              libintl a GNU coreutils (sha1sum, stat -c v CLI testech)
-#              jsou z Homebrew, aplikace si je přibaluje.
+#              jsou z Homebrew, aplikace si je přibaluje i s licencemi.
 #    windows - MSYS2 UCRT64: knihovny, CLI nástroje, všechny testy, GUI
 #              a portable balík GUI (kontrola, že obsahuje příručku GUI
-#              docs/{cz,en}/gui-mzdisk.md a .html se snímky img/*.png;
+#              docs/{cz,en}/gui-mzdisk.md a .html se snímky img/*.png,
+#              LICENSE a licence přibalených knihoven v licenses/;
 #              HTML vyrábí cíl docs-html, proto python-markdown).
 #              Balíčky vim (xxd) a diffutils (cmp) potřebují CLI testy.
 #
@@ -195,7 +196,14 @@ jobs:
           set -o pipefail
           make portable-mac 2>&1 | tee mac.log || {
             tail -n 9 mac.log | while IFS= read -r line; do echo "::error::${line}"; done; exit 1; }
-          grep -E 'Bundled|Requires' mac.log | while IFS= read -r line; do echo "::notice::${line}"; done
+          grep -E 'Bundled|Requires|Licenses' mac.log | while IFS= read -r line; do echo "::notice::${line}"; done
+          # Licence: projekt, soupis a text LGPL k přibalené libintl (tools/macos_app.py).
+          res="$(echo portable/mzdisk-gui-*-macos-*/mzdisk.app/Contents/Resources)"
+          test -f "$res/LICENSE" && test -f "$res/licenses/README.txt" \
+            || { echo "::error::mzdisk.app has no LICENSE or licenses/README.txt"; exit 1; }
+          grep -rlq 'GNU LESSER GENERAL PUBLIC LICENSE' "$res/licenses/gettext" \
+            || { echo "::error::mzdisk.app has no LGPL text for libintl"; exit 1; }
+          find "$res/licenses" -type f | sed "s|^$res/||" | while IFS= read -r line; do echo "::notice::${line}"; done
 
       - name: Start mzdisk.app
         # Rozbalený ZIP ve složce s diakritikou, spuštění z kořene disku jako
@@ -326,3 +334,10 @@ jobs:
           test ${#png[@]} -gt 0 || { echo "::error::GUI manual images missing in portable-gui"; exit 1; }
           test -f "${md[0]}"
           ls "${png[@]}"
+          # Licence: projekt, soupis, každá DLL podle balíku MSYS2 a LGPL k libintl (tools/package_licenses.py).
+          pkg=(portable/mzdisk-gui-*/)
+          test -f "${pkg[0]}LICENSE" && test -f "${pkg[0]}licenses/README.txt" \
+            || { echo "::error::LICENSE or licenses/README.txt missing in portable-gui"; exit 1; }
+          test -f "${pkg[0]}licenses/gettext-runtime/intl/COPYING.LIB" \
+            || { echo "::error::LGPL text for libintl missing in portable-gui"; exit 1; }
+          cat "${pkg[0]}licenses/README.txt"

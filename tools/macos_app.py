@@ -7,7 +7,7 @@ Aplikace má tuto stavbu:
     mzdisk.app/Contents/Info.plist        jméno, verze, typy souborů (DSK, QDF, MZQ)
     mzdisk.app/Contents/MacOS/mzdisk      program
     mzdisk.app/Contents/Frameworks/       přibalené knihovny (SDL3, libintl a co potřebují)
-    mzdisk.app/Contents/Resources/        ui_resources, locale, docs, ikona
+    mzdisk.app/Contents/Resources/        ui_resources, locale, docs, ikona, LICENSE a licenses/
 
 Program hledá písma, překlady a příručku ve složce, kterou vrátí SDL_GetBasePath(). To je v aplikaci `.app`
 složka Resources, mimo ni složka programu.
@@ -15,6 +15,9 @@ složka Resources, mimo ni složka programu.
 Skript používá jen nástroje z Xcode Command Line Tools a systému: otool, install_name_tool, codesign, sips,
 iconutil a ditto. Aplikace je podepsaná jen místně (ad hoc), bez účtu vývojáře Apple. Staženou aplikaci proto
 macOS napoprvé zablokuje, návod je v přiloženém README-macOS.txt.
+
+Licence: LICENSE projektu a licence vloženého kódu přidá tools/package_licenses.py, licence každé přibalené
+knihovny se hledají v jejím balíku Homebrew (homebrew_notices()). Knihovna bez licence aplikaci nesestaví.
 
 Výsledek se na konci zkontroluje: všechny odkazy na knihovny míří do systému nebo do Frameworks a podpis platí.
 """
@@ -27,9 +30,19 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import package_licenses                 # noqa: E402  (sdílený sběr licencí s make portable-gui)
+
 APP = "mzdisk.app"
 BUNDLE_ID = "io.github.michalhucik.mzdisk"
 FRAMEWORKS = "@executable_path/../Frameworks/"
+#: Soubory s licencí v kořeni balíku Homebrew: obvyklá jména a jména podle identifikátoru SPDX (podle emulátoru).
+NOTICES = re.compile(r"(?:LICEN[CS]E|COPYING|COPYRIGHT|NOTICE)(?:[._-].*)?"
+                     r"|(?:[AL]?GPL|MIT|BSD|Apache|MPL|ISC|Zlib|Unlicense|CC0|BSL|OFL|Unicode)"
+                     r"(?:-[A-Za-z0-9.+-]+)?\.(?:txt|md)", re.I)
+#: Text LGPL k libintl pro případ, že ho balík gettext v Homebrew nemá (zdroj gettext ho má jen
+#: v gettext-runtime/intl/COPYING.LIB, kořenový COPYING je GPL a na něj jen odkazuje).
+LIBINTL_LGPL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "licenses", "libintl-COPYING.LIB")
 #: Knihovny, které má každý macOS, se nepřibalují.
 SYSTEM = ("/usr/lib/", "/System/")
 #: (přípona, popis) obrazů, které jde otevřít dvojklikem a puštěním na ikonu. MZF není obraz, do seznamu nepatří.
@@ -60,6 +73,13 @@ Opening files
 Drop a DSK, QDF or MZQ image onto the window or onto the icon in Finder or
 the Dock, or use Open With. If all windows already show a disk, the image
 opens in a new one. In shortcuts use Cmd wherever the menus say Ctrl.
+
+Licenses
+--------
+mzdisk is free software under the GNU General Public License version 3.
+The license and the licenses of the bundled libraries, code and fonts are
+inside the application: mzdisk.app/Contents/Resources/LICENSE and
+mzdisk.app/Contents/Resources/licenses/README.txt.
 
 https://github.com/michalhucik/mzdisk
 """
@@ -105,7 +125,9 @@ def locate(ref, source, rpaths):
 
 
 def bundle_libraries(program, frameworks):
-    """Přibalí všechny nesystémové knihovny programu i knihoven a přepíše odkazy na ně. Vrací seznam souborů."""
+    """Přibalí všechny nesystémové knihovny programu i knihoven a přepíše odkazy na ně.
+
+    Vrací dvojici: seznam souborů v aplikaci a slovník jméno knihovny -> původní soubor (pro licence)."""
     os.makedirs(frameworks)
     done = {}                           # jméno v aplikaci -> původní soubor
     queue = [(program, program)]        # (soubor v aplikaci, odkud se hledají jeho knihovny)
@@ -134,7 +156,58 @@ def bundle_libraries(program, frameworks):
         if changes:
             # podpis se úpravou zneplatní (nástroj na to upozorní), na konci se podepíše znovu
             run("install_name_tool", *changes, target)
-    return [os.path.join(frameworks, n) for n in sorted(done)]
+    return [os.path.join(frameworks, n) for n in sorted(done)], dict(done)
+
+
+def is_lgpl(path):
+    """Zda soubor obsahuje text GNU Lesser General Public License."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return "GNU LESSER GENERAL PUBLIC LICENSE" in f.read().upper()
+
+
+def homebrew_notices(resources, sources):
+    """Zkopíruje licence přibalených knihoven z jejich balíků Homebrew do Resources/licenses/<balík>/.
+
+    Hledá v kořeni balíku (NOTICES), jinak ve složkách LICENSES, share/licenses a share/doc. libintl musí mít
+    text LGPL: když ho balík gettext nemá, přidá se kopie LIBINTL_LGPL jako licenses/gettext/intl/COPYING.LIB.
+
+    @param resources Složka Resources aplikace.
+    @param sources   Slovník jméno knihovny -> původní soubor v Homebrew (z bundle_libraries()).
+    @return Řádky soupisu (popis, složka) pro package_licenses.write_readme().
+    @exception SystemExit Když knihovna neleží v Cellar nebo její balík nemá licenci.
+    """
+    kegs = {}                           # keg -> [knihovny]
+    missing = []
+    for name, source in sorted(sources.items()):
+        parts = source.split(os.sep)
+        if "Cellar" not in parts or len(parts) < parts.index("Cellar") + 4:
+            missing.append(source)
+            continue
+        kegs.setdefault(os.sep.join(parts[:parts.index("Cellar") + 3]), []).append(name)
+    rows = []
+    for keg, names in sorted(kegs.items()):
+        formula, version = keg.split(os.sep)[-2:]
+        found = sorted(os.path.join(keg, f) for f in os.listdir(keg)
+                       if os.path.isfile(os.path.join(keg, f)) and NOTICES.fullmatch(f))
+        if not found:
+            for place in ("LICENSES", "share/licenses", "share/doc"):
+                for d, _, files in os.walk(os.path.join(keg, place)):
+                    found += [os.path.join(d, f) for f in sorted(files) if place == "LICENSES" or NOTICES.fullmatch(f)]
+        extra = []
+        if any(n.startswith("libintl") for n in names) and not any(is_lgpl(f) for f in found):
+            libs = [os.path.join(d, f) for d, _, files in os.walk(keg) for f in files if f == "COPYING.LIB"]
+            extra = [(f, os.path.relpath(f, keg)) for f in libs if is_lgpl(f)] or [(LIBINTL_LGPL, "intl/COPYING.LIB")]
+        if not found and not extra:
+            missing.append("%s (%s)" % (", ".join(names), keg))
+            continue
+        for f in found:
+            package_licenses.copy_into(f, resources, "licenses/%s/%s" % (formula, os.path.relpath(f, keg).replace(os.sep, "/")))
+        for f, rel in extra:
+            package_licenses.copy_into(f, resources, "licenses/%s/%s" % (formula, rel.replace(os.sep, "/")))
+        rows.append(("%s (Homebrew %s %s)" % (", ".join(names), formula, version), "licenses/%s/" % formula))
+    if missing:
+        sys.exit("Error: library licenses not found: " + ", ".join(missing))
+    return rows
 
 
 def make_icon(logo, out):
@@ -209,7 +282,7 @@ def main():
 
     binary = os.path.join(contents, "MacOS", "mzdisk")
     shutil.copy(program, binary)
-    libs = bundle_libraries(binary, os.path.join(contents, "Frameworks"))
+    libs, sources = bundle_libraries(binary, os.path.join(contents, "Frameworks"))
 
     shutil.copytree("ui_resources", os.path.join(resources, "ui_resources"))
     shutil.copytree("locale", os.path.join(resources, "locale"))
@@ -220,6 +293,9 @@ def main():
         shutil.copy(os.path.join(html, lang, "gui-mzdisk.html"), docs)
         shutil.copytree(os.path.join("docs", lang, "img"), os.path.join(docs, "img"))
     make_icon(logo, os.path.join(resources, "mzdisk.icns"))
+    rows = package_licenses.add_common(resources)
+    rows += homebrew_notices(resources, sources)
+    package_licenses.write_readme(resources, rows)
 
     minos = "%d.%d" % max(load_commands(f)[1] for f in [binary] + libs)
     with open(os.path.join(contents, "Info.plist"), "wb") as f:
@@ -236,6 +312,7 @@ def main():
         os.remove(archive)
     run("ditto", "-c", "-k", "--keepParent", folder, archive)   # zachová práva a podpis
     print("Bundled libraries: %s" % ", ".join(os.path.basename(f) for f in libs))
+    print("Licenses: %d bundled parts in Contents/Resources/licenses" % len(rows))
     print("Requires macOS %s or newer (%s)" % (minos, arch))
     print("=== Done: %s ===" % archive)
 

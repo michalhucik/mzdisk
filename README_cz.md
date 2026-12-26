@@ -399,6 +399,8 @@ souboru; výsledky jednotlivých běhů jsou na záložce
 ## Licence a upozornění
 
 Projekt je distribuován pod licencí **GPLv3** bez jakékoliv záruky.
+Balíky GUI obsahují i cizí kód, knihovny a písma s vlastními licencemi;
+soupis a texty licencí jsou v balíku v `licenses/README.txt`.
 
 > ⚠️ **Vždy pracujte s kopií DSK obrazu, ne s originálem.**
 > Autor projektu neposkytuje žádné záruky a neodpovídá za ztráty

@@ -432,6 +432,9 @@ portable-full: portable
 #   - na MSYS2 navíc všechny DLL knihovny z MSYS2 prefixu (SDL3, libintl, ...);
 #     bez platné MSYSTEM_PREFIX se balík nesestaví, filtr DLL by s prázdnou
 #     hodnotou přibalil i systémové knihovny Windows
+#   - LICENSE projektu a licenses/ s licencemi vloženého kódu a soupisem README.txt
+#     (tools/package_licenses.py); na MSYS2 i licence každé přibalené DLL podle jejího
+#     balíku MSYS2 (pacman). Knihovna bez licence balík zastaví.
 #
 # Výsledek je přenosný adresář, který lze spustit i na stroji bez MSYS2.
 # Dokumentace CLI nástrojů (tools-*.md) patří do portable-cli, ne sem.
@@ -469,6 +472,9 @@ ifneq ($(MSYSTEM),)
 			echo "  $$(basename $$dll)"; \
 			cp "$$dll" $(PORTABLE_GUI_DIR)/; \
 		done
+	python3 tools/package_licenses.py $(PORTABLE_GUI_DIR) --msys2-prefix "$$MSYSTEM_PREFIX"
+else
+	python3 tools/package_licenses.py $(PORTABLE_GUI_DIR)
 endif
 	@echo ""
 	@echo "=== Done: $(PORTABLE_GUI_DIR)/ ==="
@@ -494,6 +500,7 @@ portable-gui-clean:
 #
 # Sestaví distribuční balík CLI nástrojů:
 #   - bin/         - všechny mzdsk-* binárky
+#   - LICENSE      - licence projektu (CLI nepřibaluje cizí knihovny)
 #   - docs/cz/     - .md a .html dokumentace (česky)
 #   - docs/en/     - .md a .html dokumentace (anglicky)
 #
@@ -507,6 +514,7 @@ portable-cli: cli docs-html
 	@mkdir -p $(PORTABLE_CLI_DIR)/docs/cz
 	@mkdir -p $(PORTABLE_CLI_DIR)/docs/en
 	cp $(BUILD_CLI_DIR)/mzdsk-*$(EXE_SUFFIX) $(PORTABLE_CLI_DIR)/bin/
+	cp LICENSE $(PORTABLE_CLI_DIR)/
 	cp docs/cz/tools-*.md $(PORTABLE_CLI_DIR)/docs/cz/
 	cp docs/en/tools-*.md $(PORTABLE_CLI_DIR)/docs/en/
 	cp docs-html/cz/tools-*.html $(PORTABLE_CLI_DIR)/docs/cz/
