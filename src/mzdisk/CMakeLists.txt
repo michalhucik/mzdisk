@@ -258,3 +258,17 @@ target_link_libraries(mzdisk PRIVATE
 if(WIN32)
     target_link_options(mzdisk PRIVATE -mwindows)
 endif()
+
+if(APPLE)
+    # Nabídku na macOS zakládá SDL, upravit ji jde jen přes AppKit.
+    # mac_menu.mm, mac_menu.hpp i test jsou beze změny z TapeMZ (tmz-format d11a51b), oprav je tam.
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 17)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+    target_sources(mzdisk PRIVATE mac_menu.mm)
+    target_link_libraries(mzdisk PRIVATE "-framework AppKit")
+    # Potřebuje přihlášenou plochu, proto není v `make test`; spouští ho krok CI.
+    add_executable(test_mac_menu EXCLUDE_FROM_ALL ../../tests/gui/test_mac_menu.mm mac_menu.mm)
+    target_include_directories(test_mac_menu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_mac_menu PRIVATE SDL3::SDL3 "-framework AppKit")
+endif()

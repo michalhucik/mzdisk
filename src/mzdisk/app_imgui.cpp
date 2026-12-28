@@ -32,6 +32,7 @@
 #include "libs/igfd/ImGuiFileDialog.h"
 #include "file_places_imgui.h"
 #include "x11_support_imgui.h"
+#include "mac_menu.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
@@ -5218,6 +5219,9 @@ extern "C" int mzdisk_app_run ( int argc, char *argv[] )
         }
         return EXIT_FAILURE;
     }
+    /* macOS: Cmd+W patří naší zkratce Close Disk, ne položce Close v nabídce SDL, která by hned nato
+     * požádala o zavření okna, tedy u hlavního okna o konec programu (bug 2026-12-28-003) */
+    (void) desktop::releaseCloseShortcut ();
     {
         const char *driver = SDL_GetCurrentVideoDriver ();
         fprintf ( stderr, "SDL video driver: %s\n", driver != nullptr ? driver : "(none)" );
