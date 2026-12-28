@@ -403,7 +403,7 @@ static void mrs_open_get ( st_PANEL_MRS_DATA *data, st_MZDISK_CONFIG *cfg, const
     IGFD::FileDialogConfig fconfig;
     fconfig.countSelectionMax = 1;
     fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-    fconfig.path = cfg->last_get_dir;
+    fconfig.path = mzdisk_config_dialog_dir ( cfg, cfg->last_get_dir );
 
     const int single = panel_dir_single_selected ( &data->dir, data->selected );
     if ( single >= 0 ) {
@@ -447,7 +447,7 @@ static void mrs_open_get_mzf ( st_PANEL_MRS_DATA *data, st_MZDISK_CONFIG *cfg, c
     IGFD::FileDialogConfig fconfig;
     fconfig.countSelectionMax = 1;
     fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-    fconfig.path = cfg->last_get_dir;
+    fconfig.path = mzdisk_config_dialog_dir ( cfg, cfg->last_get_dir );
     mzdisk_places_before_open ();
     ImGuiFileDialog::Instance ()->OpenDialog ( keys->get_mzf, _ ( "Export MZFs to directory" ), nullptr, fconfig );
 }
@@ -464,7 +464,7 @@ static void mrs_open_put ( st_MZDISK_CONFIG *cfg, const st_MRS_DLG_KEYS *keys )
     IGFD::FileDialogConfig fconfig;
     fconfig.countSelectionMax = 0;
     fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-    fconfig.path = cfg->last_put_dir;
+    fconfig.path = mzdisk_config_dialog_dir ( cfg, cfg->last_put_dir );
     mzdisk_places_before_open ();
     ImGuiFileDialog::Instance ()->OpenDialog ( keys->put_raw, _ ( "Import file" ), "((.*))", fconfig );
 }
@@ -481,7 +481,7 @@ static void mrs_open_put_mzf ( st_MZDISK_CONFIG *cfg, const st_MRS_DLG_KEYS *key
     IGFD::FileDialogConfig fconfig;
     fconfig.countSelectionMax = 0;
     fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-    fconfig.path = cfg->last_put_dir;
+    fconfig.path = mzdisk_config_dialog_dir ( cfg, cfg->last_put_dir );
     mzdisk_places_before_open ();
     ImGuiFileDialog::Instance ()->OpenDialog ( keys->put_mzf, _ ( "Import MZF File" ), ".mzf", fconfig );
 }
@@ -1523,7 +1523,7 @@ static void process_popups ( st_PANEL_MRS_DATA *data, st_FSMRS_CONFIG *config,
         fconfig.countSelectionMax = 1;
         fconfig.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles
                       | ImGuiFileDialogFlags_ConfirmOverwrite;
-        fconfig.path = cfg->last_get_dir;
+        fconfig.path = mzdisk_config_dialog_dir ( cfg, cfg->last_get_dir );
         char mzfname[24];
         snprintf ( mzfname, sizeof ( mzfname ), "%s.mzf", data->mzf_export.name );
         mzdisk_fs_safe_name ( mzfname, sizeof ( mzfname ) );

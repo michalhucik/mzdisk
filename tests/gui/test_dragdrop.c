@@ -3579,6 +3579,572 @@ static int test_import_batch_two_asks ( void )
 }
 
 
+
+/* ===================================================================
+ *  Soubory delší než tělo MZF (65535 B) mezi CP/M a MRS
+ *  (hlášení z macOS 2026-12-28: CPACK.BIN z MRS na MRS "Invalid parameter")
+ * =================================================================== */
+
+/** @brief Délka velkého souboru v testech: víc než MZF_MAX_BODY_SIZE. */
+#define BIG_LEN 100000u
+
+/** @brief Naplní buffer vzorem velkého souboru (každý bajt jiný v rámci 251). */
+static void big_body ( uint8_t *out, uint32_t len, uint8_t seed )
+{
+    for ( uint32_t i = 0; i < len; i++ ) out[i] = (uint8_t) ( i % 251u + seed );
+}
+
+
+/**
+ * @brief Zapíše na MRS disk v DSK souboru soubor se zadanými adresami.
+ * @return EXIT_SUCCESS / EXIT_FAILURE.
+ */
+static int mrs_add_file_at ( const char *dsk_path, const char *name, const char *ext, uint16_t fstrt,
+                             uint16_t fexec, const uint8_t *body, uint32_t len )
+{
+    static st_MZDISK_SESSION_MANAGER m;
+    mzdisk_session_manager_init ( &m );
+    if ( mzdisk_session_open ( &m, dsk_path ) != MZDSK_RES_OK ) return EXIT_FAILURE;
+    st_MZDISK_SESSION *s = mzdisk_session_get_active ( &m );
+    en_MZDSK_RES r = MZDSK_RES_FORMAT_ERROR;
+    if ( s->detect_result.type == MZDSK_FS_MRS ) {
+        uint8_t fname[8], fext[3];
+        mrs_pad ( name, fname, 8 );
+        mrs_pad ( ext, fext, 3 );
+        r = fsmrs_write_file ( &s->detect_result.mrs_config, fname, fext, fstrt, fexec, body, len );
+    }
+    if ( r == MZDSK_RES_OK ) r = mzdisk_session_save ( s );
+    mzdisk_session_close_all ( &m );
+    return ( r == MZDSK_RES_OK ) ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+
+/**
+ * @brief Ověří celý soubor MRS: prvních @p len bajtů je vzor, adresy souhlasí.
+ * @return 1 = shoda; 0 = soubor chybí nebo se liší.
+ */
+static int mrs_big_is ( st_MZDISK_SESSION *s, const char *name, const char *ext, uint32_t len, uint8_t seed,
+                        uint16_t fstrt, uint16_t fexec )
+{
+    st_FSMRS_DIR_ITEM *item = mrs_find ( s, name, ext );
+    if ( !item || item->fstrt != fstrt || item->fexec != fexec ) return 0;
+    const uint32_t size = (uint32_t) item->bsize * FSMRS_SECTOR_SIZE;
+    if ( size < len ) return 0;
+    uint8_t *got = malloc ( size ), *want = malloc ( len );
+    int ok = got && want && fsmrs_read_file ( &s->detect_result.mrs_config, item, got, size ) == MZDSK_RES_OK;
+    if ( ok ) {
+        big_body ( want, len, seed );
+        ok = memcmp ( got, want, len ) == 0;
+    }
+    free ( got );
+    free ( want );
+    return ok ? 1 : 0;
+}
+
+
+/**
+ * @brief Ověří celý soubor CP/M: aspoň @p len bajtů, prvních @p len je vzor.
+ * @return 1 = shoda; 0 = soubor chybí nebo se liší.
+ */
+static int cpm_big_is ( st_MZDISK_SESSION *s, const char *name, const char *ext, uint8_t user, uint32_t len,
+                        uint8_t seed )
+{
+    const uint32_t cap = 256u * 1024u;
+    uint8_t *got = malloc ( cap ), *want = malloc ( len );
+    uint32_t n = 0;
+    int ok = got && want
+             && mzdsk_cpm_read_file ( &s->disc, &s->cpm_data.dpb, name, ext, user, got, cap, &n ) == MZDSK_RES_OK
+             && n >= len;
+    if ( ok ) {
+        big_body ( want, len, seed );
+        ok = memcmp ( got, want, len ) == 0;
+    }
+    free ( got );
+    free ( want );
+    return ok ? 1 : 0;
+}
+
+
+/** @brief Payload jednoho souboru zdroje. */
+static st_DND_FILE_PAYLOAD big_payload ( const st_MZDISK_SESSION *src, int idx )
+{
+    st_DND_FILE_PAYLOAD p;
+    memset ( &p, 0, sizeof ( p ) );
+    p.source_session_id = src->id;
+    p.fs_type = src->detect_result.type;
+    p.count = 1;
+    p.file_indices[0] = idx;
+    return p;
+}
+
+
+/** @brief MRS -> MRS: soubor delší než MZF se zkopíruje celý i s adresami (výchozí Ask bez kolize). */
+static int test_dnd_big_mrs_to_mrs_copy ( void )
+{
+    if ( setup_tmpdir() ) TEST_FAIL ( "tmpdir" );
+    char src[512], dst[512];
+    snprintf ( src, sizeof ( src ), "%s/bms.dsk", s_tmpdir );
+    snprintf ( dst, sizeof ( dst ), "%s/bmd.dsk", s_tmpdir );
+    uint8_t *body = malloc ( BIG_LEN );
+    TEST_ASSERT_NOT_NULL ( body );
+    big_body ( body, BIG_LEN, 3 );
+    if ( create_empty_mrs ( src ) != EXIT_SUCCESS || create_empty_mrs ( dst ) != EXIT_SUCCESS ) TEST_FAIL ( "create" );
+    if ( mrs_add_file_at ( src, "CPACK", "BIN", 0xE800, 0x0000, body, BIG_LEN ) != EXIT_SUCCESS ) TEST_FAIL ( "src file" );
+    free ( body );
+
+    static st_MZDISK_SESSION_MANAGER mgr;
+    mzdisk_session_manager_init ( &mgr );
+    mzdisk_session_open ( &mgr, src );
+    mzdisk_session_open ( &mgr, dst );
+    st_MZDISK_SESSION *s_src = mzdisk_session_get_by_id ( &mgr, 1 );
+    st_MZDISK_SESSION *s_dst = mzdisk_session_get_by_id ( &mgr, 2 );
+    dnd_init ( &mgr );
+
+    st_DND_FILE_PAYLOAD p = big_payload ( s_src, 0 );
+    char err[256];
+    en_MZDSK_RES r = dnd_handle_drop ( &p, s_dst->id, false, MZDSK_EXPORT_DUP_ASK, -1, err, sizeof ( err ) );
+    TEST_ASSERT_EQ_INT ( r, MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( dnd_has_pending_ask (), 0 );
+    TEST_ASSERT ( !s_dst->error_dialog.open, "no error dialog" );
+    TEST_ASSERT ( s_dst->is_dirty, "target dirty" );
+    mzdisk_session_reload_panels ( s_dst );
+    TEST_ASSERT_EQ_INT ( s_dst->mrs_data.file_count, 1 );
+    TEST_ASSERT_EQ_INT ( mrs_big_is ( s_dst, "CPACK", "BIN", BIG_LEN, 3, 0xE800, 0x0000 ), 1 );
+
+    dnd_init ( NULL );
+    mzdisk_session_close_all ( &mgr );
+    remove ( src ); remove ( dst ); rmdir ( s_tmpdir );
+    return 0;
+}
+
+
+/** @brief MRS -> MRS s kolizí jména: dotaz Ask ukáže jméno, Rename uloží CPACK~1.BIN celý. */
+static int test_dnd_big_mrs_ask_rename ( void )
+{
+    if ( setup_tmpdir() ) TEST_FAIL ( "tmpdir" );
+    char src[512], dst[512];
+    snprintf ( src, sizeof ( src ), "%s/bas.dsk", s_tmpdir );
+    snprintf ( dst, sizeof ( dst ), "%s/bad.dsk", s_tmpdir );
+    uint8_t *body = malloc ( BIG_LEN );
+    TEST_ASSERT_NOT_NULL ( body );
+    big_body ( body, BIG_LEN, 7 );
+    const uint8_t small[] = { 1, 2, 3 };
+    if ( create_empty_mrs ( src ) != EXIT_SUCCESS || create_empty_mrs ( dst ) != EXIT_SUCCESS ) TEST_FAIL ( "create" );
+    if ( mrs_add_file_at ( src, "CPACK", "BIN", 0xE800, 0x1234, body, BIG_LEN ) != EXIT_SUCCESS ) TEST_FAIL ( "src file" );
+    if ( mrs_add_file ( dst, "CPACK", "BIN", small, sizeof ( small ) ) != EXIT_SUCCESS ) TEST_FAIL ( "dst file" );
+    free ( body );
+
+    static st_MZDISK_SESSION_MANAGER mgr;
+    mzdisk_session_manager_init ( &mgr );
+    mzdisk_session_open ( &mgr, src );
+    mzdisk_session_open ( &mgr, dst );
+    st_MZDISK_SESSION *s_src = mzdisk_session_get_by_id ( &mgr, 1 );
+    st_MZDISK_SESSION *s_dst = mzdisk_session_get_by_id ( &mgr, 2 );
+    dnd_init ( &mgr );
+
+    st_DND_FILE_PAYLOAD p = big_payload ( s_src, 0 );
+    char err[256];
+    en_MZDSK_RES r = dnd_handle_drop ( &p, s_dst->id, false, MZDSK_EXPORT_DUP_ASK, -1, err, sizeof ( err ) );
+    TEST_ASSERT_EQ_INT ( r, MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( dnd_has_pending_ask (), 1 );
+    TEST_ASSERT_EQ_STR ( dnd_get_ask_conflict_name (), "CPACK.BIN" );
+
+    dnd_user_chose_ask ( MZDSK_EXPORT_DUP_RENAME, false );
+    TEST_ASSERT_EQ_INT ( dnd_has_pending_ask (), 0 );
+    TEST_ASSERT ( !s_dst->error_dialog.open, "no error dialog" );
+    mzdisk_session_reload_panels ( s_dst );
+    TEST_ASSERT_EQ_INT ( s_dst->mrs_data.file_count, 2 );
+    TEST_ASSERT_EQ_INT ( mrs_file_starts_with ( s_dst, "CPACK", "BIN", small, sizeof ( small ) ), 1 );
+    TEST_ASSERT_EQ_INT ( mrs_big_is ( s_dst, "CPACK~1", "BIN", BIG_LEN, 7, 0xE800, 0x1234 ), 1 );
+
+    dnd_init ( NULL );
+    mzdisk_session_close_all ( &mgr );
+    remove ( src ); remove ( dst ); rmdir ( s_tmpdir );
+    return 0;
+}
+
+
+/** @brief MRS -> MRS Overwrite: velký soubor nahradí malý stejného jména. */
+static int test_dnd_big_mrs_overwrite ( void )
+{
+    if ( setup_tmpdir() ) TEST_FAIL ( "tmpdir" );
+    char src[512], dst[512];
+    snprintf ( src, sizeof ( src ), "%s/bos.dsk", s_tmpdir );
+    snprintf ( dst, sizeof ( dst ), "%s/bod.dsk", s_tmpdir );
+    uint8_t *body = malloc ( BIG_LEN );
+    TEST_ASSERT_NOT_NULL ( body );
+    big_body ( body, BIG_LEN, 11 );
+    const uint8_t small[] = { 9, 9 };
+    if ( create_empty_mrs ( src ) != EXIT_SUCCESS || create_empty_mrs ( dst ) != EXIT_SUCCESS ) TEST_FAIL ( "create" );
+    if ( mrs_add_file_at ( src, "CPACK", "BIN", 0xE800, 0x0000, body, BIG_LEN ) != EXIT_SUCCESS ) TEST_FAIL ( "src file" );
+    if ( mrs_add_file ( dst, "CPACK", "BIN", small, sizeof ( small ) ) != EXIT_SUCCESS ) TEST_FAIL ( "dst file" );
+    free ( body );
+
+    static st_MZDISK_SESSION_MANAGER mgr;
+    mzdisk_session_manager_init ( &mgr );
+    mzdisk_session_open ( &mgr, src );
+    mzdisk_session_open ( &mgr, dst );
+    st_MZDISK_SESSION *s_src = mzdisk_session_get_by_id ( &mgr, 1 );
+    st_MZDISK_SESSION *s_dst = mzdisk_session_get_by_id ( &mgr, 2 );
+
+    char err[256];
+    en_MZDSK_RES r = dnd_transfer_file ( s_src, 0, s_dst, false, MZDSK_EXPORT_DUP_OVERWRITE, -1, err, sizeof ( err ) );
+    TEST_ASSERT_EQ_INT ( r, MZDSK_RES_OK );
+    mzdisk_session_reload_panels ( s_dst );
+    TEST_ASSERT_EQ_INT ( s_dst->mrs_data.file_count, 1 );
+    TEST_ASSERT_EQ_INT ( mrs_big_is ( s_dst, "CPACK", "BIN", BIG_LEN, 11, 0xE800, 0x0000 ), 1 );
+
+    mzdisk_session_close_all ( &mgr );
+    remove ( src ); remove ( dst ); rmdir ( s_tmpdir );
+    return 0;
+}
+
+
+/** @brief CP/M -> CP/M přesun velkého souboru: user a atributy zdroje zůstanou, zdroj se smaže. */
+static int test_dnd_big_cpm_to_cpm_move ( void )
+{
+    if ( setup_tmpdir() ) TEST_FAIL ( "tmpdir" );
+    char src[512], dst[512];
+    snprintf ( src, sizeof ( src ), "%s/bcs.dsk", s_tmpdir );
+    snprintf ( dst, sizeof ( dst ), "%s/bcd.dsk", s_tmpdir );
+    uint8_t *body = malloc ( BIG_LEN );
+    TEST_ASSERT_NOT_NULL ( body );
+    big_body ( body, BIG_LEN, 5 );
+    if ( create_empty_cpm ( src ) != EXIT_SUCCESS || create_empty_cpm ( dst ) != EXIT_SUCCESS ) TEST_FAIL ( "create" );
+    if ( cpm_add_file ( src, "BIGDATA", "DAT", 3, MZDSK_CPM_ATTR_READ_ONLY | MZDSK_CPM_ATTR_SYSTEM,
+                        body, BIG_LEN ) != EXIT_SUCCESS ) TEST_FAIL ( "src file" );
+    free ( body );
+
+    static st_MZDISK_SESSION_MANAGER mgr;
+    mzdisk_session_manager_init ( &mgr );
+    mzdisk_session_open ( &mgr, src );
+    mzdisk_session_open ( &mgr, dst );
+    st_MZDISK_SESSION *s_src = mzdisk_session_get_by_id ( &mgr, 1 );
+    st_MZDISK_SESSION *s_dst = mzdisk_session_get_by_id ( &mgr, 2 );
+    TEST_ASSERT_EQ_INT ( s_src->cpm_data.file_count, 1 );
+
+    char err[256];
+    en_MZDSK_RES r = dnd_transfer_file ( s_src, 0, s_dst, true, MZDSK_EXPORT_DUP_RENAME, -1, err, sizeof ( err ) );
+    TEST_ASSERT_EQ_INT ( r, MZDSK_RES_OK );
+    mzdisk_session_reload_panels ( s_src );
+    mzdisk_session_reload_panels ( s_dst );
+    TEST_ASSERT_EQ_INT ( s_src->cpm_data.file_count, 0 );
+    TEST_ASSERT_EQ_INT ( s_dst->cpm_data.file_count, 1 );
+    TEST_ASSERT_EQ_INT ( cpm_big_is ( s_dst, "BIGDATA", "DAT", 3, BIG_LEN, 5 ), 1 );
+    uint8_t attrs = 0;
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_get_attributes ( &s_dst->disc, &s_dst->cpm_data.dpb, "BIGDATA", "DAT", 3, &attrs ),
+                         MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( attrs, MZDSK_CPM_ATTR_READ_ONLY | MZDSK_CPM_ATTR_SYSTEM );
+
+    mzdisk_session_close_all ( &mgr );
+    remove ( src ); remove ( dst ); rmdir ( s_tmpdir );
+    return 0;
+}
+
+
+/** @brief MRS -> CP/M: velký soubor se zkopíruje pod jménem ze zdroje do zvoleného usera. */
+static int test_dnd_big_mrs_to_cpm_copy ( void )
+{
+    if ( setup_tmpdir() ) TEST_FAIL ( "tmpdir" );
+    char src[512], dst[512];
+    snprintf ( src, sizeof ( src ), "%s/bxs.dsk", s_tmpdir );
+    snprintf ( dst, sizeof ( dst ), "%s/bxd.dsk", s_tmpdir );
+    uint8_t *body = malloc ( BIG_LEN );
+    TEST_ASSERT_NOT_NULL ( body );
+    big_body ( body, BIG_LEN, 13 );
+    if ( create_empty_mrs ( src ) != EXIT_SUCCESS || create_empty_cpm ( dst ) != EXIT_SUCCESS ) TEST_FAIL ( "create" );
+    if ( mrs_add_file_at ( src, "CPACK", "BIN", 0xE800, 0x0000, body, BIG_LEN ) != EXIT_SUCCESS ) TEST_FAIL ( "src file" );
+    free ( body );
+
+    static st_MZDISK_SESSION_MANAGER mgr;
+    mzdisk_session_manager_init ( &mgr );
+    mzdisk_session_open ( &mgr, src );
+    mzdisk_session_open ( &mgr, dst );
+    st_MZDISK_SESSION *s_src = mzdisk_session_get_by_id ( &mgr, 1 );
+    st_MZDISK_SESSION *s_dst = mzdisk_session_get_by_id ( &mgr, 2 );
+
+    char err[256];
+    en_MZDSK_RES r = dnd_transfer_file ( s_src, 0, s_dst, false, MZDSK_EXPORT_DUP_RENAME, 2, err, sizeof ( err ) );
+    TEST_ASSERT_EQ_INT ( r, MZDSK_RES_OK );
+    mzdisk_session_reload_panels ( s_dst );
+    TEST_ASSERT_EQ_INT ( s_dst->cpm_data.file_count, 1 );
+    TEST_ASSERT_EQ_INT ( cpm_big_is ( s_dst, "CPACK", "BIN", 2, BIG_LEN, 13 ), 1 );
+
+    mzdisk_session_close_all ( &mgr );
+    remove ( src ); remove ( dst ); rmdir ( s_tmpdir );
+    return 0;
+}
+
+
+/** @brief Velký soubor MRS na FSMZ: cíl ho neuloží, chybový modál nese srozumitelný důvod, ne "Invalid parameter". */
+static int test_dnd_big_to_fsmz_reason ( void )
+{
+    if ( setup_tmpdir() ) TEST_FAIL ( "tmpdir" );
+    char src[512], dst[512];
+    snprintf ( src, sizeof ( src ), "%s/bfs.dsk", s_tmpdir );
+    snprintf ( dst, sizeof ( dst ), "%s/bfd.dsk", s_tmpdir );
+    uint8_t *body = malloc ( BIG_LEN );
+    TEST_ASSERT_NOT_NULL ( body );
+    big_body ( body, BIG_LEN, 1 );
+    if ( create_empty_mrs ( src ) != EXIT_SUCCESS || create_empty_fsmz ( dst ) != EXIT_SUCCESS ) TEST_FAIL ( "create" );
+    if ( mrs_add_file_at ( src, "CPACK", "BIN", 0xE800, 0x0000, body, BIG_LEN ) != EXIT_SUCCESS ) TEST_FAIL ( "src file" );
+    free ( body );
+
+    static st_MZDISK_SESSION_MANAGER mgr;
+    mzdisk_session_manager_init ( &mgr );
+    mzdisk_session_open ( &mgr, src );
+    mzdisk_session_open ( &mgr, dst );
+    st_MZDISK_SESSION *s_src = mzdisk_session_get_by_id ( &mgr, 1 );
+    st_MZDISK_SESSION *s_dst = mzdisk_session_get_by_id ( &mgr, 2 );
+    dnd_init ( &mgr );
+
+    st_DND_FILE_PAYLOAD p = big_payload ( s_src, 0 );
+    char err[256];
+    en_MZDSK_RES r = dnd_handle_drop ( &p, s_dst->id, false, MZDSK_EXPORT_DUP_ASK, -1, err, sizeof ( err ) );
+    TEST_ASSERT_NEQ_INT ( r, MZDSK_RES_OK );
+    TEST_ASSERT ( s_dst->error_dialog.open, "error dialog must be open" );
+    TEST_ASSERT ( strstr ( s_dst->error_dialog.reason_text, DND_TOO_LONG_REASON ) != NULL,
+                  "reason says the file is too long for this disk" );
+    TEST_ASSERT ( strstr ( s_dst->error_dialog.reason_text, "Invalid parameter" ) == NULL, "no generic reason" );
+    mzdisk_session_reload_panels ( s_dst );
+    TEST_ASSERT_EQ_INT ( s_dst->fsmz_data.file_count, 0 );
+
+    dnd_init ( NULL );
+    mzdisk_session_close_all ( &mgr );
+    remove ( src ); remove ( dst ); rmdir ( s_tmpdir );
+    return 0;
+}
+
+
+/** @brief Put surového souboru delšího než 65535 B z počítače: MRS i CP/M ho zapíšou celý (dřív INVALID_PARAM). */
+static int test_import_big_raw_mrs_cpm ( void )
+{
+    if ( setup_tmpdir () ) TEST_FAIL ( "tmpdir" );
+    char dm[512], dc[512], raw[512];
+    snprintf ( dm, sizeof ( dm ), "%s/ibm.dsk", s_tmpdir );
+    snprintf ( dc, sizeof ( dc ), "%s/ibc.dsk", s_tmpdir );
+    snprintf ( raw, sizeof ( raw ), "%s/big.bin", s_tmpdir );
+    if ( create_empty_mrs ( dm ) != EXIT_SUCCESS || create_empty_cpm ( dc ) != EXIT_SUCCESS ) TEST_FAIL ( "create" );
+    uint8_t *body = malloc ( BIG_LEN );
+    TEST_ASSERT_NOT_NULL ( body );
+    big_body ( body, BIG_LEN, 17 );
+    imp_write_raw ( raw, body, BIG_LEN );
+    free ( body );
+
+    static st_MZDISK_SESSION_MANAGER mgr;
+    mzdisk_session_manager_init ( &mgr );
+    mzdisk_session_open ( &mgr, dm );
+    mzdisk_session_open ( &mgr, dc );
+    st_MZDISK_SESSION *s_m = mzdisk_session_get_by_id ( &mgr, 1 );
+    st_MZDISK_SESSION *s_c = mzdisk_session_get_by_id ( &mgr, 2 );
+    dnd_init ( &mgr );
+    char err[256];
+    st_DND_IMPORT_ITEM it = imp_item ( DND_IMPORT_RAW_NAMED, raw, "BIG", "BIN" );
+    it.fstrt = 0xE800;
+    it.fexec = 0x0000;
+    TEST_ASSERT_EQ_INT ( dnd_import_files ( s_m->id, &it, 1, MZDSK_EXPORT_DUP_ASK, err, sizeof ( err ) ), MZDSK_RES_OK );
+    TEST_ASSERT ( !s_m->error_dialog.open, "no error dialog (MRS)" );
+    TEST_ASSERT_EQ_INT ( mrs_big_is ( s_m, "BIG", "BIN", BIG_LEN, 17, 0xE800, 0x0000 ), 1 );
+    it.cpm_user = 1;
+    TEST_ASSERT_EQ_INT ( dnd_import_files ( s_c->id, &it, 1, MZDSK_EXPORT_DUP_ASK, err, sizeof ( err ) ), MZDSK_RES_OK );
+    TEST_ASSERT ( !s_c->error_dialog.open, "no error dialog (CP/M)" );
+    TEST_ASSERT_EQ_INT ( cpm_big_is ( s_c, "BIG", "BIN", 1, BIG_LEN, 17 ), 1 );
+
+    dnd_init ( NULL );
+    mzdisk_session_close_all ( &mgr );
+    remove ( dm ); remove ( dc ); remove ( raw ); rmdir ( s_tmpdir );
+    return 0;
+}
+
+
+/**
+ * @brief CP/M -> MRS: velký soubor s atributem R/O se uloží celý jako BIGDATA.DAT (bez bitu 7 v příponě)
+ *        s adresami 0100h jako export CP/M do MZF.
+ */
+static int test_dnd_big_cpm_to_mrs_copy ( void )
+{
+    if ( setup_tmpdir() ) TEST_FAIL ( "tmpdir" );
+    char src[512], dst[512];
+    snprintf ( src, sizeof ( src ), "%s/bys.dsk", s_tmpdir );
+    snprintf ( dst, sizeof ( dst ), "%s/byd.dsk", s_tmpdir );
+    uint8_t *body = malloc ( BIG_LEN );
+    TEST_ASSERT_NOT_NULL ( body );
+    big_body ( body, BIG_LEN, 19 );
+    if ( create_empty_cpm ( src ) != EXIT_SUCCESS || create_empty_mrs ( dst ) != EXIT_SUCCESS ) TEST_FAIL ( "create" );
+    if ( cpm_add_file ( src, "BIGDATA", "DAT", 0, MZDSK_CPM_ATTR_READ_ONLY, body, BIG_LEN ) != EXIT_SUCCESS )
+        TEST_FAIL ( "src file" );
+    free ( body );
+
+    static st_MZDISK_SESSION_MANAGER mgr;
+    mzdisk_session_manager_init ( &mgr );
+    mzdisk_session_open ( &mgr, src );
+    mzdisk_session_open ( &mgr, dst );
+    st_MZDISK_SESSION *s_src = mzdisk_session_get_by_id ( &mgr, 1 );
+    st_MZDISK_SESSION *s_dst = mzdisk_session_get_by_id ( &mgr, 2 );
+    dnd_init ( &mgr );
+
+    st_DND_FILE_PAYLOAD p = big_payload ( s_src, 0 );
+    char err[256];
+    en_MZDSK_RES r = dnd_handle_drop ( &p, s_dst->id, false, MZDSK_EXPORT_DUP_ASK, -1, err, sizeof ( err ) );
+    TEST_ASSERT_EQ_INT ( r, MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( dnd_has_pending_ask (), 0 );
+    TEST_ASSERT ( !s_dst->error_dialog.open, "no error dialog" );
+    mzdisk_session_reload_panels ( s_dst );
+    TEST_ASSERT_EQ_INT ( s_dst->mrs_data.file_count, 1 );
+    TEST_ASSERT_EQ_INT ( mrs_big_is ( s_dst, "BIGDATA", "DAT", BIG_LEN, 19, 0x0100, 0x0100 ), 1 );
+
+    dnd_init ( NULL );
+    mzdisk_session_close_all ( &mgr );
+    remove ( src ); remove ( dst ); rmdir ( s_tmpdir );
+    return 0;
+}
+
+
+/**
+ * @brief CP/M -> CP/M s kolizí jména: dotaz ukáže "BIGDATA.DAT", Rename uloží celý soubor jako BIGDAT~1.DAT
+ *        (~N se vejde do 8 znaků jména), malý soubor zůstane.
+ */
+static int test_dnd_big_cpm_ask_rename ( void )
+{
+    if ( setup_tmpdir() ) TEST_FAIL ( "tmpdir" );
+    char src[512], dst[512];
+    snprintf ( src, sizeof ( src ), "%s/bks.dsk", s_tmpdir );
+    snprintf ( dst, sizeof ( dst ), "%s/bkd.dsk", s_tmpdir );
+    uint8_t *body = malloc ( BIG_LEN );
+    TEST_ASSERT_NOT_NULL ( body );
+    big_body ( body, BIG_LEN, 23 );
+    const uint8_t small[] = { 'S', 'M', 'A', 'L', 'L' };
+    if ( create_empty_cpm ( src ) != EXIT_SUCCESS || create_empty_cpm ( dst ) != EXIT_SUCCESS ) TEST_FAIL ( "create" );
+    if ( cpm_add_file ( src, "BIGDATA", "DAT", 0, 0, body, BIG_LEN ) != EXIT_SUCCESS ) TEST_FAIL ( "src file" );
+    if ( cpm_add_file ( dst, "BIGDATA", "DAT", 0, 0, small, sizeof ( small ) ) != EXIT_SUCCESS ) TEST_FAIL ( "dst file" );
+    free ( body );
+
+    static st_MZDISK_SESSION_MANAGER mgr;
+    mzdisk_session_manager_init ( &mgr );
+    mzdisk_session_open ( &mgr, src );
+    mzdisk_session_open ( &mgr, dst );
+    st_MZDISK_SESSION *s_src = mzdisk_session_get_by_id ( &mgr, 1 );
+    st_MZDISK_SESSION *s_dst = mzdisk_session_get_by_id ( &mgr, 2 );
+    dnd_init ( &mgr );
+
+    st_DND_FILE_PAYLOAD p = big_payload ( s_src, 0 );
+    char err[256];
+    en_MZDSK_RES r = dnd_handle_drop ( &p, s_dst->id, false, MZDSK_EXPORT_DUP_ASK, -1, err, sizeof ( err ) );
+    TEST_ASSERT_EQ_INT ( r, MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( dnd_has_pending_ask (), 1 );
+    TEST_ASSERT_EQ_STR ( dnd_get_ask_conflict_name (), "BIGDATA.DAT" );
+
+    dnd_user_chose_ask ( MZDSK_EXPORT_DUP_RENAME, false );
+    TEST_ASSERT_EQ_INT ( dnd_has_pending_ask (), 0 );
+    TEST_ASSERT ( !s_dst->error_dialog.open, "no error dialog" );
+    mzdisk_session_reload_panels ( s_dst );
+    TEST_ASSERT_EQ_INT ( s_dst->cpm_data.file_count, 2 );
+    TEST_ASSERT_EQ_INT ( cpm_file_starts_with ( s_dst, "BIGDATA", "DAT", 0, small, sizeof ( small ) ), 1 );
+    TEST_ASSERT_EQ_INT ( cpm_big_is ( s_dst, "BIGDAT~1", "DAT", 0, BIG_LEN, 23 ), 1 );
+
+    dnd_init ( NULL );
+    mzdisk_session_close_all ( &mgr );
+    remove ( src ); remove ( dst ); rmdir ( s_tmpdir );
+    return 0;
+}
+
+
+/** @brief CP/M -> CP/M Overwrite: velký soubor s atributem SYS nahradí malý soubor stejného jména i s atributem. */
+static int test_dnd_big_cpm_overwrite ( void )
+{
+    if ( setup_tmpdir() ) TEST_FAIL ( "tmpdir" );
+    char src[512], dst[512];
+    snprintf ( src, sizeof ( src ), "%s/bws.dsk", s_tmpdir );
+    snprintf ( dst, sizeof ( dst ), "%s/bwd.dsk", s_tmpdir );
+    uint8_t *body = malloc ( BIG_LEN );
+    TEST_ASSERT_NOT_NULL ( body );
+    big_body ( body, BIG_LEN, 29 );
+    const uint8_t small[] = { 'O', 'L', 'D' };
+    if ( create_empty_cpm ( src ) != EXIT_SUCCESS || create_empty_cpm ( dst ) != EXIT_SUCCESS ) TEST_FAIL ( "create" );
+    if ( cpm_add_file ( src, "BIGDATA", "DAT", 0, MZDSK_CPM_ATTR_SYSTEM, body, BIG_LEN ) != EXIT_SUCCESS )
+        TEST_FAIL ( "src file" );
+    if ( cpm_add_file ( dst, "BIGDATA", "DAT", 0, 0, small, sizeof ( small ) ) != EXIT_SUCCESS ) TEST_FAIL ( "dst file" );
+    free ( body );
+
+    static st_MZDISK_SESSION_MANAGER mgr;
+    mzdisk_session_manager_init ( &mgr );
+    mzdisk_session_open ( &mgr, src );
+    mzdisk_session_open ( &mgr, dst );
+    st_MZDISK_SESSION *s_src = mzdisk_session_get_by_id ( &mgr, 1 );
+    st_MZDISK_SESSION *s_dst = mzdisk_session_get_by_id ( &mgr, 2 );
+
+    char err[256];
+    en_MZDSK_RES r = dnd_transfer_file ( s_src, 0, s_dst, false, MZDSK_EXPORT_DUP_OVERWRITE, -1, err, sizeof ( err ) );
+    TEST_ASSERT_EQ_INT ( r, MZDSK_RES_OK );
+    mzdisk_session_reload_panels ( s_dst );
+    TEST_ASSERT_EQ_INT ( s_dst->cpm_data.file_count, 1 );
+    TEST_ASSERT_EQ_INT ( cpm_big_is ( s_dst, "BIGDATA", "DAT", 0, BIG_LEN, 29 ), 1 );
+    uint8_t attrs = 0;
+    TEST_ASSERT_EQ_INT ( mzdsk_cpm_get_attributes ( &s_dst->disc, &s_dst->cpm_data.dpb, "BIGDATA", "DAT", 0, &attrs ),
+                         MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( attrs, MZDSK_CPM_ATTR_SYSTEM );
+
+    mzdisk_session_close_all ( &mgr );
+    remove ( src ); remove ( dst ); rmdir ( s_tmpdir );
+    return 0;
+}
+
+
+/**
+ * @brief Velký soubor CP/M na disk MZ-BASIC i na Quick Disk: drop selže s důvodem DND_TOO_LONG_REASON,
+ *        cíl beze změny (FSMZ bez souboru, revize Quick Disku stejná).
+ */
+static int test_dnd_big_cpm_to_fsmz_qd_reason ( void )
+{
+    if ( setup_tmpdir() ) TEST_FAIL ( "tmpdir" );
+    char src[512], dfs[512], dqd[512];
+    snprintf ( src, sizeof ( src ), "%s/bzs.dsk", s_tmpdir );
+    snprintf ( dfs, sizeof ( dfs ), "%s/bzf.dsk", s_tmpdir );
+    snprintf ( dqd, sizeof ( dqd ), "%s/bzq.qdf", s_tmpdir );
+    uint8_t *body = malloc ( BIG_LEN );
+    TEST_ASSERT_NOT_NULL ( body );
+    big_body ( body, BIG_LEN, 31 );
+    if ( create_empty_cpm ( src ) != EXIT_SUCCESS || create_empty_fsmz ( dfs ) != EXIT_SUCCESS ) TEST_FAIL ( "create" );
+    TEST_ASSERT_EQ_INT ( qd_write_image ( dqd, 1 ), EXIT_SUCCESS );
+    if ( cpm_add_file ( src, "BIGDATA", "DAT", 0, 0, body, BIG_LEN ) != EXIT_SUCCESS ) TEST_FAIL ( "src file" );
+    free ( body );
+
+    static st_MZDISK_SESSION_MANAGER mgr;
+    mzdisk_session_manager_init ( &mgr );
+    mzdisk_session_open ( &mgr, src );
+    mzdisk_session_open ( &mgr, dfs );
+    mzdisk_session_open ( &mgr, dqd );
+    st_MZDISK_SESSION *s_src = mzdisk_session_get_by_id ( &mgr, 1 );
+    st_MZDISK_SESSION *s_fs = mzdisk_session_get_by_id ( &mgr, 2 );
+    st_MZDISK_SESSION *s_qd = mzdisk_session_get_by_id ( &mgr, 3 );
+    TEST_ASSERT_NOT_NULL ( s_qd );
+    TEST_ASSERT_NOT_NULL ( s_qd->qd );
+    dnd_init ( &mgr );
+
+    st_DND_FILE_PAYLOAD p = big_payload ( s_src, 0 );
+    char err[256];
+    en_MZDSK_RES r = dnd_handle_drop ( &p, s_fs->id, false, MZDSK_EXPORT_DUP_ASK, -1, err, sizeof ( err ) );
+    TEST_ASSERT_NEQ_INT ( r, MZDSK_RES_OK );
+    TEST_ASSERT ( s_fs->error_dialog.open, "FSMZ: error dialog must be open" );
+    TEST_ASSERT ( strstr ( s_fs->error_dialog.reason_text, DND_TOO_LONG_REASON ) != NULL, "FSMZ: too long reason" );
+    mzdisk_session_reload_panels ( s_fs );
+    TEST_ASSERT_EQ_INT ( s_fs->fsmz_data.file_count, 0 );
+
+    const uint32_t rev = s_qd->qd->revision;
+    p = big_payload ( s_src, 0 );
+    r = dnd_handle_drop ( &p, s_qd->id, false, MZDSK_EXPORT_DUP_ASK, -1, err, sizeof ( err ) );
+    TEST_ASSERT_NEQ_INT ( r, MZDSK_RES_OK );
+    TEST_ASSERT ( s_qd->error_dialog.open, "QD: error dialog must be open" );
+    TEST_ASSERT ( strstr ( s_qd->error_dialog.reason_text, DND_TOO_LONG_REASON ) != NULL, "QD: too long reason" );
+    TEST_ASSERT_EQ_INT ( (int) s_qd->qd->revision, (int) rev );
+    TEST_ASSERT ( !s_qd->is_dirty, "QD: not dirty" );
+
+    dnd_init ( NULL );
+    mzdisk_session_close_all ( &mgr );
+    remove ( src ); remove ( dfs ); remove ( dqd ); rmdir ( s_tmpdir );
+    return 0;
+}
+
 int main ( void )
 {
     memory_driver_init();
@@ -3652,6 +4218,17 @@ int main ( void )
     RUN_TEST ( test_dnd_qd_source_changed_refused );
     RUN_TEST ( test_dnd_qd_target_not_clean_refused );
     RUN_TEST ( test_dnd_qd_drop_closes_target_dialogs );
+    RUN_TEST ( test_dnd_big_mrs_to_mrs_copy );
+    RUN_TEST ( test_dnd_big_mrs_ask_rename );
+    RUN_TEST ( test_dnd_big_mrs_overwrite );
+    RUN_TEST ( test_dnd_big_cpm_to_cpm_move );
+    RUN_TEST ( test_dnd_big_mrs_to_cpm_copy );
+    RUN_TEST ( test_dnd_big_to_fsmz_reason );
+    RUN_TEST ( test_import_big_raw_mrs_cpm );
+    RUN_TEST ( test_dnd_big_cpm_to_mrs_copy );
+    RUN_TEST ( test_dnd_big_cpm_ask_rename );
+    RUN_TEST ( test_dnd_big_cpm_overwrite );
+    RUN_TEST ( test_dnd_big_cpm_to_fsmz_qd_reason );
 
     TEST_SUMMARY();
 }

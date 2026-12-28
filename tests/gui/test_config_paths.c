@@ -830,6 +830,23 @@ static int test_lang_to_manual_dir ( void )
 }
 
 
+/** @brief Náhradní složka dialogů: pracovní adresář, není-li kořen, jinak Dokumenty, jinak domov. */
+static int test_paths_dialog_fallback ( void )
+{
+    TEST_ASSERT_EQ_STR ( mzdisk_paths_dialog_fallback ( "/home/m/proj", "/home/m/Documents/", "/home/m/" ), "/home/m/proj" );
+    /* macOS z Finderu: pracovní adresář "/" */
+    TEST_ASSERT_EQ_STR ( mzdisk_paths_dialog_fallback ( "/", "/Users/m/Documents/", "/Users/m/" ), "/Users/m/Documents/" );
+    TEST_ASSERT_EQ_STR ( mzdisk_paths_dialog_fallback ( "//", NULL, "/Users/m/" ), "/Users/m/" );
+    TEST_ASSERT_EQ_STR ( mzdisk_paths_dialog_fallback ( "C:\\", "", "C:\\Users\\m\\" ), "C:\\Users\\m\\" );
+    TEST_ASSERT_EQ_STR ( mzdisk_paths_dialog_fallback ( "D:", "D:\\Docs", NULL ), "D:\\Docs" );
+    TEST_ASSERT_EQ_STR ( mzdisk_paths_dialog_fallback ( "c:/", NULL, NULL ), "" );
+    TEST_ASSERT_EQ_STR ( mzdisk_paths_dialog_fallback ( "C:\\apps\\mzdisk", "x", "y" ), "C:\\apps\\mzdisk" );
+    TEST_ASSERT_EQ_STR ( mzdisk_paths_dialog_fallback ( NULL, NULL, NULL ), "" );
+    TEST_ASSERT_EQ_STR ( mzdisk_paths_dialog_fallback ( "", "", "" ), "" );
+    return 0;
+}
+
+
 int main ( void )
 {
     TEST_INIT();
@@ -862,5 +879,6 @@ int main ( void )
     RUN_TEST ( test_lang_from_header_empty );
     RUN_TEST ( test_lang_from_header_small_buffer );
     RUN_TEST ( test_lang_to_manual_dir );
+    RUN_TEST ( test_paths_dialog_fallback );
     TEST_SUMMARY();
 }

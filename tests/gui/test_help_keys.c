@@ -163,6 +163,57 @@ static int test_null_out ( void )
 }
 
 
+/** @brief Převod na macOS: každé "Ctrl+" se změní na "⌘+", jiný text zůstane. */
+static int test_keys_mac_convert ( void )
+{
+    char out[128];
+    TEST_ASSERT_EQ_INT ( (int) mzdisk_keys_mac ( "Ctrl+O", out, sizeof ( out ) ), (int) strlen ( "\xE2\x8C\x98+O" ) );
+    TEST_ASSERT_EQ_STR ( out, "\xE2\x8C\x98+O" );
+    mzdisk_keys_mac ( "Ctrl+Shift+S", out, sizeof ( out ) );
+    TEST_ASSERT_EQ_STR ( out, "\xE2\x8C\x98+Shift+S" );
+    mzdisk_keys_mac ( "Ctrl+2, Ctrl+3", out, sizeof ( out ) );
+    TEST_ASSERT_EQ_STR ( out, "\xE2\x8C\x98+2, \xE2\x8C\x98+3" );
+    mzdisk_keys_mac ( "Otev\xC5\x99\xC3\xADt disk... (Ctrl+O)", out, sizeof ( out ) );
+    TEST_ASSERT_EQ_STR ( out, "Otev\xC5\x99\xC3\xADt disk... (\xE2\x8C\x98+O)" );
+    mzdisk_keys_mac ( "Ctrl+\xD0\xBA\xD0\xBB\xD1\x96\xD0\xBA", out, sizeof ( out ) );
+    TEST_ASSERT_EQ_STR ( out, "\xE2\x8C\x98+\xD0\xBA\xD0\xBB\xD1\x96\xD0\xBA" );
+    /* bez "+" ani uvnitř slova se nic nemění */
+    mzdisk_keys_mac ( "Alt+Up, F1, Ctrl, XCtrl+A", out, sizeof ( out ) );
+    TEST_ASSERT_EQ_STR ( out, "Alt+Up, F1, Ctrl, XCtrl+A" );
+    return 0;
+}
+
+
+/** @brief Malý buffer: výsledek se zkrátí na celé znaky, návratová hodnota je potřebná délka. */
+static int test_keys_mac_small_buffer ( void )
+{
+    char out[5];
+    const size_t need = mzdisk_keys_mac ( "Ctrl+Ctrl+O", out, sizeof ( out ) );
+    TEST_ASSERT_EQ_INT ( (int) need, 9 );
+    TEST_ASSERT_EQ_STR ( out, "\xE2\x8C\x98+" );
+    TEST_ASSERT_EQ_INT ( (int) mzdisk_keys_mac ( "Ctrl+O", NULL, 0 ), 5 );
+    char one[1] = { 'x' };
+    mzdisk_keys_mac ( "Ctrl+O", one, sizeof ( one ) );
+    TEST_ASSERT_EQ_INT ( one[0], '\0' );
+    return 0;
+}
+
+
+/** @brief Text zkratek pro tuto platformu: na macOS převedený, jinde tentýž ukazatel. */
+static int test_keys_text_platform ( void )
+{
+    const char *in = "Ctrl+O";
+    const char *out = mzdisk_keys_text ( in );
+#ifdef __APPLE__
+    TEST_ASSERT_EQ_STR ( out, "\xE2\x8C\x98+O" );
+#else
+    TEST_ASSERT ( out == in, "unchanged pointer outside macOS" );
+#endif
+    TEST_ASSERT_NULL ( mzdisk_keys_text ( NULL ) );
+    return 0;
+}
+
+
 int main ( void )
 {
     TEST_INIT();
@@ -172,5 +223,8 @@ int main ( void )
     RUN_TEST ( test_contains_core );
     RUN_TEST ( test_contains_quick_disk );
     RUN_TEST ( test_null_out );
+    RUN_TEST ( test_keys_mac_convert );
+    RUN_TEST ( test_keys_mac_small_buffer );
+    RUN_TEST ( test_keys_text_platform );
     TEST_SUMMARY();
 }

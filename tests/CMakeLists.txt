@@ -562,6 +562,7 @@ add_executable(test_gui_panel_hexdump_imgui gui/test_panel_hexdump_imgui.cpp
     ${MZDSK_GUI_SRC_DIR}/panels/panel_raw_io.c
     ${MZDSK_GUI_SRC_DIR}/panels/panel_hexdump.c
     ${MZDSK_GUI_SRC_DIR}/panels/panel_hexdump_imgui.cpp
+    ${MZDSK_GUI_SRC_DIR}/help_keys.c
     ${MZDSK_GUI_SRC_DIR}/panels/hex_keys_imgui.cpp
     ${MZDSK_GUI_SRC_DIR}/libs/mzglyphs/mzglyphs.c
     ${MZDSK_GUI_SRC_DIR}/libs/mz_vcode/mz_vcode.c
@@ -734,6 +735,7 @@ add_executable(test_gui_panel_qd_hex_imgui gui/test_panel_qd_hex_imgui.cpp
     ${MZDSK_GUI_SRC_DIR}/panels/panel_dir_imgui.cpp
     ${MZDSK_GUI_SRC_DIR}/panels/panel_map_imgui.cpp
     ${MZDSK_GUI_SRC_DIR}/panels/panel_qd_hex_imgui.cpp
+    ${MZDSK_GUI_SRC_DIR}/help_keys.c
     ${MZDSK_GUI_SRC_DIR}/panels/hex_keys_imgui.cpp
     ${MZDSK_GUI_SRC_DIR}/file_places_imgui.cpp
     ${MZDSK_GUI_SRC_DIR}/file_dialogs_imgui.cpp

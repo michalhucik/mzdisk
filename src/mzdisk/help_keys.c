@@ -10,6 +10,7 @@
  */
 
 #include <stddef.h>
+#include <string.h>
 #include "help_keys.h"
 #include "i18n.h"
 
@@ -180,4 +181,65 @@ int mzdisk_help_key_groups ( const st_MZDISK_HELP_KEY_GROUP **out )
 {
     if ( out ) *out = s_groups;
     return HELP_KEYS_COUNT ( s_groups );
+}
+
+
+/** @brief Znak Cmd (U+2318) v UTF-8. */
+#define HELP_KEYS_CMD "\xE2\x8C\x98"
+
+
+/**
+ * @brief Připíše úsek do výstupu mzdisk_keys_mac(), jen celý (znaky UTF-8 se nedělí).
+ * @param out      Výstup, nebo NULL.
+ * @param out_size Velikost výstupu.
+ * @param pos      Dosavadní délka celého výsledku (i za koncem bufferu).
+ * @param written  Kolik bajtů je opravdu ve výstupu.
+ * @param s        Úsek.
+ * @param n        Délka úseku (jeden znak UTF-8 nebo celý token).
+ */
+static void keys_put ( char *out, size_t out_size, size_t *pos, size_t *written, const char *s, size_t n )
+{
+    if ( out && *written == *pos && *written + n < out_size ) {
+        memcpy ( out + *written, s, n );
+        *written += n;
+    }
+    *pos += n;
+}
+
+
+size_t mzdisk_keys_mac ( const char *in, char *out, size_t out_size )
+{
+    size_t pos = 0, written = 0;
+    const char *p = in ? in : "";
+    while ( *p ) {
+        const int boundary = ( p == in ) || !( ( p[-1] >= 'A' && p[-1] <= 'Z' ) || ( p[-1] >= 'a' && p[-1] <= 'z' ) );
+        if ( boundary && strncmp ( p, "Ctrl+", 5 ) == 0 ) {
+            keys_put ( out, out_size, &pos, &written, HELP_KEYS_CMD "+", sizeof ( HELP_KEYS_CMD "+" ) - 1 );
+            p += 5;
+            continue;
+        }
+        /* celý znak UTF-8 (vedoucí bajt a pokračovací bajty 10xxxxxx) */
+        size_t n = 1;
+        while ( ( (unsigned char) p[n] & 0xC0 ) == 0x80 ) n++;
+        keys_put ( out, out_size, &pos, &written, p, n );
+        p += n;
+    }
+    if ( out && out_size > 0 ) out[written] = '\0';
+    return pos;
+}
+
+
+const char *mzdisk_keys_text ( const char *text )
+{
+#ifdef __APPLE__
+    static char bufs[8][256];
+    static int next = 0;
+    if ( !text ) return NULL;
+    char *b = bufs[next];
+    next = ( next + 1 ) % 8;
+    mzdisk_keys_mac ( text, b, sizeof ( bufs[0] ) );
+    return b;
+#else
+    return text;
+#endif
 }

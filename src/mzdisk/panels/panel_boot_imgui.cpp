@@ -356,7 +356,7 @@ static void open_put_dialog ( const st_BOOT_DLG_KEYS *keys, st_MZDISK_CONFIG *cf
                       : ( op == PANEL_BOOT_OP_PUT_OVER )   ? _ ( "Import MZF as Over-FAREA Bootstrap" )
                                                            : _ ( "Import MZF as Bottom Bootstrap" );
     IGFD::FileDialogConfig fdcfg;
-    fdcfg.path = cfg->last_put_dir;
+    fdcfg.path = mzdisk_config_dialog_dir ( cfg, cfg->last_put_dir );
     fdcfg.countSelectionMax = 1;
     fdcfg.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_CaseInsensitiveExtentionFiltering;
     fdcfg.userDatas = (IGFDUserDatas) (intptr_t) op;
@@ -424,7 +424,7 @@ static void tb_get_put ( st_PANEL_BOOT_DATA *d, const st_BOOT_DLG_KEYS *keys, st
         panel_boot_begin_get ( d );
         mzdisk_fs_safe_name ( d->ui.suggested_name, sizeof ( d->ui.suggested_name ) );
         IGFD::FileDialogConfig fdcfg;
-        fdcfg.path = cfg->last_get_dir;
+        fdcfg.path = mzdisk_config_dialog_dir ( cfg, cfg->last_get_dir );
         fdcfg.countSelectionMax = 1;
         fdcfg.fileName = d->ui.suggested_name;
         fdcfg.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_ConfirmOverwrite

@@ -14,6 +14,12 @@
  *   3. Drop handler volá dnd_transfer_file() - via temp MZF soubor
  *      provede Get na zdroji a Put na cíli, volitelně s Erase zdroje.
  *
+ * Soubor CP/M nebo MRS delší než tělo MZF (MZF_MAX_BODY_SIZE) jde mezi CP/M
+ * a MRS bez MZF: surová data se jménem, příponou, u MRS adresami a u CP/M
+ * userem a atributy zdroje jako surová položka importu (st_DND_IMPORT_ITEM,
+ * DND_IMPORT_RAW_NAMED), stejnými cestami kolizí jmen. Do FSMZ a na Quick
+ * Disk se takový soubor nevejde (DND_TOO_LONG_REASON).
+ *
  * Stejnou vrstvu řešení konfliktů jmen (dotaz Cancel / Skip / Rename /
  * Overwrite, Overwrite se zálohou cíle, Rename s ~N) používá i Put souborů
  * z počítače do adresářových panelů: dnd_import_files() (bug 2026-12-14-013).
@@ -82,6 +88,17 @@ extern "C" {
  * cíle. Makro používá N_(): soubor, který ho rozvine, musí vložit i18n.h.
  */
 #define DND_TARGET_CHANGED_REASON N_ ( "The target changed after the drag started. Drag the files again." )
+
+
+/**
+ * @brief Důvod selhání kopie souboru delšího než 65535 B na disk, který ho neuloží (msgid).
+ *
+ * Zdroj CP/M nebo MRS má soubor delší než MZF_MAX_BODY_SIZE a cílem je FSMZ nebo
+ * Quick Disk (délka souboru je tam 16bitová, stejně jako v MZF). Mezi CP/M a MRS
+ * takový soubor projde (surový přenos v dnd_transfer_file()). Ukazuje ho chybový
+ * modál cíle. Makro používá N_(): soubor, který ho rozvine, musí vložit i18n.h.
+ */
+#define DND_TOO_LONG_REASON N_ ( "The file is longer than 65535 bytes. Only a CP/M or MRS disk can store it." )
 
 
 /**
@@ -447,6 +464,10 @@ extern en_MZDSK_RES dnd_handle_drop (
  *     a dnd_import_files(); přímé volání této funkce dávku nemá.
  *   - jinak (Rename, ASK): první volné jméno s ~1 až ~99.
  *
+ * Soubor CP/M nebo MRS delší než MZF_MAX_BODY_SIZE jde do CP/M nebo MRS bez MZF
+ * (surová data, jméno a přípona ze zdroje, u MRS adresy, u CP/M user a atributy);
+ * do FSMZ a na Quick Disk selže s důvodem DND_TOO_LONG_REASON v chybovém modálu.
+ *
  * Při selhání get: žádná změna, err_msg obsahuje popis.
  * Při selhání put: zdroj i cíl beze změny, err_msg obsahuje popis.
  * Při selhání delete při move: cíl už má kopii (MZDSK_RES_OK ohledně
@@ -524,6 +545,7 @@ typedef struct st_DND_IMPORT_ITEM {
     uint8_t cpm_user;               /**< Cílový CP/M user (0-15); pro FSMZ a MRS se nepoužije. */
     uint16_t fstrt;                 /**< MRS surový import: start (load) adresa. */
     uint16_t fexec;                 /**< MRS surový import: exec adresa. */
+    uint8_t cpm_attrs;              /**< CP/M surový import: atributy en_MZDSK_CPM_ATTR po zápisu (0 = žádné). */
 } st_DND_IMPORT_ITEM;
 
 

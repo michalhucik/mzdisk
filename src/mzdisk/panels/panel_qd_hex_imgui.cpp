@@ -29,6 +29,7 @@ extern "C" {
 #include "panels/panel_hexdump.h"
 #include "app_frame.h"
 #include "i18n.h"
+#include "help_keys.h"
 }
 
 #include "ui_helpers.h"
@@ -356,7 +357,7 @@ static void qhx_toolbar ( st_QHX_CTX *c )
     }
     ImGui::SameLine ( 0.0f, rg );
     on = d->find_open;
-    if ( ui_toggle_button_sized ( icons ? "##qd_hex_find_btn" : l_find, ICON_LC_SEARCH, &on, _ ( "Find bytes or text (Ctrl+F)" ), wf, 0.0f ) ) {
+    if ( ui_toggle_button_sized ( icons ? "##qd_hex_find_btn" : l_find, ICON_LC_SEARCH, &on, mzdisk_keys_text ( _ ( "Find bytes or text (Ctrl+F)" ) ), wf, 0.0f ) ) {
         if ( on ) panel_qd_hex_find_show ( d );
         else panel_qd_hex_find_hide ( d );
     }
@@ -389,7 +390,7 @@ static void qhx_toolbar ( st_QHX_CTX *c )
         ImGui::BeginDisabled ( !dirty );
         if ( ui_button_icon ( l_save, ICON_LC_SAVE, UI_BUTTON_PRIMARY, ws ) ) c->save = true;
         ImGui::EndDisabled ();
-        qhx_tip ( _ ( "Save the edited copy to another file (Ctrl+Enter)" ) );
+        qhx_tip ( mzdisk_keys_text ( _ ( "Save the edited copy to another file (Ctrl+Enter)" ) ) );
     }
 
     ImGui::SetCursorScreenPos ( o );

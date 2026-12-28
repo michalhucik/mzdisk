@@ -159,7 +159,10 @@ void panel_create_init ( st_PANEL_CREATE_DATA *data, const st_MZDISK_CONFIG *cfg
     data->error_msg[0] = '\0';
 
     strncpy ( data->filename, "new_disk", sizeof ( data->filename ) - 1 );
-    strncpy ( data->directory, cfg->last_create_dir, sizeof ( data->directory ) - 1 );
+    /* složka: poslední New Disk, jinak poslední Open, jinak náhradní složka dialogů
+       (prázdná by dala cíl "/new_disk.dsk", na macOS z Finderu i dialog v "/") */
+    snprintf ( data->directory, sizeof ( data->directory ), "%s",
+               mzdisk_config_dialog_dir ( cfg, cfg->last_create_dir ) );
 
     /* médium: disketa; nový Quick Disk QDF naformátovaný (design, Výchozí volby) */
     data->medium = PANEL_CREATE_MEDIUM_FLOPPY;

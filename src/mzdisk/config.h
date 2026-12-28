@@ -469,6 +469,40 @@ extern int mzdisk_config_resolve_export_dup ( char *path, int path_size, int dup
 extern int mzdisk_config_export_rename_candidate ( const char *path, char *out, int out_size );
 
 
+/**
+ * @brief Nastaví náhradní složku souborových dialogů (viz mzdisk_config_dialog_dir()).
+ *
+ * Volá ji aplikace jednou při startu s výsledkem mzdisk_paths_dialog_fallback().
+ * Text se zkopíruje (nejvýš MZDISK_CONFIG_PATH_MAX - 1 bajtů) bez koncových
+ * oddělovačů '/' a '\\' (kořen "/" a "C:\\" zůstane); NULL nebo "" náhradní
+ * složku zruší.
+ *
+ * @param dir Složka v UTF-8, nebo NULL.
+ * @pre Jen z vlákna GUI (statický stav modulu bez zámku).
+ */
+extern void mzdisk_config_set_dialog_fallback ( const char *dir );
+
+/**
+ * @brief Složka, ve které začne souborový dialog.
+ *
+ * Pořadí: @p remembered (zapamatovaná složka dialogu, např. `last_get_dir`),
+ * jinak `cfg->last_open_dir`, jinak náhradní složka z
+ * mzdisk_config_set_dialog_fallback(). Přeskočí se složka prázdná, výchozí "."
+ * z mzdisk_config_init() (i "./", ".\\"; znamenala pracovní adresář) a složka,
+ * která neexistuje nebo není adresářem (mzdisk_fs_is_dir()). Dialog, který ještě
+ * nikdo nepoužil, tak začne tam, kde naposled Open, a ne v pracovním adresáři
+ * (na macOS z Finderu "/").
+ *
+ * @param cfg        Konfigurace, nebo NULL (pak jen @p remembered a náhradní složka).
+ * @param remembered Zapamatovaná složka dialogu, nebo NULL / "".
+ * @return Cesta pro FileDialogConfig::path; "" = bez složky (IGFD pak použije
+ *         pracovní adresář jako dřív). Nikdy NULL. Ukazuje do @p cfg, na
+ *         @p remembered nebo do statického stavu modulu.
+ * @note Sahá na souborový systém (stat). Jen z vlákna GUI.
+ */
+extern const char *mzdisk_config_dialog_dir ( const st_MZDISK_CONFIG *cfg, const char *remembered );
+
+
 #ifdef __cplusplus
 }
 #endif

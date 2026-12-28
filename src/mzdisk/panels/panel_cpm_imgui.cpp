@@ -370,7 +370,7 @@ static void cpm_open_get ( st_PANEL_CPM_DATA *data, st_MZDISK_CONFIG *cfg, const
     IGFD::FileDialogConfig config;
     config.countSelectionMax = 1;
     config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-    config.path = cfg->last_get_dir;
+    config.path = mzdisk_config_dialog_dir ( cfg, cfg->last_get_dir );
 
     const int single = panel_dir_single_selected ( &data->dir, data->selected );
     if ( single >= 0 ) {
@@ -399,7 +399,7 @@ static void cpm_open_put ( st_MZDISK_CONFIG *cfg, const st_CPM_DLG_KEYS *keys )
     IGFD::FileDialogConfig config;
     config.countSelectionMax = 0;
     config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-    config.path = cfg->last_put_dir;
+    config.path = mzdisk_config_dialog_dir ( cfg, cfg->last_put_dir );
     mzdisk_places_before_open ();
     ImGuiFileDialog::Instance ()->OpenDialog ( keys->put, _ ( "Import file" ), "((.*))", config );
 }
@@ -416,7 +416,7 @@ static void cpm_open_put_mzf ( st_MZDISK_CONFIG *cfg, const st_CPM_DLG_KEYS *key
     IGFD::FileDialogConfig config;
     config.countSelectionMax = 0;
     config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-    config.path = cfg->last_put_dir;
+    config.path = mzdisk_config_dialog_dir ( cfg, cfg->last_put_dir );
     mzdisk_places_before_open ();
     ImGuiFileDialog::Instance ()->OpenDialog ( keys->put_mzf, _ ( "Import MZF (CPM-IC)" ), ".mzf", config );
 }
@@ -1376,7 +1376,7 @@ static void process_dialogs ( st_PANEL_CPM_DATA *data, st_MZDSK_DISC *disc,
         IGFD::FileDialogConfig config;
         config.countSelectionMax = 1;
         config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
-        config.path = cfg->last_get_dir;
+        config.path = mzdisk_config_dialog_dir ( cfg, cfg->last_get_dir );
         if ( mzf_sel_count == 1 ) {
             config.flags |= ImGuiFileDialogFlags_ConfirmOverwrite;
             for ( int i = 0; i < data->file_count; i++ ) {

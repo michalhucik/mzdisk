@@ -1656,6 +1656,62 @@ static int test_config_bookmark_malformed ( void )
 }
 
 
+/**
+ * @brief Složka, ve které začne souborový dialog: zapamatovaná, jinak složka Open, jinak náhradní.
+ *
+ * Neexistující zapamatovaná složka se přeskočí (odpojený disk, smazaná složka).
+ */
+static int test_config_dialog_dir ( void )
+{
+    char tmp[TEST_TMP_PATH_MAX], a[TEST_TMP_PATH_MAX + 8], b[TEST_TMP_PATH_MAX + 8], gone[TEST_TMP_PATH_MAX + 8];
+    if ( test_make_tmpdir ( tmp, sizeof ( tmp ), "cfgdd" ) == NULL ) TEST_FAIL ( "mkdtemp failed" );
+    snprintf ( a, sizeof ( a ), "%s/a", tmp );
+    snprintf ( b, sizeof ( b ), "%s/b", tmp );
+    snprintf ( gone, sizeof ( gone ), "%s/gone", tmp );
+    TEST_ASSERT_EQ_INT ( mzdisk_fs_mkdir_p ( a ), 0 );
+    TEST_ASSERT_EQ_INT ( mzdisk_fs_mkdir_p ( b ), 0 );
+
+    static st_MZDISK_CONFIG cfg;
+    mzdisk_config_init ( &cfg );
+    mzdisk_config_set_dialog_fallback ( tmp );
+    /* výchozí "." ve všech last_*_dir se nebere jako zapamatovaná složka */
+    TEST_ASSERT_EQ_STR ( cfg.last_get_dir, "." );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, cfg.last_get_dir ), tmp );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, "./" ), tmp );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, NULL ), tmp );
+
+    snprintf ( cfg.last_open_dir, sizeof ( cfg.last_open_dir ), "%s", a );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, cfg.last_get_dir ), a );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, cfg.last_open_dir ), a );
+
+    snprintf ( cfg.last_get_dir, sizeof ( cfg.last_get_dir ), "%s", b );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, cfg.last_get_dir ), b );
+
+    snprintf ( cfg.last_get_dir, sizeof ( cfg.last_get_dir ), "%s", gone );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, cfg.last_get_dir ), a );
+    snprintf ( cfg.last_open_dir, sizeof ( cfg.last_open_dir ), "%s", gone );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, cfg.last_get_dir ), tmp );
+
+    /* koncový oddělovač se ořízne, kořen zůstane */
+    mzdisk_config_set_dialog_fallback ( "/Users/m/Documents/" );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, cfg.last_get_dir ), "/Users/m/Documents" );
+    mzdisk_config_set_dialog_fallback ( "C:\\Users\\m\\" );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, cfg.last_get_dir ), "C:\\Users\\m" );
+    mzdisk_config_set_dialog_fallback ( "C:\\" );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, cfg.last_get_dir ), "C:\\" );
+    mzdisk_config_set_dialog_fallback ( "/" );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, cfg.last_get_dir ), "/" );
+    mzdisk_config_set_dialog_fallback ( NULL );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( &cfg, cfg.last_get_dir ), "" );
+    TEST_ASSERT_EQ_STR ( mzdisk_config_dialog_dir ( NULL, NULL ), "" );
+
+    test_rmdir_utf8 ( a );
+    test_rmdir_utf8 ( b );
+    test_rmdir_utf8 ( tmp );
+    return 0;
+}
+
+
 int main ( void )
 {
     TEST_INIT();
@@ -1713,6 +1769,7 @@ int main ( void )
     RUN_TEST ( test_config_places_missing_keys );
     RUN_TEST ( test_config_overlong_line_skipped );
     RUN_TEST ( test_config_bookmark_malformed );
+    RUN_TEST ( test_config_dialog_dir );
 
     TEST_SUMMARY();
 }

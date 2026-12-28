@@ -793,6 +793,11 @@ replaces an existing file as a whole and asks first; with a larger offset it onl
 
 ### File dialog
 
+A dialog starts in the folder it remembers (separately for Open, Get, Put and Create). A dialog
+you have not used yet starts in the folder of the last Open, and when there is none, in the working
+directory, or in the Documents folder when that is the root of a disk (the application started from
+the Finder on macOS).
+
 The Open Disk, Save As and Raw I/O dialogs and the file pickers in the panels have a places
 list on the left with three groups:
 
@@ -845,7 +850,7 @@ in its title bar.
 ### Keyboard Shortcuts
 
 > **macOS:** shortcuts and clicks use Cmd instead of Ctrl (e.g. Cmd+S, Cmd+click). The menus, the list
-> of shortcuts and this manual still say Ctrl.
+> of shortcuts and the button tips show it as ⌘ (⌘+S, ⌘+click), this manual says Ctrl.
 
 Help > Keyboard Shortcuts... lists the keyboard and mouse shortcuts by group: File and Windows,
 Panels, Directory, Hexdump, Block Map, Geometry, Boot Sector, Quick Disk Track, Quick Disk
@@ -886,8 +891,11 @@ window** every opened disk gets its own window.
 Files are copied between windows by dragging them from one Directory to another (see
 [Directory](#directory)): a plain drop copies, Ctrl+drop moves. More selected files are dragged
 together. Between different filesystems (for example FSMZ to CP/M) the files are converted
-through the MZF format. While a defragmentation is running in one of the two windows, drag and
-drop is refused.
+through the MZF format. A file longer than 65535 bytes does not fit into MZF: between CP/M and MRS
+disks it is therefore copied and moved directly, with the name from the source, from MRS with its
+start and exec address and from CP/M with its attributes. It cannot be stored on an MZ-BASIC disk or
+a Quick Disk, and the error window says so. While a defragmentation is running in one of the two
+windows, drag and drop is refused.
 
 Drag and drop works with Quick Disk images too, in both directions:
 

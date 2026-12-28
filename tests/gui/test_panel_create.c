@@ -1317,6 +1317,32 @@ static int test_create_own_file_unsaved_refused ( void )
 
 /* === Spuštění === */
 
+/** @brief Složka New Disk: bez last_create_dir poslední Open, bez obojího náhradní složka dialogů. */
+static int test_create_init_directory_fallback ( void )
+{
+    char tmpdir[TEST_TMP_PATH_MAX], sub[TEST_TMP_PATH_MAX + 8];
+    if ( test_make_tmpdir ( tmpdir, sizeof ( tmpdir ), "crdir" ) == NULL ) TEST_FAIL ( "mkdtemp failed" );
+    snprintf ( sub, sizeof ( sub ), "%s/open", tmpdir );
+    TEST_ASSERT_EQ_INT ( mzdisk_fs_mkdir_p ( sub ), 0 );
+    static st_MZDISK_CONFIG cfg;
+    static st_PANEL_CREATE_DATA data;
+    mzdisk_config_init ( &cfg );
+    mzdisk_config_set_dialog_fallback ( tmpdir );
+    panel_create_init ( &data, &cfg );
+    TEST_ASSERT_EQ_STR ( data.directory, tmpdir );
+    snprintf ( cfg.last_open_dir, sizeof ( cfg.last_open_dir ), "%s", sub );
+    panel_create_init ( &data, &cfg );
+    TEST_ASSERT_EQ_STR ( data.directory, sub );
+    snprintf ( cfg.last_create_dir, sizeof ( cfg.last_create_dir ), "%s", tmpdir );
+    panel_create_init ( &data, &cfg );
+    TEST_ASSERT_EQ_STR ( data.directory, tmpdir );
+    mzdisk_config_set_dialog_fallback ( NULL );
+    rmdir ( sub );
+    rmdir ( tmpdir );
+    return 0;
+}
+
+
 int main ( void )
 {
     memory_driver_init();
@@ -1363,6 +1389,7 @@ int main ( void )
     RUN_TEST ( test_create_qd_failure_keeps_document );
     RUN_TEST ( test_create_refuses_open_file );
     RUN_TEST ( test_create_own_file_unsaved_refused );
+    RUN_TEST ( test_create_init_directory_fallback );
 
     TEST_SUMMARY();
 }

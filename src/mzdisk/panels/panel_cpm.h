@@ -307,13 +307,18 @@ extern void panel_cpm_mzf_export_init ( st_PANEL_CPM_MZF_EXPORT *opts );
 /**
  * @brief Importuje soubor na CP/M disk (raw binárka).
  *
+ * Délka souboru není omezená tělem MZF: soubor delší než kapacita disku
+ * ((dsm + 1) * block_size) vrátí MZDSK_RES_DISK_FULL bez zápisu, stejně jako
+ * `mzdsk-cpm put`; volné místo hlídá knihovna.
+ *
  * @param disc Otevřený disk.
  * @param dpb Disk Parameter Block.
  * @param input_path Cesta ke vstupnímu souboru.
  * @param cpm_name Jméno CP/M souboru (max 8 znaků).
  * @param cpm_ext Přípona CP/M souboru (max 3 znaky).
  * @param user Číslo uživatele (0-15).
- * @return MZDSK_RES_OK při úspěchu, jinak chybový kód.
+ * @return MZDSK_RES_OK při úspěchu; MZDSK_RES_DSK_ERROR, když soubor nejde otevřít
+ *         nebo přečíst; MZDSK_RES_DISK_FULL podle popisu výše; jinak chyba knihovny.
  */
 extern en_MZDSK_RES panel_cpm_put_file ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *dpb,
                                           const char *input_path,

@@ -165,9 +165,14 @@ en_MZDSK_RES panel_cpm_put_file ( st_MZDSK_DISC *disc, const st_MZDSK_CPM_DPB *d
     long file_size = ftell ( fp );
     fseek ( fp, 0, SEEK_SET );
 
-    if ( file_size < 0 || file_size > 0xFFFF ) {
+    if ( file_size < 0 ) {
         fclose ( fp );
-        return MZDSK_RES_INVALID_PARAM;
+        return MZDSK_RES_DSK_ERROR;
+    }
+    /* mez jako mzdsk-cpm put: nejvýš kapacita disku (dřív 0xFFFF, mez těla MZF) */
+    if ( (unsigned long) file_size > (unsigned long) ( dpb->dsm + 1 ) * dpb->block_size ) {
+        fclose ( fp );
+        return MZDSK_RES_DISK_FULL;
     }
 
     uint8_t *buffer = (uint8_t *) malloc ( (size_t) file_size );

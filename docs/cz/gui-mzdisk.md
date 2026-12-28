@@ -769,6 +769,10 @@ Import se před zápisem zeptá "Toto přepíše sektory na disku. Pokračovat?"
 
 ### Souborový dialog
 
+Dialog začne ve složce, kterou si pamatuje (zvlášť pro Otevřít, Get, Put a Vytvořit). Dialog, který
+jste ještě nepoužili, začne ve složce posledního Otevřít, a když ani ta není, v pracovním adresáři,
+nebo je-li jím kořen disku (aplikace spuštěná z Finderu na macOS), ve složce Dokumenty.
+
 Dialogy Otevřít disk, Uložit jako, Raw I/O a výběr souborů v panelech mají vlevo seznam míst se
 třemi skupinami:
 
@@ -822,7 +826,7 @@ v titulku.
 ### Klávesové zkratky
 
 > **macOS:** místo Ctrl se ve zkratkách i u klikání používá Cmd (např. Cmd+S, Cmd+klik). Nabídky,
-> přehled zkratek i tato příručka přesto uvádějí Ctrl.
+> přehled zkratek a tipy tlačítek ho ukazují jako ⌘ (⌘+S, ⌘+klik), tato příručka uvádí Ctrl.
 
 Nápověda > Klávesové zkratky... vypíše klávesové a myšové zkratky po skupinách: Soubor a okna,
 Panely, Adresář, Hexdump, Mapa bloků, Geometrie, Boot sector, Stopa (Quick Disk), Hexdump (Quick
@@ -861,8 +865,10 @@ každý otevřený disk vlastní okno.
 Soubory se mezi okny kopírují přetažením z jednoho Adresáře do druhého (viz
 oddíl Adresář): prosté puštění kopíruje, Ctrl+puštění přesouvá. Více vybraných souborů se
 přetáhne najednou. Mezi různými souborovými systémy (například FSMZ do CP/M) se soubory
-převádějí přes formát MZF. Když v jednom z obou oken běží defragmentace, drag and drop se
-odmítne.
+převádějí přes formát MZF. Soubor delší než 65535 bajtů se do MZF nevejde: mezi disky CP/M a MRS
+se proto kopíruje i přesouvá přímo, se jménem ze zdroje, z MRS s počáteční a exec adresou a z CP/M
+s atributy. Na disk MZ-BASIC ani na Quick Disk ho uložit nejde, chybové okno to řekne. Když v jednom
+z obou oken běží defragmentace, drag and drop se odmítne.
 
 Drag and drop funguje i s obrazy Quick Disku, oběma směry:
 

@@ -185,6 +185,25 @@ extern int mzdisk_paths_manual ( const char * const *roots, int n_roots, const c
 extern void mzdisk_paths_lang_from_po_header ( const char *hdr, char *out, size_t out_size );
 
 
+/**
+ * @brief Vybere náhradní složku souborových dialogů pro dialog bez zapamatované složky.
+ *
+ * Pracovní adresář, pokud není prázdný a není kořenem svazku ("/", "C:\\", "D:");
+ * jinak složka Dokumenty, jinak domovská složka, jinak prázdný text. Aplikace
+ * spuštěná z Finderu na macOS má pracovní adresář "/", dialog by tam začínal
+ * (hlášení testera 2026-12-28); ze spuštění v terminálu zůstává pracovní adresář
+ * jako dřív. Existenci složek nekontroluje (volající je bere z SDL, které vrací
+ * jen existující).
+ *
+ * @param cwd       Pracovní adresář (UTF-8), nebo NULL.
+ * @param documents Složka Dokumenty (UTF-8), nebo NULL.
+ * @param home      Domovská složka (UTF-8), nebo NULL.
+ * @return Jeden ze vstupních ukazatelů, nebo statický "" (nikdy NULL).
+ * @note Bez vedlejších efektů.
+ */
+extern const char *mzdisk_paths_dialog_fallback ( const char *cwd, const char *documents, const char *home );
+
+
 #ifdef __cplusplus
 }
 #endif

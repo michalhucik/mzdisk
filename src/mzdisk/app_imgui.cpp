@@ -329,6 +329,26 @@ static void app_cwd_display ( char *out, size_t out_size )
 
 
 /**
+ * @brief Nastaví náhradní složku souborových dialogů (mzdisk_config_set_dialog_fallback()).
+ *
+ * Pracovní adresář, není-li kořenem (na macOS z Finderu je "/"), jinak
+ * Dokumenty a domovská složka od SDL (UTF-8, existující), výběr
+ * mzdisk_paths_dialog_fallback(). Dialog bez zapamatované složky pak
+ * nezačne v kořeni disku.
+ *
+ * @note Řetězec SDL_GetCurrentDirectory() se uvolní SDL_free(); řetězce
+ *       SDL_GetUserFolder() vlastní SDL.
+ */
+static void app_dialog_fallback_setup ( void )
+{
+    char *cwd = SDL_GetCurrentDirectory ();
+    mzdisk_config_set_dialog_fallback ( mzdisk_paths_dialog_fallback ( cwd, SDL_GetUserFolder ( SDL_FOLDER_DOCUMENTS ),
+                                                                       SDL_GetUserFolder ( SDL_FOLDER_HOME ) ) );
+    if ( cwd != NULL ) SDL_free ( cwd );
+}
+
+
+/**
  * @brief Zda je cesta absolutní ve smyslu mzdisk_paths_file_uri().
  *
  * Absolutní je cesta s písmenem disku ("C:...") nebo začínající '/' či '\\'.
@@ -957,7 +977,7 @@ static void open_file_dialog ( st_MZDISK_SESSION *owner )
     g_open_dialog_target_id = owner->id;
 
     IGFD::FileDialogConfig config;
-    config.path = g_config.last_open_dir;
+    config.path = mzdisk_config_dialog_dir ( &g_config, g_config.last_open_dir );
     config.countSelectionMax = 1;
     config.flags = ImGuiFileDialogFlags_Modal
                  | ImGuiFileDialogFlags_DontShowHiddenFiles
@@ -1146,7 +1166,7 @@ static void save_as_dialog ( st_MZDISK_SESSION *owner, bool copy = false )
     }
 
     IGFD::FileDialogConfig config;
-    config.path = g_config.last_open_dir;
+    config.path = mzdisk_config_dialog_dir ( &g_config, g_config.last_open_dir );
     config.countSelectionMax = 1;
     config.flags = ImGuiFileDialogFlags_Modal
                  | ImGuiFileDialogFlags_DontShowHiddenFiles
@@ -1652,7 +1672,7 @@ static void render_main_menu ( bool *running, st_MZDISK_SESSION *owner )
 
             /* New Window deaktivovat při dosažení MZDISK_MAX_SESSIONS. */
             bool can_open_new = ( g_session_mgr.count < MZDISK_MAX_SESSIONS );
-            if ( ImGui::MenuItem ( _ ( "New Window" ), "Ctrl+N", false,
+            if ( ImGui::MenuItem ( _ ( "New Window" ), mzdisk_keys_text ( "Ctrl+N" ), false,
                                     can_open_new ) )
                 create_new_window ( owner );
             if ( !can_open_new && ImGui::IsItemHovered () ) {
@@ -1664,7 +1684,7 @@ static void render_main_menu ( bool *running, st_MZDISK_SESSION *owner )
                 open_create_dialog ( owner );
             }
 
-            if ( ImGui::MenuItem ( _ ( "Open Disk..." ), "Ctrl+O", false, owner != nullptr && !busy ) )
+            if ( ImGui::MenuItem ( _ ( "Open Disk..." ), mzdisk_keys_text ( "Ctrl+O" ), false, owner != nullptr && !busy ) )
                 open_file_dialog ( owner );
             busy_item_tooltip ( busy );
 
@@ -1744,11 +1764,11 @@ static void render_main_menu ( bool *running, st_MZDISK_SESSION *owner )
                 ImGui::EndMenu ();
             }
 
-            if ( ImGui::MenuItem ( _ ( "Save" ), "Ctrl+S", false, has_media && owner->is_dirty && !busy ) )
+            if ( ImGui::MenuItem ( _ ( "Save" ), mzdisk_keys_text ( "Ctrl+S" ), false, has_media && owner->is_dirty && !busy ) )
                 save_session_disk ( owner );
             busy_item_tooltip ( busy );
 
-            if ( ImGui::MenuItem ( _ ( "Save As..." ), "Ctrl+Shift+S", false, has_media && !busy ) )
+            if ( ImGui::MenuItem ( _ ( "Save As..." ), mzdisk_keys_text ( "Ctrl+Shift+S" ), false, has_media && !busy ) )
                 save_as_dialog ( owner );
             busy_item_tooltip ( busy );
 
@@ -1760,7 +1780,7 @@ static void render_main_menu ( bool *running, st_MZDISK_SESSION *owner )
             /* Close Disk enabled jen pokud je skutečně médium načtené.
              * Bez média by Close na EMPTY session zavřela okno
              * (riziko ztráty kontextu bez varování). */
-            if ( ImGui::MenuItem ( _ ( "Close Disk" ), "Ctrl+W", false, has_media && !busy ) )
+            if ( ImGui::MenuItem ( _ ( "Close Disk" ), mzdisk_keys_text ( "Ctrl+W" ), false, has_media && !busy ) )
                 close_session_window ( owner );
             busy_item_tooltip ( busy );
 
@@ -1778,10 +1798,10 @@ static void render_main_menu ( bool *running, st_MZDISK_SESSION *owner )
             ImGui::Separator ();
 
             /* Duplicate Process - spustí druhou nezávislou instanci mzdisk. */
-            if ( ImGui::MenuItem ( _ ( "Duplicate Process" ), "Ctrl+Shift+N" ) )
+            if ( ImGui::MenuItem ( _ ( "Duplicate Process" ), mzdisk_keys_text ( "Ctrl+Shift+N" ) ) )
                 spawn_new_window ();
 
-            if ( ImGui::MenuItem ( _ ( "Exit" ), "Ctrl+Q" ) )
+            if ( ImGui::MenuItem ( _ ( "Exit" ), mzdisk_keys_text ( "Ctrl+Q" ) ) )
                 request_exit ( running );
 
             ImGui::EndMenu ();
@@ -1802,7 +1822,7 @@ static void render_main_menu ( bool *running, st_MZDISK_SESSION *owner )
             /* popisek podle média; bez média popisek DSK */
             const char *label = mzdisk_frame_nav_label ( items[i].tab,
                                                          has_media ? media : MZDISK_MEDIA_DSK );
-            if ( ImGui::MenuItem ( _ ( label ), shortcut, items[i].tab == active, enabled ) ) {
+            if ( ImGui::MenuItem ( _ ( label ), mzdisk_keys_text ( shortcut ), items[i].tab == active, enabled ) ) {
                 (void) mzdisk_session_request_tab ( owner, items[i].tab );
             }
         }
@@ -2414,14 +2434,14 @@ static void render_shortcuts_modal ( void )
         UiMonoFontScope mono;
         for ( int g = 0; g < n_groups; g++ ) {
             for ( int i = 0; i < groups[g].count; i++ ) {
-                const float w = ImGui::CalcTextSize ( _ ( groups[g].items[i].keys ) ).x;
+                const float w = ImGui::CalcTextSize ( mzdisk_keys_text ( _ ( groups[g].items[i].keys ) ) ).x;
                 if ( w > keys_w ) keys_w = w;
             }
         }
     }
     for ( int g = 0; g < n_groups; g++ ) {
         for ( int i = 0; i < groups[g].count; i++ ) {
-            const float w = ImGui::CalcTextSize ( _ ( groups[g].items[i].action ) ).x;
+            const float w = ImGui::CalcTextSize ( mzdisk_keys_text ( _ ( groups[g].items[i].action ) ) ).x;
             if ( w > action_w ) action_w = w;
         }
     }
@@ -2456,12 +2476,12 @@ static void render_shortcuts_modal ( void )
                 const ImVec2 row = ImGui::GetCursorScreenPos ();
                 {
                     UiMonoFontScope mono;
-                    ImGui::TextUnformatted ( _ ( groups[g].items[i].keys ) );
+                    ImGui::TextUnformatted ( mzdisk_keys_text ( _ ( groups[g].items[i].keys ) ) );
                 }
                 ImGui::SameLine ();
                 ImGui::SetCursorScreenPos ( ImVec2 ( row.x + keys_w + col_gap, row.y ) );
                 ImGui::PushTextWrapPos ( 0.0f );
-                ImGui::TextUnformatted ( _ ( groups[g].items[i].action ) );
+                ImGui::TextUnformatted ( mzdisk_keys_text ( _ ( groups[g].items[i].action ) ) );
                 ImGui::PopTextWrapPos ();
             }
         }
@@ -2703,12 +2723,12 @@ static void render_toolbar ( st_MZDISK_SESSION *owner )
     ui_toolbar_begin ( "##frame_toolbar" );
 
     if ( ui_toolbar_button ( _ ( "Open" ), ICON_LC_FOLDER_OPEN, owner != NULL && !busy,
-                             busy ? busy_tip : _ ( "Open Disk... (Ctrl+O)" ) ) ) {
+                             busy ? busy_tip : mzdisk_keys_text ( _ ( "Open Disk... (Ctrl+O)" ) ) ) ) {
         open_file_dialog ( owner );
     }
 
     if ( ui_toolbar_button ( _ ( "Save" ), ICON_LC_SAVE, has_media && owner->is_dirty && !busy,
-                             busy ? busy_tip : _ ( "Save (Ctrl+S)" ) ) ) {
+                             busy ? busy_tip : mzdisk_keys_text ( _ ( "Save (Ctrl+S)" ) ) ) ) {
         save_session_disk ( owner );
     }
 
@@ -2731,7 +2751,7 @@ static void render_toolbar ( st_MZDISK_SESSION *owner )
 
     if ( ui_toolbar_icon_button ( "##newwin", ICON_LC_APP_WINDOW, "W",
                                   g_session_mgr.count < MZDISK_MAX_SESSIONS,
-                                  _ ( "New Window (Ctrl+N)" ) ) ) {
+                                  mzdisk_keys_text ( _ ( "New Window (Ctrl+N)" ) ) ) ) {
         create_new_window ( owner );
     }
 
@@ -5310,6 +5330,8 @@ extern "C" int mzdisk_app_run ( int argc, char *argv[] )
     mzdisk_config_init ( &g_config );
     /* kořen zdrojů (písma, logo, vlajky): pracovní adresář, jinak adresář programu */
     mzdisk_paths_resource_root ( SDL_GetBasePath (), g_resource_root, sizeof ( g_resource_root ) );
+    /* souborové dialogy bez zapamatované složky: ne kořen disku (macOS z Finderu) */
+    app_dialog_fallback_setup ();
     if ( shot.enabled ) {
         /* Deterministický snímek: jen výchozí konfigurace, bez čtení
          * mzdisk.ini, bez watch a bez zápisu (viz save_and_mark).

@@ -160,7 +160,7 @@ void mzdisk_file_dialog_open_save ( const std::string &key, const char *title, c
                                     const st_MZDISK_CONFIG *cfg )
 {
     IGFD::FileDialogConfig config;
-    config.path = cfg->last_open_dir;
+    config.path = mzdisk_config_dialog_dir ( cfg, cfg->last_open_dir );
     config.countSelectionMax = 1;
     config.fileName = name;
     config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles

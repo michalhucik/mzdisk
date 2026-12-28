@@ -304,15 +304,18 @@ extern bool dnd_item_name_key ( const st_MZDISK_SESSION *dst, const st_DND_IMPOR
  * Surová položka (DND_IMPORT_RAW_NAMED) jde přes panel_cpm_put_file() nebo
  * panel_mrs_put_file() ze souboru v počítači, ostatní (MZF, i drag and drop
  * s @p imp NULL) přes panel_cpm_put_file_mzf_ex() nebo panel_mrs_put_file_mzf_ex()
- * z dočasného MZF.
+ * z dočasného MZF. Surová položka s nenulovým `cpm_attrs` dostane v cíli CP/M
+ * po zápisu tyto atributy (mzdsk_cpm_set_attributes()).
  *
  * @param dst      Cílová session.
- * @param imp      Položka importu, nebo NULL (drag and drop).
+ * @param imp      Položka importu (i surová položka drag and drop, dnd_raw_prepare()),
+ *                 nebo NULL (drag and drop přes MZF).
  * @param mzf_path Dočasný MZF (u surové položky se nepoužije).
  * @param cpm_user Cílový CP/M user (0-15).
  * @param name     Jméno bez výplně.
  * @param ext      Přípona bez výplně (může být prázdná).
- * @return Výsledek zápisu; MZDSK_RES_INVALID_PARAM pro FSMZ a jiné FS.
+ * @return Výsledek zápisu, u surové položky CP/M s atributy výsledek jejich nastavení
+ *         (soubor pak v cíli je); MZDSK_RES_INVALID_PARAM pro FSMZ a jiné FS.
  * @post Po úspěchu je @p name v evidenci běžící dávky (dnd_batch_note()).
  */
 extern en_MZDSK_RES dnd_put_item_as ( st_MZDISK_SESSION *dst, const st_DND_IMPORT_ITEM *imp, const char *mzf_path,

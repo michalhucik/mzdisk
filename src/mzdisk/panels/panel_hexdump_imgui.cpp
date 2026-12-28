@@ -61,6 +61,7 @@ extern "C" {
 #include "panels/panel_raw_io.h"
 #include "panels/panel_dir.h"
 #include "i18n.h"
+#include "help_keys.h"
 #include "libs/sharpmz_ascii/sharpmz_ascii.h"
 #include "libs/mzglyphs/mzglyphs.h"
 #include "libs/mz_vcode/mz_vcode.h"
@@ -828,10 +829,10 @@ static float tb_edit_actions ( st_PANEL_HEXDUMP_DATA *hd, st_MZDSK_DISC *disc, b
     ImGui::EndDisabled ();
     if ( wr_reason ) {
         char t[256];
-        snprintf ( t, sizeof ( t ), "%s\n%s", _ ( "Write changes to disk (Ctrl+Enter)" ), _ ( wr_reason ) );
+        snprintf ( t, sizeof ( t ), "%s\n%s", mzdisk_keys_text ( _ ( "Write changes to disk (Ctrl+Enter)" ) ), _ ( wr_reason ) );
         hex_tip ( t );
     } else {
-        hex_tip ( _ ( "Write changes to disk (Ctrl+Enter)" ) );
+        hex_tip ( mzdisk_keys_text ( _ ( "Write changes to disk (Ctrl+Enter)" ) ) );
     }
     tb_note ( true );
     if ( wr_pressed && !wr_reason ) do_write ( hd, disc, busy, err, fr );

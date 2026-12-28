@@ -69,6 +69,8 @@ typedef struct st_DND_ASK_STATE {
     int item_count;                                 /**< import: počet položek v `items` */
     bool can_overwrite;                             /**< dotaz smí nabídnout přepsání; false = Quick Disk s víc soubory toho jména */
     int resume_mode;                                /**< režim pro zbytek, když uživatel nezvolí Apply to all (režim, ve kterém se dávka zastavila) */
+    bool pending_is_raw;                            /**< drag and drop: čekající soubor jde surově bez MZF (dnd_raw_prepare()), `pending_tmp` jsou jeho surová data */
+    st_DND_IMPORT_ITEM pending_raw;                 /**< drag and drop: surová položka čekajícího souboru (platí s `pending_is_raw`) */
 } st_DND_ASK_STATE;
 
 static st_DND_ASK_STATE g_dnd_ask = { 0 };
@@ -636,6 +638,88 @@ bool dnd_make_temp_mzf ( char *out_path, size_t path_size )
 }
 
 
+/**
+ * @brief Zjistí, zda je soubor diskety CP/M nebo MRS delší než tělo MZF.
+ * @param s   Session.
+ * @param idx Index souboru ve výpisu panelu (mimo rozsah = false).
+ * @return true = soubor se do MZF nevejde (MZF_MAX_BODY_SIZE); Quick Disk a FSMZ vždy false.
+ */
+static bool dnd_source_too_long ( const st_MZDISK_SESSION *s, int idx )
+{
+    if ( dnd_session_is_qd ( s ) || idx < 0 ) return false;
+    if ( s->detect_result.type == MZDSK_FS_CPM ) {
+        return idx < s->cpm_data.file_count && s->cpm_data.files[idx].size > MZF_MAX_BODY_SIZE;
+    }
+    if ( s->detect_result.type == MZDSK_FS_MRS ) {
+        return idx < s->mrs_data.file_count && s->mrs_data.files[idx].size_bytes > MZF_MAX_BODY_SIZE;
+    }
+    return false;
+}
+
+
+/**
+ * @brief Připraví surový přenos souboru, který se nevejde do MZF, mezi CP/M a MRS.
+ *
+ * Platí jen, když je zdroj i cíl CP/M nebo MRS (ne Quick Disk) a soubor zdroje
+ * je delší než MZF_MAX_BODY_SIZE (dnd_source_too_long()). Pak se data zdroje
+ * zapíšou surově do nového dočasného souboru a @p it popíše surovou položku
+ * importu (DND_IMPORT_RAW_NAMED), kterou zapisují put_item(), dnd_overwrite()
+ * a put_file_renamed() stejně jako Put z počítače:
+ *   - jméno a přípona ze zdroje (MRS bez výplně, nejvýš 8 a 3 znaky),
+ *   - MRS zdroj: adresy fstrt a fexec souboru,
+ *   - CP/M zdroj: atributy R/O, SYS a ARC (`cpm_attrs`, použijí se jen v cíli
+ *     CP/M) a adresy 0100h jako u exportu CP/M do MZF (panel_cpm_mzf_export_init()).
+ * Cílový CP/M user se do položky nedává, volající ho předá zvlášť
+ * (dnd_resolve_cpm_user()).
+ *
+ * @param src Zdrojová session.
+ * @param idx Index souboru ve výpisu zdroje.
+ * @param dst Cílová session.
+ * @param[out] it  Surová položka; `path` je dočasný soubor s daty (při true a OK).
+ * @param[out] res Výsledek přípravy při návratu true: MZDSK_RES_OK, nebo chyba
+ *                 dočasného souboru či čtení zdroje (dočasný soubor je pak smazaný).
+ * @return true = soubor jde surově (výsledek v @p res); false = obvyklá cesta přes MZF,
+ *         @p it a @p res beze změny.
+ * @post Při true a MZDSK_RES_OK musí volající soubor `it->path` smazat.
+ */
+static bool dnd_raw_prepare ( st_MZDISK_SESSION *src, int idx, const st_MZDISK_SESSION *dst,
+                              st_DND_IMPORT_ITEM *it, en_MZDSK_RES *res )
+{
+    if ( dnd_session_is_qd ( dst ) || !dnd_source_too_long ( src, idx ) ) return false;
+    if ( dst->detect_result.type != MZDSK_FS_CPM && dst->detect_result.type != MZDSK_FS_MRS ) return false;
+    memset ( it, 0, sizeof ( *it ) );
+    it->kind = DND_IMPORT_RAW_NAMED;
+    if ( mzdisk_fs_make_temp ( "mzdisk_dnd_", ".bin", it->path, sizeof ( it->path ) ) != 0 ) {
+        it->path[0] = '\0';
+        *res = MZDSK_RES_DSK_ERROR;
+        return true;
+    }
+    if ( src->detect_result.type == MZDSK_FS_CPM ) {
+        const st_MZDSK_CPM_FILE_INFO_EX *f = &src->cpm_data.files[idx];
+        snprintf ( it->name, sizeof ( it->name ), "%.8s", f->filename );
+        snprintf ( it->ext, sizeof ( it->ext ), "%.3s", f->extension );
+        it->fstrt = 0x0100;
+        it->fexec = 0x0100;
+        it->cpm_attrs = (uint8_t) ( ( f->read_only ? MZDSK_CPM_ATTR_READ_ONLY : 0 )
+                                    | ( f->system ? MZDSK_CPM_ATTR_SYSTEM : 0 )
+                                    | ( f->archived ? MZDSK_CPM_ATTR_ARCHIVED : 0 ) );
+        *res = panel_cpm_get_file ( &src->disc, &src->cpm_data.dpb, f, it->path );
+    } else {
+        const st_PANEL_MRS_FILE *f = &src->mrs_data.files[idx];
+        snprintf ( it->name, sizeof ( it->name ), "%.8s", f->name );
+        snprintf ( it->ext, sizeof ( it->ext ), "%.3s", f->ext );
+        it->fstrt = f->start_addr;
+        it->fexec = f->exec_addr;
+        *res = panel_mrs_get_file ( &src->detect_result.mrs_config, f, it->path );
+    }
+    if ( *res != MZDSK_RES_OK ) {
+        remove ( it->path );
+        it->path[0] = '\0';
+    }
+    return true;
+}
+
+
 en_MZDSK_RES dnd_get_to_mzf ( st_MZDISK_SESSION *s, int idx, const char *path )
 {
     if ( dnd_session_is_qd ( s ) ) {
@@ -651,10 +735,18 @@ en_MZDSK_RES dnd_get_to_mzf ( st_MZDISK_SESSION *s, int idx, const char *path )
             return panel_fsmz_get_file ( &s->disc, &s->fsmz_data.files[idx], path );
         case MZDSK_FS_CPM:
             if ( idx < 0 || idx >= s->cpm_data.file_count ) return MZDSK_RES_INVALID_PARAM;
+            if ( dnd_source_too_long ( s, idx ) ) {
+                if ( !g_dnd_qd_reason ) g_dnd_qd_reason = DND_TOO_LONG_REASON;
+                return MZDSK_RES_INVALID_PARAM;
+            }
             return panel_cpm_get_file_mzf ( &s->disc, &s->cpm_data.dpb,
                                              &s->cpm_data.files[idx], path );
         case MZDSK_FS_MRS:
             if ( idx < 0 || idx >= s->mrs_data.file_count ) return MZDSK_RES_INVALID_PARAM;
+            if ( dnd_source_too_long ( s, idx ) ) {
+                if ( !g_dnd_qd_reason ) g_dnd_qd_reason = DND_TOO_LONG_REASON;
+                return MZDSK_RES_INVALID_PARAM;
+            }
             return panel_mrs_get_file_mzf ( &s->detect_result.mrs_config,
                                              &s->mrs_data.files[idx], path );
         default:
@@ -961,6 +1053,10 @@ en_MZDSK_RES dnd_put_item_as ( st_MZDISK_SESSION *dst, const st_DND_IMPORT_ITEM 
     if ( dst->detect_result.type == MZDSK_FS_CPM ) {
         r = raw ? panel_cpm_put_file ( &dst->disc, &dst->cpm_data.dpb, imp->path, name, ext, cpm_user )
                 : panel_cpm_put_file_mzf_ex ( &dst->disc, &dst->cpm_data.dpb, mzf_path, name, ext, cpm_user );
+        if ( r == MZDSK_RES_OK && raw && imp->cpm_attrs != 0 ) {
+            /* atributy souboru CP/M přeneseného surově (drag and drop bez MZF, dnd_raw_prepare()) */
+            r = mzdsk_cpm_set_attributes ( &dst->disc, &dst->cpm_data.dpb, name, ext, cpm_user, imp->cpm_attrs );
+        }
     } else if ( dst->detect_result.type == MZDSK_FS_MRS ) {
         r = raw ? panel_mrs_put_file ( &dst->detect_result.mrs_config, imp->path, name, ext, imp->fstrt, imp->fexec )
                 : panel_mrs_put_file_mzf_ex ( &dst->detect_result.mrs_config, mzf_path, name, ext );
@@ -1460,6 +1556,9 @@ void dnd_conflict_name ( st_MZDISK_SESSION *dst, const char *mzf_path, const st_
  *        pokud FILE_EXISTS a keep_temp_on_conflict.
  * @param[out] out_conflict Buffer pro jméno konfliktního souboru
  *        (ASCII reprezentace). Naplněno při FILE_EXISTS.
+ * @param[out] out_raw Surová položka, když soubor jde bez MZF (dnd_raw_prepare());
+ *        `*out_is_raw` pak true a `out_temp` jsou její surová data.
+ * @param[out] out_is_raw true = soubor jde surově bez MZF.
  */
 static en_MZDSK_RES dnd_try_raw_transfer (
     st_MZDISK_SESSION *src, int src_index,
@@ -1468,8 +1567,29 @@ static en_MZDSK_RES dnd_try_raw_transfer (
     int target_cpm_user,
     char *out_temp, size_t out_temp_size,
     char *out_conflict, size_t out_conflict_size,
+    st_DND_IMPORT_ITEM *out_raw, bool *out_is_raw,
     char *err_msg, size_t err_msg_size )
 {
+    *out_is_raw = false;
+    en_MZDSK_RES pr = MZDSK_RES_OK;
+    if ( dnd_raw_prepare ( src, src_index, dst, out_raw, &pr ) ) {
+        if ( pr != MZDSK_RES_OK ) {
+            if ( err_msg ) snprintf ( err_msg, err_msg_size, "Get failed: %s", mzdsk_get_error ( pr ) );
+            return pr;
+        }
+        *out_is_raw = true;
+        uint8_t user = dnd_resolve_cpm_user ( target_cpm_user, src, src_index );
+        en_MZDSK_RES r = put_item ( dst, out_raw, out_raw->path, user );
+        if ( r == MZDSK_RES_FILE_EXISTS && keep_temp_on_conflict ) {
+            if ( out_temp && out_temp_size > 0 ) snprintf ( out_temp, out_temp_size, "%s", out_raw->path );
+            if ( out_conflict && out_conflict_size > 0 ) {
+                dnd_conflict_name ( dst, out_raw->path, out_raw, out_conflict, out_conflict_size );
+            }
+            return r;
+        }
+        remove ( out_raw->path );
+        return r;
+    }
     char tmp_path[512];
     if ( !dnd_make_temp_mzf ( tmp_path, sizeof ( tmp_path ) ) ) {
         if ( err_msg ) snprintf ( err_msg, err_msg_size, "Failed to create temp file" );
@@ -1519,28 +1639,38 @@ en_MZDSK_RES dnd_transfer_file (
     /* přesun s Quick Diskem jde plánem (dnd_plan.h), tady je vždy kopie */
     if ( dnd_session_is_qd ( src ) || dnd_session_is_qd ( dst ) ) is_move = false;
 
-    /* Vytvoř temp MZF */
+    /* Soubor delší než MZF mezi CP/M a MRS: surová data místo MZF (dnd_raw_prepare()),
+       dál stejné cesty jako surová položka importu. */
+    st_DND_IMPORT_ITEM raw;
+    const st_DND_IMPORT_ITEM *imp = NULL;
     char tmp_path[512];
-    if ( !dnd_make_temp_mzf ( tmp_path, sizeof ( tmp_path ) ) ) {
+    en_MZDSK_RES r = MZDSK_RES_OK;
+    if ( dnd_raw_prepare ( src, src_index, dst, &raw, &r ) ) {
+        if ( r == MZDSK_RES_OK ) {
+            imp = &raw;
+            snprintf ( tmp_path, sizeof ( tmp_path ), "%s", raw.path );
+        }
+    } else if ( !dnd_make_temp_mzf ( tmp_path, sizeof ( tmp_path ) ) ) {
         if ( err_msg ) snprintf ( err_msg, err_msg_size,
                                   "Failed to create temporary file" );
         return MZDSK_RES_DSK_ERROR;
+    } else {
+        /* Get ze zdroje do temp MZF */
+        r = dnd_get_to_mzf ( src, src_index, tmp_path );
+        if ( r != MZDSK_RES_OK ) remove ( tmp_path );
     }
-
-    /* Get ze zdroje do temp MZF */
-    en_MZDSK_RES r = dnd_get_to_mzf ( src, src_index, tmp_path );
     if ( r != MZDSK_RES_OK ) {
         if ( err_msg ) snprintf ( err_msg, err_msg_size,
                                   "Get from source failed: %s",
                                   mzdsk_get_error ( r ) );
-        remove ( tmp_path );
         return r;
     }
 
     uint8_t resolved_user = dnd_resolve_cpm_user ( target_cpm_user, src, src_index );
 
     /* Put z temp MZF do cíle. Při FILE_EXISTS aplikuj dup_mode politiku. */
-    r = dnd_put_first ( src, src_index, dst, tmp_path, resolved_user );
+    r = imp ? put_item ( dst, imp, tmp_path, resolved_user )
+            : dnd_put_first ( src, src_index, dst, tmp_path, resolved_user );
     if ( r == MZDSK_RES_FILE_EXISTS ) {
         if ( dup_mode == MZDSK_EXPORT_DUP_SKIP ) {
             /* Skip: neuloží se, ale není to chyba - vrátíme OK s msg. */
@@ -1557,7 +1687,7 @@ en_MZDSK_RES dnd_transfer_file (
              * nenalezený soubor, chyba zálohy nebo mazání) nebo zápis stále hlásí FILE_EXISTS,
              * padá na RENAME níže. */
             bool put_tried = false;
-            en_MZDSK_RES over = dnd_overwrite ( src, src_index, dst, tmp_path, resolved_user, NULL, &put_tried );
+            en_MZDSK_RES over = dnd_overwrite ( src, src_index, dst, tmp_path, resolved_user, imp, &put_tried );
             if ( over == MZDSK_RES_OK ) {
                 r = MZDSK_RES_OK;
             } else if ( put_tried && over != MZDSK_RES_FILE_EXISTS ) {
@@ -1571,7 +1701,8 @@ en_MZDSK_RES dnd_transfer_file (
     }
     if ( r == MZDSK_RES_FILE_EXISTS ) {
         /* RENAME, ASK nebo OVERWRITE fallback: první volné jméno s ~1 .. ~99 (Quick Disk "jméno~N"). */
-        r = dnd_put_renamed ( src, src_index, dst, tmp_path, resolved_user );
+        r = imp ? put_file_renamed ( dst, tmp_path, resolved_user, imp )
+                : dnd_put_renamed ( src, src_index, dst, tmp_path, resolved_user );
         if ( r != MZDSK_RES_OK ) {
             if ( err_msg ) snprintf ( err_msg, err_msg_size,
                                       "Put failed after rename attempts: %s",
@@ -1738,11 +1869,14 @@ static en_MZDSK_RES dnd_run_iteration (
             /* ASK mode (a Overwrite na Quick Disk): zkusit raw transfer, při konfliktu suspendnout. */
             char tmp_path[512] = {0};
             char conflict[128] = {0};
+            st_DND_IMPORT_ITEM raw;
+            bool is_raw = false;
             r = dnd_try_raw_transfer (
                 src, idx, dst, true,
                 target_cpm_user,
                 tmp_path, sizeof ( tmp_path ),
                 conflict, sizeof ( conflict ),
+                &raw, &is_raw,
                 local_err, sizeof ( local_err ) );
 
             const bool ambiguous = r == MZDSK_RES_FILE_EXISTS && dnd_overwrite_ambiguous ( dst, tmp_path );
@@ -1771,6 +1905,8 @@ static en_MZDSK_RES dnd_run_iteration (
                 g_dnd_ask.pending_src_index = idx;
                 g_dnd_ask.can_overwrite = !ambiguous;
                 g_dnd_ask.resume_mode = dup_mode;
+                g_dnd_ask.pending_is_raw = is_raw;
+                if ( is_raw ) g_dnd_ask.pending_raw = raw;
                 if ( err_msg ) snprintf ( err_msg, err_msg_size,
                                           "Awaiting user choice for '%s'", conflict );
                 return MZDSK_RES_OK;  /* odloženo, dialog to pokračuje */
@@ -2180,6 +2316,9 @@ static void dnd_apply_ask_choice ( int applied_mode, bool apply_all )
     const char *first_reason = g_dnd_ask.first_reason;
     const int src_index = g_dnd_ask.pending_src_index;
     const int resume_mode = g_dnd_ask.resume_mode;
+    const bool pending_is_raw = g_dnd_ask.pending_is_raw;
+    const st_DND_IMPORT_ITEM pending_raw = g_dnd_ask.pending_raw;
+    const st_DND_IMPORT_ITEM *imp = pending_is_raw ? &pending_raw : NULL;
     char tmp[sizeof ( g_dnd_ask.pending_tmp )];
     snprintf ( tmp, sizeof ( tmp ), "%s", g_dnd_ask.pending_tmp );
     memset ( &g_dnd_ask, 0, sizeof ( g_dnd_ask ) );
@@ -2211,7 +2350,7 @@ static void dnd_apply_ask_choice ( int applied_mode, bool apply_all )
     } else if ( applied_mode == MZDSK_EXPORT_DUP_OVERWRITE ) {
         /* při neúspěchu se cíl vrátí do původního stavu (bug 2026-12-14-002) */
         bool put_tried = false;
-        en_MZDSK_RES o = dnd_overwrite ( src, src_index, dst, tmp, ask_user, NULL, &put_tried );
+        en_MZDSK_RES o = dnd_overwrite ( src, src_index, dst, tmp, ask_user, imp, &put_tried );
         if ( !put_tried && o == MZDSK_RES_FILE_EXISTS ) {
             /* FS bez OVERWRITE, soubor zapsaný touto dávkou nebo víc souborů toho
                jména na Quick Disku - fallback na RENAME. */
@@ -2221,7 +2360,8 @@ static void dnd_apply_ask_choice ( int applied_mode, bool apply_all )
         }
     }
     if ( applied_mode == MZDSK_EXPORT_DUP_RENAME && r == MZDSK_RES_FILE_EXISTS ) {
-        r = dnd_put_renamed ( src, src_index, dst, tmp, ask_user );
+        r = imp ? put_file_renamed ( dst, tmp, ask_user, imp )
+                : dnd_put_renamed ( src, src_index, dst, tmp, ask_user );
     }
 
     if ( r == MZDSK_RES_OK ) {

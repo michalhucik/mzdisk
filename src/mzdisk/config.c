@@ -643,3 +643,41 @@ int mzdisk_config_resolve_export_dup ( char *path, int path_size, int dup_mode )
             return 0;
     }
 }
+
+
+/** @brief Náhradní složka souborových dialogů (mzdisk_config_set_dialog_fallback()); "" = žádná. */
+static char s_dialog_fallback[MZDISK_CONFIG_PATH_MAX];
+
+
+void mzdisk_config_set_dialog_fallback ( const char *dir )
+{
+    snprintf ( s_dialog_fallback, sizeof ( s_dialog_fallback ), "%s", dir ? dir : "" );
+    /* koncový oddělovač pryč (SDL ho dává), ať cíl New Disk není "...\\/new_disk.dsk"; kořen zůstane */
+    size_t n = strlen ( s_dialog_fallback );
+    while ( n > 1 && ( s_dialog_fallback[n - 1] == '/' || s_dialog_fallback[n - 1] == '\\' )
+            && !( n == 3 && s_dialog_fallback[1] == ':' ) ) {
+        s_dialog_fallback[--n] = '\0';
+    }
+}
+
+
+/**
+ * @brief Je složka zapamatovaná: neprázdná, ne výchozí "." z mzdisk_config_init() a existuje.
+ * @param dir Složka, nebo NULL.
+ * @return true = použitelná složka dialogu.
+ */
+static bool config_dir_remembered ( const char *dir )
+{
+    if ( !dir || dir[0] == '\0' ) return false;
+    /* "." je výchozí hodnota, ne volba uživatele: znamenala pracovní adresář ("/" z Finderu) */
+    if ( dir[0] == '.' && ( dir[1] == '\0' || ( ( dir[1] == '/' || dir[1] == '\\' ) && dir[2] == '\0' ) ) ) return false;
+    return mzdisk_fs_is_dir ( dir );
+}
+
+
+const char *mzdisk_config_dialog_dir ( const st_MZDISK_CONFIG *cfg, const char *remembered )
+{
+    if ( config_dir_remembered ( remembered ) ) return remembered;
+    if ( cfg && config_dir_remembered ( cfg->last_open_dir ) ) return cfg->last_open_dir;
+    return s_dialog_fallback;
+}

@@ -450,7 +450,7 @@ extern "C" void panel_raw_io_render ( st_PANEL_RAW_IO_DATA *data, st_MZDSK_DISC 
 
     if ( browse ) {
         IGFD::FileDialogConfig igfd_cfg;
-        igfd_cfg.path = is_get ? cfg->last_get_dir : cfg->last_put_dir;
+        igfd_cfg.path = mzdisk_config_dialog_dir ( cfg, is_get ? cfg->last_get_dir : cfg->last_put_dir );
         igfd_cfg.countSelectionMax = 1;
         igfd_cfg.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles;
         if ( is_get ) igfd_cfg.flags |= ImGuiFileDialogFlags_ConfirmOverwrite;

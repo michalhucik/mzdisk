@@ -227,9 +227,12 @@ extern const st_PANEL_CREATE_PREDEF* panel_create_get_presets ( void );
  * z presetu a nastaví výchozí jméno souboru. Médium je disketa
  * (PANEL_CREATE_MEDIUM_FLOPPY); volby Quick Disku jsou QDF a naformátovaný
  * obraz (qd_blank false), platí po přepnutí panel_create_set_medium().
+ * Složka je mzdisk_config_dialog_dir() nad `last_create_dir`: existující
+ * složka posledního New Disk, jinak poslední Open, jinak náhradní složka
+ * dialogů (může být prázdná).
  *
  * @param data Ukazatel na datový model Create okna. Nesmí být NULL.
- * @param cfg Ukazatel na konfiguraci (pro last_create_dir). Nesmí být NULL.
+ * @param cfg Ukazatel na konfiguraci (pro last_create_dir a last_open_dir). Nesmí být NULL.
  *
  * @pre data != NULL, cfg != NULL.
  * @post data je kompletně inicializovaný a připravený k zobrazení.

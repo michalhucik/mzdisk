@@ -243,3 +243,25 @@ int mzdisk_paths_file_uri ( const char *path, char *out, size_t out_size )
     out[pos] = '\0';
     return 0;
 }
+
+
+/**
+ * @brief Je cesta kořenem svazku ("/", "//", "\\", "C:", "C:\\", "C:/")?
+ * @param p Cesta (neprázdná).
+ * @return true = kořen.
+ */
+static bool paths_is_root ( const char *p )
+{
+    if ( ( ( p[0] >= 'A' && p[0] <= 'Z' ) || ( p[0] >= 'a' && p[0] <= 'z' ) ) && p[1] == ':' ) p += 2;
+    while ( *p == '/' || *p == '\\' ) p++;
+    return *p == '\0';
+}
+
+
+const char *mzdisk_paths_dialog_fallback ( const char *cwd, const char *documents, const char *home )
+{
+    if ( cwd && cwd[0] != '\0' && !paths_is_root ( cwd ) ) return cwd;
+    if ( documents && documents[0] != '\0' ) return documents;
+    if ( home && home[0] != '\0' ) return home;
+    return "";
+}

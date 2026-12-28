@@ -281,9 +281,15 @@ en_MZDSK_RES panel_mrs_put_file ( st_FSMRS_CONFIG *config, const char *input_pat
     long file_size = ftell ( fp );
     fseek ( fp, 0, SEEK_SET );
 
-    if ( file_size < 0 || file_size > 0xFFFF ) {
+    if ( file_size < 0 ) {
         fclose ( fp );
-        return MZDSK_RES_INVALID_PARAM;
+        return MZDSK_RES_DSK_ERROR;
+    }
+    /* mez délky souboru MRS (bsize je 16bitový počet bloků), dřív 0xFFFF jako tělo MZF;
+       místo na disku hlídá fsmrs_write_file() */
+    if ( (unsigned long) file_size > 0xFFFFul * FSMRS_SECTOR_SIZE ) {
+        fclose ( fp );
+        return MZDSK_RES_DISK_FULL;
     }
 
     uint8_t *buffer = NULL;

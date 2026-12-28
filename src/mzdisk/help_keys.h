@@ -8,8 +8,15 @@
  * (odkazy u jednotlivých skupin v help_keys.c), ne z paměti. Při změně
  * obsluhy kláves je proto nutné upravit i tabulku.
  *
+ * Na macOS ImGui (io.ConfigMacOSXBehaviors) hlásí klávesu Cmd jako Ctrl, takže
+ * zkratky "Ctrl+..." se tam mačkají s Cmd. Texty zkratek proto rám kreslí přes
+ * mzdisk_keys_text(), která na macOS "Ctrl+" nahradí "⌘+" (nabídky, modál
+ * zkratek, tipy). Msgid a překlady zůstávají s "Ctrl".
+ *
  * Testy: tests/gui/test_help_keys.c (binárka test_gui_help_keys).
  */
+
+#include <stddef.h>
 
 #ifndef MZDISK_HELP_KEYS_H
 #define MZDISK_HELP_KEYS_H
@@ -56,6 +63,35 @@ typedef struct st_MZDISK_HELP_KEY_GROUP {
  * @note Bez vedlejších efektů, bezpečné z libovolného vlákna.
  */
 extern int mzdisk_help_key_groups ( const st_MZDISK_HELP_KEY_GROUP **out );
+
+/**
+ * @brief Převede text zkratky na tvar pro macOS: každé "Ctrl+" na "⌘+" (U+2318).
+ *
+ * Nahrazuje se jen "Ctrl+" na začátku textu nebo za znakem, který není písmeno ASCII
+ * (tedy ne "XCtrl+"); samotné "Ctrl" bez "+" zůstane. Převod nezávisí na platformě,
+ * takže jde testovat všude; volí ho mzdisk_keys_text().
+ *
+ * @param in       Vstup v UTF-8 (přeložený text); NULL = prázdný text.
+ * @param[out] out Výstup zakončený '\0'; smí být NULL, když @p out_size je 0.
+ * @param out_size Velikost @p out v bajtech.
+ * @return Délka celého výsledku v bajtech bez '\0' (jako snprintf()). Je-li
+ *         větší nebo rovna @p out_size, výstup je zkrácený na celé znaky UTF-8.
+ * @note Bez vedlejších efektů, bezpečné z libovolného vlákna.
+ */
+extern size_t mzdisk_keys_mac ( const char *in, char *out, size_t out_size );
+
+/**
+ * @brief Text zkratky pro platformu, na které program běží.
+ *
+ * Na macOS vrátí výsledek mzdisk_keys_mac() v jednom z 8 statických bufferů po 256 B,
+ * které se střídají (8 textů platí současně, delší text se zkrátí); jinde vrátí @p text
+ * beze změny.
+ *
+ * @param text Přeložený text (výsledek _()), nebo NULL.
+ * @return Text k zobrazení; NULL pro NULL. Na macOS platí do 8. dalšího volání.
+ * @pre Jen z vlákna GUI (statické buffery bez zámku).
+ */
+extern const char *mzdisk_keys_text ( const char *text );
 
 #ifdef __cplusplus
 }

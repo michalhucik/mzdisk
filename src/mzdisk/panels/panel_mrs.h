@@ -251,13 +251,19 @@ extern void panel_mrs_pad_name83 ( const char *name, const char *ext,
  * ani zkracování - neplatné jméno může způsobit chybu v knihovně
  * `fsmrs_write_file`.
  *
+ * Délka souboru není omezená tělem MZF (65535 B) jako dřív: mez je
+ * 0xFFFF bloků po FSMRS_SECTOR_SIZE (16bitový počet bloků v adresáři),
+ * delší soubor vrátí MZDSK_RES_DISK_FULL bez zápisu; volné místo hlídá
+ * `fsmrs_write_file`. Stejně jako `mzdsk-mrs put`, který mez nemá.
+ *
  * @param config MRS konfigurace.
  * @param input_path Cesta ke vstupnímu souboru.
  * @param name Jméno souboru bez paddingu (1-8 znaků + NUL). Nesmí být NULL.
  * @param ext Přípona bez paddingu (0-3 znaky + NUL), nebo NULL pro prázdnou.
  * @param fstrt Start adresa (load address) pro MZF metadata.
  * @param fexec Exec adresa pro MZF metadata.
- * @return MZDSK_RES_OK při úspěchu, jinak chybový kód.
+ * @return MZDSK_RES_OK při úspěchu; MZDSK_RES_DSK_ERROR, když soubor nejde otevřít
+ *         nebo přečíst; MZDSK_RES_DISK_FULL podle popisu výše; jinak chyba knihovny.
  */
 extern en_MZDSK_RES panel_mrs_put_file ( st_FSMRS_CONFIG *config, const char *input_path,
                                           const char *name, const char *ext,

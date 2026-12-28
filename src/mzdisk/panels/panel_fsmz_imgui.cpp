@@ -323,7 +323,7 @@ static void fsmz_open_get ( st_PANEL_FSMZ_DATA *data, st_MZDISK_CONFIG *cfg, con
     config.countSelectionMax = 1;
     config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles
                    | ImGuiFileDialogFlags_CaseInsensitiveExtentionFiltering;
-    config.path = cfg->last_get_dir;
+    config.path = mzdisk_config_dialog_dir ( cfg, cfg->last_get_dir );
 
     const int single = panel_dir_single_selected ( &data->dir, data->selected );
     if ( single >= 0 ) {
@@ -353,7 +353,7 @@ static void fsmz_open_put ( st_MZDISK_CONFIG *cfg, const st_FSMZ_DLG_KEYS *keys 
     config.countSelectionMax = 0;
     config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles
                    | ImGuiFileDialogFlags_CaseInsensitiveExtentionFiltering;
-    config.path = cfg->last_put_dir;
+    config.path = mzdisk_config_dialog_dir ( cfg, cfg->last_put_dir );
     mzdisk_places_before_open ();
     ImGuiFileDialog::Instance ()->OpenDialog ( keys->put, _ ( "Import MZF File" ), ".mzf", config );
 }

@@ -250,7 +250,7 @@ static void qd_open_get ( st_QD_CTX *c )
     config.countSelectionMax = 1;
     config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles
                    | ImGuiFileDialogFlags_CaseInsensitiveExtentionFiltering;
-    config.path = c->cfg->last_get_dir;
+    config.path = mzdisk_config_dialog_dir ( c->cfg, c->cfg->last_get_dir );
     const int single = panel_dir_single_selected ( &c->d->dir, c->d->selected );
     mzdisk_places_before_open ();
     if ( single >= 0 ) {
@@ -276,7 +276,7 @@ static void qd_open_put ( st_QD_CTX *c )
     config.countSelectionMax = 0;
     config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles
                    | ImGuiFileDialogFlags_CaseInsensitiveExtentionFiltering;
-    config.path = c->cfg->last_put_dir;
+    config.path = mzdisk_config_dialog_dir ( c->cfg, c->cfg->last_put_dir );
     mzdisk_places_before_open ();
     ImGuiFileDialog::Instance ()->OpenDialog ( c->keys.put, _ ( "Import MZF File" ), ".mzf", config );
 }
@@ -295,7 +295,7 @@ static void qd_open_source ( st_QD_CTX *c, const char *key, const char *title, c
     config.countSelectionMax = 1;
     config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles
                    | ImGuiFileDialogFlags_CaseInsensitiveExtentionFiltering;
-    config.path = c->cfg->last_put_dir;
+    config.path = mzdisk_config_dialog_dir ( c->cfg, c->cfg->last_put_dir );
     mzdisk_places_before_open ();
     ImGuiFileDialog::Instance ()->OpenDialog ( key, title, filter, config );
 }
@@ -313,7 +313,7 @@ static void qd_open_export_mzt ( st_QD_CTX *c )
     config.countSelectionMax = 1;
     config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_DontShowHiddenFiles
                    | ImGuiFileDialogFlags_CaseInsensitiveExtentionFiltering | ImGuiFileDialogFlags_ConfirmOverwrite;
-    config.path = c->cfg->last_get_dir;
+    config.path = mzdisk_config_dialog_dir ( c->cfg, c->cfg->last_get_dir );
     config.fileName = name;
     mzdisk_places_before_open ();
     ImGuiFileDialog::Instance ()->OpenDialog ( c->keys.mzt_out, _ ( "Export to MZT" ), ".mzt", config );
