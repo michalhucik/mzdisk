@@ -1,5 +1,59 @@
 # Changelog
 
+## 2026-12-28
+
+### GUI fixes from the first macOS feedback, licences in the packages
+
+A bugfix release. Only the GUI changes. The CLI tools are the same as
+in 0.9.0, only their package is new (it now contains the licence). Some
+of the fixes were already in the replacement GUI 0.9.0 builds `-r2` and
+`-r3`.
+
+**GUI**
+
+- **Dragging a file longer than 64 KB** between CP/M and MRS disks used
+  to fail with "Invalid parameter". Such a file is now transferred
+  directly, with its name, CP/M attributes and MRS addresses. It does
+  not fit on FSMZ or Quick Disk, and the error window says so. Put from
+  the computer to CP/M and MRS accepts files over 64 KB.
+- **macOS:** menus, the shortcut overview and button tips show ⌘
+  instead of Ctrl. File dialogs no longer start in "/" when the program
+  is launched from Finder, but in Documents (or the last used folder).
+- **macOS:** sharp text on Retina displays. A new disk window is a
+  separate window of the same size as the main one right away, and the
+  FSMZ and MRS directories in it show file names.
+- Starting in the folder of another program with its own
+  `ui_resources/` (such as the emulator) no longer shows a window
+  without the logo and fonts: resources are looked up next to the
+  program first.
+- A minimised main window no longer stops the windows of other disks.
+- File dialog: a folder with a file named with `%s` no longer crashes
+  the program; Shift selection and Ctrl+A fixed.
+- An incompletely written settings file (full disk) no longer replaces
+  the existing one.
+- Linux and macOS: a second launch hands over a long list of files even
+  on a slow machine.
+- New option `mzdisk --version` prints the version and exits without a
+  window.
+
+**Packages**
+
+- The GUI package, `mzdisk.app` and the CLI package contain the
+  project's `LICENSE`. The GUI also has a `licenses/` folder with the
+  licences of the embedded code, fonts, images and every bundled
+  library.
+- `make help` lists the build targets, `make clean` removes everything
+  the build produces (it keeps the zips in `portable/`).
+
+**Release:**
+
+- **mzdisk GUI v0.9.1**
+- **mzdisk CLI v0.9.1** (tools unchanged from 0.9.0)
+
+**Versions changed in this release:**
+
+No tool or library versions changed.
+
 ## 2026-12-18
 
 ### Quick Disk, a new user interface and safer file handling

@@ -1,6 +1,6 @@
 # mzdisk - Příručka GUI
 
-Verze aplikace: 0.9.0. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
+Verze aplikace: 0.9.1. Součást projektu [mzdisk](https://github.com/michalhucik/mzdisk/).
 
 > **Upozornění:** Vždy pracujte s kopií DSK obrazu, ne s originálem.
 > Autor projektu neposkytuje žádné záruky a neodpovídá za ztráty ani
@@ -58,7 +58,7 @@ v tomto okně, při shodě jmen se mzdisk zeptá. Jinde MZF otevřít nejde.
 | Volba | Popis |
 |-------|-------|
 | `--new-process` | Spustí samostatný program i tehdy, když už mzdisk běží. |
-| `--version` | Jen vypíše verzi (`mzdisk 0.9.0`) a skončí, okno neotevře. Platí, jen když je jediným parametrem. |
+| `--version` | Jen vypíše verzi (`mzdisk 0.9.1`) a skončí, okno neotevře. Platí, jen když je jediným parametrem. |
 | `--` | Konec voleb: vše za ním jsou soubory, i když začínají pomlčkou. |
 | `--console` | Jen Windows: otevře konzolové okno pro diagnostický výstup (chyby a varování jdou na stderr). |
 | `--ui-dpi-scale X` | Nastaví měřítko displeje 0.5 až 4.0 místo hodnoty, kterou hlásí monitor. Měřítko UI z Nastavení se uplatní navíc. |

@@ -1,5 +1,54 @@
 # Changelog
 
+## 2026-12-28
+
+### Opravy GUI z prvních ohlasů z macOS, licence v balících
+
+Opravné vydání. Mění se jen GUI, nástroje CLI jsou stejné jako v 0.9.0
+a nové jsou jen v balíku (přibyla licence). Část oprav už obsahovala
+náhradní sestavení GUI 0.9.0 `-r2` a `-r3`.
+
+**GUI**
+
+- **Přetažení souboru delšího než 64 KB** mezi disketami CP/M a MRS
+  dřív skončilo chybou "Invalid parameter". Takový soubor se teď
+  přenese přímo, se jménem, atributy CP/M a adresami MRS. Na FSMZ
+  a Quick Disk se nevejde, chybové okno to řekne. Put souboru
+  z počítače na CP/M a MRS přijme i soubory nad 64 KB.
+- **macOS:** nabídky, přehled zkratek a tipy tlačítek ukazují ⌘ místo
+  Ctrl. Souborové dialogy po spuštění z Finderu nezačínají v "/", ale
+  ve složce Dokumenty (nebo v naposledy použité složce).
+- **macOS:** ostrý text na Retině. Nové okno disku je hned samostatné
+  okno stejné velikosti jako hlavní a adresáře FSMZ a MRS v něm
+  ukazují jména souborů.
+- Spuštění ve složce jiného programu s vlastní `ui_resources/` (např.
+  emulátoru) už neukáže okno bez loga a písem: zdroje se hledají
+  nejdřív vedle programu.
+- Minimalizované hlavní okno nezastaví okna ostatních disků.
+- Souborový dialog: složka se souborem, který má ve jméně `%s`, už
+  program neshodí; opravený výběr se Shift a Ctrl+A.
+- Neúplně zapsaný soubor nastavení (plný disk) nenahradí dosavadní.
+- Linux a macOS: druhé spuštění předá dlouhý seznam souborů i na
+  pomalém stroji.
+- Nová volba `mzdisk --version` vypíše verzi a skončí bez okna.
+
+**Balíky**
+
+- Balík GUI, `mzdisk.app` i balík CLI obsahují `LICENSE` projektu. GUI
+  navíc složku `licenses/` s licencemi vloženého kódu, písem, obrázků
+  a každé přibalené knihovny.
+- `make help` vypíše cíle sestavení, `make clean` uklidí vše, co build
+  vyrábí (zipy v `portable/` nechá).
+
+**Release:**
+
+- **mzdisk GUI v0.9.1**
+- **mzdisk CLI v0.9.1** (nástroje beze změny proti 0.9.0)
+
+**Změněné verze v tomto release:**
+
+Verze nástrojů ani knihoven se nezměnily.
+
 ## 2026-12-18
 
 ### Quick Disk, nové uživatelské rozhraní a bezpečnější práce se soubory

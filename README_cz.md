@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/cz/Changelog.md"><img src="https://img.shields.io/badge/GUI%20ver.-0.9.0-brightgreen" alt="GUI 0.9.0"></a>
-  <a href="docs/cz/Changelog.md"><img src="https://img.shields.io/badge/CLI%20ver.-0.9.0-brightgreen" alt="CLI 0.9.0"></a>
+  <a href="docs/cz/Changelog.md"><img src="https://img.shields.io/badge/GUI%20ver.-0.9.1-brightgreen" alt="GUI 0.9.1"></a>
+  <a href="docs/cz/Changelog.md"><img src="https://img.shields.io/badge/CLI%20ver.-0.9.1-brightgreen" alt="CLI 0.9.1"></a>
   <a href="https://github.com/michalhucik/mzdisk/actions/workflows/ci.yml"><img src="https://github.com/michalhucik/mzdisk/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <img src="https://img.shields.io/badge/licence-GPLv3-blue" alt="GPLv3">
   <img src="https://img.shields.io/badge/platformy-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey" alt="platformy">
