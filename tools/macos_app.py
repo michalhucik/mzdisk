@@ -72,7 +72,9 @@ Opening files
 -------------
 Drop a DSK, QDF or MZQ image onto the window or onto the icon in Finder or
 the Dock, or use Open With. If all windows already show a disk, the image
-opens in a new one. In shortcuts use Cmd wherever the menus say Ctrl.
+opens in a new one.
+
+Keyboard shortcuts use Cmd. The user manual writes them with Ctrl.
 
 Licenses
 --------

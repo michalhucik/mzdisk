@@ -328,6 +328,10 @@ static void app_cwd_display ( char *out, size_t out_size )
 }
 
 
+/** @brief Složka dialogů v režimu snímků; nemusí existovat, jen se zobrazí (New Disk, pole Directory). */
+#define APP_SHOT_DIALOG_DIR "C:/mz800/disks"
+
+
 /**
  * @brief Nastaví náhradní složku souborových dialogů (mzdisk_config_set_dialog_fallback()).
  *
@@ -336,11 +340,20 @@ static void app_cwd_display ( char *out, size_t out_size )
  * mzdisk_paths_dialog_fallback(). Dialog bez zapamatované složky pak
  * nezačne v kořeni disku.
  *
+ * V režimu snímků je to vždy neutrální APP_SHOT_DIALOG_DIR: snímky jdou do
+ * dokumentace a nesmí v nich být cesta z počítače, kde vznikly.
+ *
+ * @param shot_mode true = režim snímků (--shot-*).
+ *
  * @note Řetězec SDL_GetCurrentDirectory() se uvolní SDL_free(); řetězce
  *       SDL_GetUserFolder() vlastní SDL.
  */
-static void app_dialog_fallback_setup ( void )
+static void app_dialog_fallback_setup ( bool shot_mode )
 {
+    if ( shot_mode ) {
+        mzdisk_config_set_dialog_fallback ( APP_SHOT_DIALOG_DIR );
+        return;
+    }
     char *cwd = SDL_GetCurrentDirectory ();
     mzdisk_config_set_dialog_fallback ( mzdisk_paths_dialog_fallback ( cwd, SDL_GetUserFolder ( SDL_FOLDER_DOCUMENTS ),
                                                                        SDL_GetUserFolder ( SDL_FOLDER_HOME ) ) );
@@ -5331,7 +5344,7 @@ extern "C" int mzdisk_app_run ( int argc, char *argv[] )
     /* kořen zdrojů (písma, logo, vlajky): pracovní adresář, jinak adresář programu */
     mzdisk_paths_resource_root ( SDL_GetBasePath (), g_resource_root, sizeof ( g_resource_root ) );
     /* souborové dialogy bez zapamatované složky: ne kořen disku (macOS z Finderu) */
-    app_dialog_fallback_setup ();
+    app_dialog_fallback_setup ( shot.enabled );
     if ( shot.enabled ) {
         /* Deterministický snímek: jen výchozí konfigurace, bez čtení
          * mzdisk.ini, bez watch a bez zápisu (viz save_and_mark).

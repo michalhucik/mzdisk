@@ -431,7 +431,8 @@ portable-full: portable
 #     (F1) otevírá přednostně HTML
 #   - na MSYS2 navíc všechny DLL knihovny z MSYS2 prefixu (SDL3, libintl, ...);
 #     bez platné MSYSTEM_PREFIX se balík nesestaví, filtr DLL by s prázdnou
-#     hodnotou přibalil i systémové knihovny Windows
+#     hodnotou přibalil i systémové knihovny Windows. Nenajde-li se žádná DLL
+#     (ldd z Git Bash vypisuje jiné cesty než MSYS2), skončí sestavení chybou
 #   - LICENSE projektu a licenses/ s licencemi vloženého kódu a soupisem README.txt
 #     (tools/package_licenses.py); na MSYS2 i licence každé přibalené DLL podle jejího
 #     balíku MSYS2 (pacman). Knihovna bez licence balík zastaví.
@@ -470,8 +471,12 @@ ifneq ($(MSYSTEM),)
 		| sort -u \
 		| while read dll; do \
 			echo "  $$(basename $$dll)"; \
-			cp "$$dll" $(PORTABLE_GUI_DIR)/; \
+			cp "$$dll" $(PORTABLE_GUI_DIR)/ || exit 1; \
 		done
+	@ls $(PORTABLE_GUI_DIR)/*.dll >/dev/null 2>&1 || { \
+		echo "*** No DLL found under $$MSYSTEM_PREFIX, the package would not start."; \
+		echo "*** Git Bash uses its own ldd with different paths. Run make from an MSYS2 UCRT64 shell."; \
+		exit 1; }
 	python3 tools/package_licenses.py $(PORTABLE_GUI_DIR) --msys2-prefix "$$MSYSTEM_PREFIX"
 else
 	python3 tools/package_licenses.py $(PORTABLE_GUI_DIR)
