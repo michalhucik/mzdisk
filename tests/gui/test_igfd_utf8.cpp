@@ -496,6 +496,68 @@ static void press_ctrl_a ( IGFD::FileDialog *d )
 }
 
 /**
+ * @brief Poslední řádek dlouhého výpisu jde doscrollovat a vybrat (bug 2026-12-29-001).
+ *
+ * Styl jako v aplikaci (uikit): ItemSpacing.y 2 a CellPadding.y 2, řádek tabulky je tedy vyšší než
+ * GetTextLineHeightWithSpacing(). Výpis se posune na konec jako tahem posuvníku a klik těsně nad dolní hranou
+ * seznamu musí vybrat poslední soubor.
+ */
+static int test_igfd_last_row_reachable ( void )
+{
+    st_IGFD_FIX fx;
+    TEST_ASSERT ( fx.root[0] != '\0', "fixture" );
+    ImGui::GetStyle ().ItemSpacing.y = 2.0f;
+    ImGui::GetStyle ().CellPadding.y = 2.0f;
+    std::vector<std::string> files;
+    for ( int i = 0; i < 60; i++ ) {
+        char name[16];
+        snprintf ( name, sizeof ( name ), "f%02d.dsk", i );
+        files.push_back ( name );
+    }
+    st_IGFD_NAMES nm ( {}, files );
+    TEST_ASSERT ( nm.ok, "files created" );
+
+    IGFD::FileDialog d;
+    IGFD::FileDialogConfig cfg;
+    cfg.path = nm.root;
+    cfg.countSelectionMax = 1;
+    d.OpenDialog ( IGFD_T_KEY, "Test", ".dsk", cfg );
+    ImGui::GetIO ().DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame ();
+    ImGui::SetNextWindowSize ( ImVec2 ( 900, 500 ) );
+    d.Display ( IGFD_T_KEY );
+    ImGui::EndFrame ();
+    for ( int i = 0; i < 4; i++ ) frame ( &d );
+    ImGuiContext &g = *GImGui;
+    ImGuiTable *table = NULL;
+    for ( int i = 0; i < g.Tables.GetMapSize (); i++ ) {
+        ImGuiTable *t = g.Tables.TryGetMapData ( i );
+        if ( t && t->LastFrameActive >= g.FrameCount - 1 ) table = t;
+    }
+    if ( !table || !table->InnerWindow ) d.Close ();
+    TEST_ASSERT ( table != NULL && table->InnerWindow != NULL, "file list table" );
+    ImGuiWindow *list = table->InnerWindow;
+    TEST_ASSERT ( list->ScrollMax.y > 0.0f, "the list needs scrolling" );
+
+    /* na konec jako tahem posuvníku; opakovaně, obsah se může ještě dopočítat */
+    for ( int i = 0; i < 30; i++ ) {
+        ImGui::SetScrollY ( list, list->ScrollMax.y );
+        frame ( &d );
+    }
+    const float x = table->WorkRect.Min.x + 40.0f;
+    const float bottom = list->InnerClipRect.Max.y;
+    std::string got;
+    for ( float dy = 2.0f; dy < 40.0f && got.empty (); dy += 3.0f ) {
+        click ( &d, ImVec2 ( x, bottom - dy ) );
+        got = selected ( &d );
+        for ( int i = 0; i < 40; i++ ) frame ( &d ); /* ať další klik není dvojklik */
+    }
+    d.Close ();
+    TEST_ASSERT_EQ_STR ( got.c_str (), "f59.dsk" );
+    return 0;
+}
+
+/**
  * @brief Jména s '%' a '##' se zobrazí celá a nejsou formátem printf (bug 2026-12-19-004).
  *
  * Dřív šlo jméno do vsnprintf() jako formát: "%s" četlo neexistující argumenty a mohlo program shodit.
@@ -637,5 +699,6 @@ int main ( void )
     RUN_TEST ( test_igfd_shift_without_anchor );
     RUN_TEST ( test_igfd_ctrl_a_files_only );
     RUN_TEST ( test_igfd_special_names_shown );
+    RUN_TEST ( test_igfd_last_row_reachable );
     TEST_SUMMARY ();
 }

@@ -6,13 +6,14 @@ ve variantě převzaté z emulátoru mz800new.
 ## Zdroj
 
 - Cesta: `~/projects/mz800new/src/libs/igfd/` (emulátor je jen ke čtení, mzdisk v něm nic nemění).
-- Commit emulátoru: `5cb801cf0` (poslední, který se dotkl `src/libs/igfd`; základ kopie je `cd3709557`).
+- Commit emulátoru: `b67381d5f` (poslední převzatý; `9d7b0ad59`, zápis záložek se znaky `##`, převzat není, viz Rozdíly proti emulátoru; `src/libs/igfd`; základ kopie je `cd3709557`).
   Navíc převzat `bd88c85a8` (2026-12-15): funkce `OpenCurrentPath()` a `m_RemoveFileNameInSelection()`
   jsou shodné s emulátorem (ověřeno 2026-12-15 porovnáním textu funkcí).
   Navíc převzat `6eaef1527` (2026-12-17, původně opravy mzdisku): od té doby se `ImGuiFileDialog.cpp` liší od
   emulátoru jen místy `mzdisk:` a `ImGuiFileDialog.h` je shodný (ověřeno `diff` proti `dbd73f9a2`).
   Navíc převzat `cd1cebda1` (2026-12-18), rozdíly proti emulátoru tím nepřibyly (ověřeno `diff` proti `feb77ab79`).
   Navíc převzat `5cb801cf0` (2026-12-19), liší se dál jen místa `mzdisk:` (ověřeno `diff` proti `1899c3ead`).
+  Navíc převzat `b67381d5f` (2026-12-29): obě volání `Begin()` clipperu jsou shodná s emulátorem (ověřeno `diff`).
 - Převzaté soubory: `ImGuiFileDialog.cpp`, `ImGuiFileDialog.h`, `dirent/dirent.h` beze změny, pak se
   v `ImGuiFileDialog.cpp` znovu aplikovaly opravy mzdisku (tabulka níže).
 - Beze změny zůstaly: `ImGuiFileDialogConfig.h` (vlastní konfigurace mzdisku: ImWidgets, `N_()`, vzhled),
@@ -36,6 +37,7 @@ ve variantě převzaté z emulátoru mz800new.
 | `6eaef1527` | `m_SelectableItem()`: druhý klik dvojkliku se zahodí, když první otevřel složku (`m_DirOpenedByLastClick` v `ImGuiFileDialog.h`); jinak by otevřel řádek nového výpisu pod kurzorem. Původně oprava mzdisku (bug 2026-12-17-014) |
 | `6eaef1527` | `GetResultingPath()` (výběr složky), `GetResultingFilePathName()`, `GetResultingSelection()` a `GetResultingSelectionOrdered()` nepřidají oddělovač za adresář, který jím už končí (Windows po ".." nebo kliku v cestě). Původně oprava mzdisku (bug 2026-12-17-029) |
 | `cd1cebda1` | `m_DrawPlacesPane()`: odebrání upravované záložky úpravu ukončí (původně přešla na sousední záložku, pole ale drželo jméno odebrané). Nahrazuje obcházení v `file_places_imgui.cpp` (bug 2026-12-17-015) |
+| `b67381d5f` | výšku řádku výpisu souborů i výpisu cesty změří clipper (`Begin(count)` bez výšky); s pevnou `FontSize + ItemSpacing.y` a stylem uikit nešly poslední řádky dlouhého výpisu doscrollovat. Příčinu našel mzdisk (bug 2026-12-29-001), varianta s náhledy (`USE_THUMBNAILS`) se nepřekládá a je neověřená |
 | `5cb801cf0` | jméno souboru není formát `vsnprintf()` (`%s` shodilo program), jména s `##` se zobrazí celá a mají vlastní ID, Shift+klik bez začátku rozsahu v seznamu vybere jen kliknutý řádek (`OpenCurrentPath()` začátek maže), Ctrl+A v textovém poli patří textu a jinde označí jen soubory (bug 2026-12-19-004) |
 
 Další commity emulátoru v `src/libs/igfd` (`2c7b07632`, `d00281a8f` oprava `PushFont()` pro ImGui 1.92,
@@ -59,5 +61,6 @@ Vzhled dialogu (rámeček, titulek) z `e9ccfd7` je v `src/mzdisk/app_imgui.cpp`,
   (skupina Bookmarks je editovatelná, ve výchozím stavu sbalená).
 - `IMGUI_TOGGLE_BUTTON` mzdisk nedefinuje: používá se vestavěný `inToggleButton` z `ImGuiFileDialog.cpp`
   nad `IMGUI_BUTTON` (v mzdisku `ImGui::ContrastedButton_For_Dialogs`). Emulátor má vlastní `igfd_ToggleButton`.
+- Zápis záložek se znaky `##` z emulátoru (`9d7b0ad59`, `s_EscapePlaceText()`) mzdisk nemá.
 - Místa označená `mzdisk:` v `ImGuiFileDialog.cpp` (viz tabulka výše). Místa z `bd88c85a8`, `6eaef1527`, `cd1cebda1` a `5cb801cf0` nesou
   značku emulátoru `mz800emu:`.
