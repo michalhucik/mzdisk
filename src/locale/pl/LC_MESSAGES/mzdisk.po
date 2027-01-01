@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: mzdisk 0.3.1\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-17 19:38+0100\n"
+"POT-Creation-Date: 2027-01-01 12:09+0100\n"
 "PO-Revision-Date: 2026-04-18 19:00+0200\n"
 "Last-Translator: Michal\n"
 "Language-Team: Polish\n"
@@ -17,43 +17,43 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n==1) ? 0 : (n%10>=2 && n%10<=4 && "
 "(n%100<12 || n%100>14)) ? 1 : 2;\n"
 
-#: src/mzdisk/app_frame.c:45 src/mzdisk/help_keys.c:45
+#: src/mzdisk/app_frame.c:45 src/mzdisk/help_keys.c:46
 msgid "Info"
 msgstr "Info"
 
-#: src/mzdisk/app_frame.c:46 src/mzdisk/help_keys.c:46
-#: src/mzdisk/help_keys.c:170 src/mzdisk/panels/panel_create_imgui.cpp:292
+#: src/mzdisk/app_frame.c:46 src/mzdisk/help_keys.c:47
+#: src/mzdisk/help_keys.c:171 src/mzdisk/panels/panel_create_imgui.cpp:292
 #: src/mzdisk/panels/panel_create_imgui.cpp:296
-#: src/mzdisk/panels/panel_create_imgui.cpp:700
+#: src/mzdisk/panels/panel_create_imgui.cpp:702
 #: src/mzdisk/panels/panel_geometry_imgui.cpp:1025
-#: src/mzdisk/panels/panel_info_imgui.cpp:628
+#: src/mzdisk/panels/panel_info_imgui.cpp:667
 msgid "Geometry"
 msgstr "Geometria"
 
-#: src/mzdisk/app_frame.c:47 src/mzdisk/help_keys.c:47
-#: src/mzdisk/help_keys.c:171 src/mzdisk/app_imgui.cpp:2935
+#: src/mzdisk/app_frame.c:47 src/mzdisk/help_keys.c:48
+#: src/mzdisk/help_keys.c:172 src/mzdisk/app_imgui.cpp:3025
 msgid "Boot Sector"
 msgstr "Boot sektor"
 
-#: src/mzdisk/app_frame.c:48 src/mzdisk/help_keys.c:48
-#: src/mzdisk/help_keys.c:169
+#: src/mzdisk/app_frame.c:48 src/mzdisk/help_keys.c:49
+#: src/mzdisk/help_keys.c:170
 msgid "Block Map"
 msgstr "Mapa bloków"
 
-#: src/mzdisk/app_frame.c:49 src/mzdisk/help_keys.c:49
-#: src/mzdisk/help_keys.c:168 src/mzdisk/app_imgui.cpp:2956
-#: src/mzdisk/app_imgui.cpp:2958
+#: src/mzdisk/app_frame.c:49 src/mzdisk/help_keys.c:50
+#: src/mzdisk/help_keys.c:169 src/mzdisk/app_imgui.cpp:3046
+#: src/mzdisk/app_imgui.cpp:3048
 msgid "Hexdump"
 msgstr "Hexdump"
 
-#: src/mzdisk/app_frame.c:50 src/mzdisk/help_keys.c:50
-#: src/mzdisk/help_keys.c:167 src/mzdisk/panels/panel_info.c:477
-#: src/mzdisk/panels/panel_info.c:488 src/mzdisk/panels/panel_map.c:1216
+#: src/mzdisk/app_frame.c:50 src/mzdisk/help_keys.c:51
+#: src/mzdisk/help_keys.c:168 src/mzdisk/panels/panel_info.c:478
+#: src/mzdisk/panels/panel_info.c:489 src/mzdisk/panels/panel_map.c:1216
 #: src/mzdisk/panels/panel_create_imgui.cpp:584
 msgid "Directory"
 msgstr "Katalog"
 
-#: src/mzdisk/app_frame.c:51 src/mzdisk/help_keys.c:51
+#: src/mzdisk/app_frame.c:51 src/mzdisk/help_keys.c:52
 msgid "Maintenance"
 msgstr "Konserwacja"
 
@@ -64,11 +64,11 @@ msgstr "Dysk"
 #: src/mzdisk/app_frame.c:66 src/mzdisk/panels/panel_qd_track.c:36
 #: src/mzdisk/panels/panel_info_imgui.cpp:583
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1020
-#: src/mzdisk/panels/panel_raw_io_imgui.cpp:383
+#: src/mzdisk/panels/panel_raw_io_imgui.cpp:385
 msgid "Data"
 msgstr "Dane"
 
-#: src/mzdisk/app_frame.c:67 src/mzdisk/panels/panel_info_imgui.cpp:1052
+#: src/mzdisk/app_frame.c:67 src/mzdisk/panels/panel_info_imgui.cpp:1080
 msgid "Filesystem"
 msgstr "System plików"
 
@@ -76,10 +76,10 @@ msgstr "System plików"
 #: src/mzdisk/panels/panel_geometry_imgui.cpp:665
 #: src/mzdisk/panels/panel_geometry_imgui.cpp:1225
 #: src/mzdisk/panels/panel_geometry_imgui.cpp:1257
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:485
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:696
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:698
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:291
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:486
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:697
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:699
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:292
 msgid "Track"
 msgstr "Ścieżka"
 
@@ -113,24 +113,24 @@ msgstr "Defragmentacja nie powiodła się"
 msgid "Format failed"
 msgstr "Formatowanie nie powiodło się"
 
-#: src/mzdisk/bg_job.c:454 src/mzdisk/panels/panel_fsmz_imgui.cpp:1398
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1430
+#: src/mzdisk/bg_job.c:454 src/mzdisk/panels/panel_fsmz_imgui.cpp:1402
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1434
 msgid "Repair DINFO"
 msgstr "Naprawa DINFO"
 
-#: src/mzdisk/bg_job.c:455 src/mzdisk/app_imgui.cpp:2028
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1829
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1851
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1407
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1453
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1581
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1603
+#: src/mzdisk/bg_job.c:455 src/mzdisk/app_imgui.cpp:2118
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1833
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1855
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1411
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1457
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1585
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1607
 msgid "Defragmentation"
 msgstr "Defragmentacja"
 
-#: src/mzdisk/bg_job.c:456 src/mzdisk/panels/panel_cpm_imgui.cpp:1837
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1415
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1589
+#: src/mzdisk/bg_job.c:456 src/mzdisk/panels/panel_cpm_imgui.cpp:1841
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1419
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1593
 msgid "Format (File Area)"
 msgstr "Formatowanie (obszar plików)"
 
@@ -143,7 +143,7 @@ msgid "Driver error"
 msgstr "Błąd sterownika"
 
 #: src/mzdisk/dialogs.c:34 src/mzdisk/dialogs.c:72
-#: src/mzdisk/disk_session.c:1265 src/mzdisk/panels/panel_qd.c:302
+#: src/mzdisk/disk_session.c:1295 src/mzdisk/panels/panel_qd.c:302
 msgid "OK"
 msgstr "OK"
 
@@ -276,15 +276,15 @@ msgstr ""
 "Kontener DSK może być uszkodzony. Sprawdź go poleceniem mzdsk-dsk check i "
 "napraw poleceniem mzdsk-dsk repair."
 
-#: src/mzdisk/dialogs.c:126 src/mzdisk/app_imgui.cpp:1868
+#: src/mzdisk/dialogs.c:126 src/mzdisk/app_imgui.cpp:1958
 msgid "Check that the file exists and is a valid DSK image."
 msgstr "Sprawdź, czy plik istnieje i jest prawidłowym obrazem DSK."
 
-#: src/mzdisk/dialogs.c:211 src/mzdisk/app_imgui.cpp:2014
+#: src/mzdisk/dialogs.c:211 src/mzdisk/app_imgui.cpp:2104
 msgid "Rename keeps both files: the new one gets a ~N suffix."
 msgstr "Zmiana nazwy zachowa oba pliki: nowy otrzyma przyrostek ~N."
 
-#: src/mzdisk/dialogs.c:218 src/mzdisk/app_imgui.cpp:4703
+#: src/mzdisk/dialogs.c:218 src/mzdisk/app_imgui.cpp:4865
 #, c-format
 msgid "Rename keeps both files: the new one is saved as %s."
 msgstr "Zmiana nazwy zachowa oba pliki: nowy zostanie zapisany jako %s."
@@ -317,28 +317,28 @@ msgstr ""
 "Rozszerzenie pliku nie odpowiada formatowi obrazu. Aby zapisać w innym "
 "formacie, użyj Konwertuj kopię."
 
-#: src/mzdisk/disk_session.c:420 src/mzdisk/app_imgui.cpp:1600
+#: src/mzdisk/disk_session.c:420 src/mzdisk/app_imgui.cpp:1689
 msgid "New Window"
 msgstr "Nowe okno"
 
-#: src/mzdisk/disk_session.c:1197 src/mzdisk/disk_session.c:1218
+#: src/mzdisk/disk_session.c:1208 src/mzdisk/disk_session.c:1229
 #: src/mzdisk/panels/panel_info_imgui.cpp:362
 msgid "Boot only"
 msgstr "Tylko boot"
 
-#: src/mzdisk/disk_session.c:1199 src/mzdisk/disk_session.c:1206
-#: src/mzdisk/disk_session.c:1220 src/mzdisk/panels/panel_map.c:1222
+#: src/mzdisk/disk_session.c:1210 src/mzdisk/disk_session.c:1217
+#: src/mzdisk/disk_session.c:1231 src/mzdisk/panels/panel_map.c:1222
 #: src/mzdisk/panels/panel_qd_info.c:169 src/mzdisk/panels/panel_qd_info.c:173
 #: src/mzdisk/panels/panel_qd_info.c:197 src/mzdisk/panels/panel_qd_maint.c:111
 #: src/mzdisk/panels/panel_qd_maint.c:112
 msgid "Unknown"
 msgstr "Nieznane"
 
-#: src/mzdisk/disk_session.c:1265
+#: src/mzdisk/disk_session.c:1295
 msgid "FAILED"
 msgstr "BŁĄD"
 
-#: src/mzdisk/disk_session.c:1278
+#: src/mzdisk/disk_session.c:1308
 #, c-format
 msgid "%d finding"
 msgid_plural "%d findings"
@@ -346,7 +346,7 @@ msgstr[0] "%d znalezisko"
 msgstr[1] "%d znaleziska"
 msgstr[2] "%d znalezisk"
 
-#: src/mzdisk/disk_session.c:1281 src/mzdisk/panels/panel_cpm_imgui.cpp:1817
+#: src/mzdisk/disk_session.c:1311 src/mzdisk/panels/panel_cpm_imgui.cpp:1821
 #, c-format
 msgid "%d file with errors"
 msgid_plural "%d files with errors"
@@ -354,7 +354,7 @@ msgstr[0] "%d plik z błędami"
 msgstr[1] "%d pliki z błędami"
 msgstr[2] "%d plików z błędami"
 
-#: src/mzdisk/disk_session.c:1308
+#: src/mzdisk/disk_session.c:1338
 msgid "File not found in the directory listing"
 msgstr "Nie znaleziono pliku na liście katalogu"
 
@@ -442,22 +442,22 @@ msgstr "atrybuty CP/M"
 msgid "CP/M user"
 msgstr "użytkownik CP/M"
 
-#: src/mzdisk/dnd_plan.c:514 src/mzdisk/dragdrop.c:536
-#: src/mzdisk/dragdrop.c:1676
+#: src/mzdisk/dnd_plan.c:514 src/mzdisk/dragdrop.c:538
+#: src/mzdisk/dragdrop.c:1807
 msgid "Drag and drop failed"
 msgstr "Przeciąganie nieudane"
 
 #: src/mzdisk/dnd_plan.c:517 src/mzdisk/dnd_plan.c:1348
-#: src/mzdisk/dragdrop.c:1657
+#: src/mzdisk/dragdrop.c:1788
 msgid "DnD Copy"
 msgstr "DnD kopiowanie"
 
 #: src/mzdisk/dnd_plan.c:517 src/mzdisk/dnd_plan.c:1348
-#: src/mzdisk/dragdrop.c:1657
+#: src/mzdisk/dragdrop.c:1788
 msgid "DnD Move"
 msgstr "DnD przenoszenie"
 
-#: src/mzdisk/dragdrop.c:1673 src/mzdisk/dragdrop.c:1945
+#: src/mzdisk/dragdrop.c:1804 src/mzdisk/dragdrop.c:2081
 #, c-format
 msgid "%d of %d file failed: %s"
 msgid_plural "%d of %d files failed: %s"
@@ -465,409 +465,409 @@ msgstr[0] "Nie powiódł się %d plik z %d: %s"
 msgstr[1] "Nie powiodły się %d pliki z %d: %s"
 msgstr[2] "Nie powiodło się %d plików z %d: %s"
 
-#: src/mzdisk/dragdrop.c:1677 src/mzdisk/dragdrop.c:1948
+#: src/mzdisk/dragdrop.c:1808 src/mzdisk/dragdrop.c:2084
 msgid "Files transferred before the error stay on the target disk."
 msgstr "Pliki przeniesione przed błędem pozostają na dysku docelowym."
 
-#: src/mzdisk/dragdrop.c:1915
+#: src/mzdisk/dragdrop.c:2051
 msgid "Put cancelled"
 msgstr "Import anulowany"
 
-#: src/mzdisk/dragdrop.c:1915 src/mzdisk/panels/panel_boot_imgui.cpp:440
+#: src/mzdisk/dragdrop.c:2051 src/mzdisk/panels/panel_boot_imgui.cpp:440
 #: src/mzdisk/panels/panel_boot_imgui.cpp:508
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:335
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:289
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:494
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:495
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:368
 #: src/mzdisk/panels/panel_qd_imgui.cpp:95
 #: src/mzdisk/panels/panel_qd_imgui.cpp:102
-#: src/mzdisk/panels/panel_raw_io_imgui.cpp:425
+#: src/mzdisk/panels/panel_raw_io_imgui.cpp:427
 msgid "Put"
 msgstr "Import"
 
-#: src/mzdisk/dragdrop.c:1936 src/mzdisk/dragdrop.c:1939
-#: src/mzdisk/dragdrop.c:1947 src/mzdisk/dragdrop.c:2043
-#: src/mzdisk/dragdrop.c:2049 src/mzdisk/dragdrop.c:2061
-#: src/mzdisk/dragdrop.c:2068 src/mzdisk/panels/panel_qd_imgui.cpp:1632
+#: src/mzdisk/dragdrop.c:2072 src/mzdisk/dragdrop.c:2075
+#: src/mzdisk/dragdrop.c:2083 src/mzdisk/dragdrop.c:2179
+#: src/mzdisk/dragdrop.c:2185 src/mzdisk/dragdrop.c:2197
+#: src/mzdisk/dragdrop.c:2204 src/mzdisk/panels/panel_qd_imgui.cpp:1632
 msgid "Put failed"
 msgstr "Import nieudany"
 
-#: src/mzdisk/dragdrop.c:2305
+#: src/mzdisk/dragdrop.c:2445
 msgid "DnD Move cancelled"
 msgstr "DnD przenoszenie anulowane"
 
-#: src/mzdisk/dragdrop.c:2306
+#: src/mzdisk/dragdrop.c:2446
 msgid "DnD Copy cancelled"
 msgstr "DnD kopiowanie anulowane"
 
-#: src/mzdisk/help_keys.c:27
+#: src/mzdisk/help_keys.c:28
 msgid "Ctrl+N"
 msgstr "Ctrl+N"
 
-#: src/mzdisk/help_keys.c:27
+#: src/mzdisk/help_keys.c:28
 msgid "New window"
 msgstr "Nowe okno"
 
-#: src/mzdisk/help_keys.c:28
+#: src/mzdisk/help_keys.c:29
 msgid "Ctrl+Shift+N"
 msgstr "Ctrl+Shift+N"
 
-#: src/mzdisk/help_keys.c:28
+#: src/mzdisk/help_keys.c:29
 msgid "Start another mzdisk process"
 msgstr "Uruchom kolejny proces mzdisk"
 
-#: src/mzdisk/help_keys.c:29
+#: src/mzdisk/help_keys.c:30
 msgid "Ctrl+O"
 msgstr "Ctrl+O"
 
-#: src/mzdisk/help_keys.c:29
+#: src/mzdisk/help_keys.c:30
 msgid "Open a disk"
 msgstr "Otwórz dysk"
 
-#: src/mzdisk/help_keys.c:30
+#: src/mzdisk/help_keys.c:31
 msgid "Ctrl+S"
 msgstr "Ctrl+S"
 
-#: src/mzdisk/help_keys.c:30
+#: src/mzdisk/help_keys.c:31
 msgid "Save the disk"
 msgstr "Zapisz dysk"
 
-#: src/mzdisk/help_keys.c:31
+#: src/mzdisk/help_keys.c:32
 msgid "Ctrl+Shift+S"
 msgstr "Ctrl+Shift+S"
 
-#: src/mzdisk/help_keys.c:31
+#: src/mzdisk/help_keys.c:32
 msgid "Save the disk as a new file"
 msgstr "Zapisz dysk w nowym pliku"
 
-#: src/mzdisk/help_keys.c:32
+#: src/mzdisk/help_keys.c:33
 msgid "Ctrl+W"
 msgstr "Ctrl+W"
 
-#: src/mzdisk/help_keys.c:32
+#: src/mzdisk/help_keys.c:33
 msgid "Close the disk (or the window, if it is not the main one)"
 msgstr "Zamknij dysk (lub okno, jeśli nie jest główne)"
 
-#: src/mzdisk/help_keys.c:33
+#: src/mzdisk/help_keys.c:34
 msgid "Ctrl+Q"
 msgstr "Ctrl+Q"
 
-#: src/mzdisk/help_keys.c:33 src/mzdisk/app_imgui.cpp:1729
+#: src/mzdisk/help_keys.c:34 src/mzdisk/app_imgui.cpp:1818
 msgid "Exit"
 msgstr "Zakończ"
 
-#: src/mzdisk/help_keys.c:34 src/mzdisk/help_keys.c:66
+#: src/mzdisk/help_keys.c:35 src/mzdisk/help_keys.c:67
 msgid "Shift+click"
 msgstr "Shift+klik"
 
-#: src/mzdisk/help_keys.c:34
+#: src/mzdisk/help_keys.c:35
 msgid "Open a recent disk in a new window"
 msgstr "Otwórz ostatni dysk w nowym oknie"
 
-#: src/mzdisk/help_keys.c:45
+#: src/mzdisk/help_keys.c:46
 msgid "Ctrl+1"
 msgstr "Ctrl+1"
 
-#: src/mzdisk/help_keys.c:46
+#: src/mzdisk/help_keys.c:47
 msgid "Ctrl+2"
 msgstr "Ctrl+2"
 
-#: src/mzdisk/help_keys.c:47
+#: src/mzdisk/help_keys.c:48
 msgid "Ctrl+3"
 msgstr "Ctrl+3"
 
-#: src/mzdisk/help_keys.c:48
+#: src/mzdisk/help_keys.c:49
 msgid "Ctrl+4"
 msgstr "Ctrl+4"
 
-#: src/mzdisk/help_keys.c:49
+#: src/mzdisk/help_keys.c:50
 msgid "Ctrl+5"
 msgstr "Ctrl+5"
 
-#: src/mzdisk/help_keys.c:50
+#: src/mzdisk/help_keys.c:51
 msgid "Ctrl+6"
 msgstr "Ctrl+6"
 
-#: src/mzdisk/help_keys.c:51
+#: src/mzdisk/help_keys.c:52
 msgid "Ctrl+7"
 msgstr "Ctrl+7"
 
-#: src/mzdisk/help_keys.c:52
+#: src/mzdisk/help_keys.c:53
 msgid "Ctrl+2, Ctrl+3"
 msgstr "Ctrl+2, Ctrl+3"
 
-#: src/mzdisk/help_keys.c:52
+#: src/mzdisk/help_keys.c:53
 msgid "Nothing on a Quick Disk image; there Ctrl+4 opens Track"
 msgstr "Nic na obrazie Quick Disk; tam Ctrl+4 otwiera panel Ścieżka"
 
-#: src/mzdisk/help_keys.c:65
+#: src/mzdisk/help_keys.c:66
 msgid "Ctrl+click"
 msgstr "Ctrl+klik"
 
-#: src/mzdisk/help_keys.c:65
+#: src/mzdisk/help_keys.c:66
 msgid "Add a file to the selection or remove it"
 msgstr "Dodaj plik do zaznaczenia lub usuń go z zaznaczenia"
 
-#: src/mzdisk/help_keys.c:66
+#: src/mzdisk/help_keys.c:67
 msgid "Select a range of files"
 msgstr "Zaznacz zakres plików"
 
-#: src/mzdisk/help_keys.c:67
+#: src/mzdisk/help_keys.c:68
 msgid "Ctrl+A"
 msgstr "Ctrl+A"
 
-#: src/mzdisk/help_keys.c:67
+#: src/mzdisk/help_keys.c:68
 msgid "Select all visible files"
 msgstr "Zaznacz wszystkie widoczne pliki"
 
-#: src/mzdisk/help_keys.c:68 src/mzdisk/help_keys.c:120
+#: src/mzdisk/help_keys.c:69 src/mzdisk/help_keys.c:121
 msgid "Double click"
 msgstr "Dwuklik"
 
-#: src/mzdisk/help_keys.c:68
+#: src/mzdisk/help_keys.c:69
 msgid "Get the file (FSMZ: Get MZF, Quick Disk: Get as MZF)"
 msgstr "Eksportuj plik (FSMZ: Export MZF, Quick Disk: Export jako MZF)"
 
-#: src/mzdisk/help_keys.c:69
+#: src/mzdisk/help_keys.c:70
 msgid "Del"
 msgstr "Del"
 
-#: src/mzdisk/help_keys.c:69
+#: src/mzdisk/help_keys.c:70
 msgid "Delete the selected files"
 msgstr "Usuń zaznaczone pliki"
 
-#: src/mzdisk/help_keys.c:70 src/mzdisk/help_keys.c:104
+#: src/mzdisk/help_keys.c:71 src/mzdisk/help_keys.c:105
 msgid "F2"
 msgstr "F2"
 
-#: src/mzdisk/help_keys.c:70
+#: src/mzdisk/help_keys.c:71
 msgid "Rename the file"
 msgstr "Zmień nazwę pliku"
 
-#: src/mzdisk/help_keys.c:71
+#: src/mzdisk/help_keys.c:72
 msgid "Ctrl+drop"
 msgstr "Ctrl+upuszczenie"
 
-#: src/mzdisk/help_keys.c:71
+#: src/mzdisk/help_keys.c:72
 msgid "Move files to another window (a plain drop copies)"
 msgstr "Przenieś pliki do innego okna (zwykłe upuszczenie kopiuje)"
 
-#: src/mzdisk/help_keys.c:72
+#: src/mzdisk/help_keys.c:73
 msgid "Alt+Up, Alt+Down"
 msgstr "Alt+Góra, Alt+Dół"
 
-#: src/mzdisk/help_keys.c:72
+#: src/mzdisk/help_keys.c:73
 msgid "Move the file in the Change order window (Quick Disk)"
 msgstr "Przesuń plik w oknie Zmień kolejność (Quick Disk)"
 
-#: src/mzdisk/help_keys.c:80 src/mzdisk/help_keys.c:117
-#: src/mzdisk/help_keys.c:137
+#: src/mzdisk/help_keys.c:81 src/mzdisk/help_keys.c:118
+#: src/mzdisk/help_keys.c:138
 msgid "PgUp, PgDn"
 msgstr "PgUp, PgDn"
 
-#: src/mzdisk/help_keys.c:80
+#: src/mzdisk/help_keys.c:81
 msgid "Previous or next sector (block in Block mode)"
 msgstr "Poprzedni lub następny sektor (blok w trybie Blok)"
 
-#: src/mzdisk/help_keys.c:81
+#: src/mzdisk/help_keys.c:82
 msgid "Ctrl+PgUp, Ctrl+PgDn"
 msgstr "Ctrl+PgUp, Ctrl+PgDn"
 
-#: src/mzdisk/help_keys.c:81
+#: src/mzdisk/help_keys.c:82
 msgid "Previous or next track (Track / Sector mode)"
 msgstr "Poprzednia lub następna ścieżka (tryb Ścieżka / Sektor)"
 
-#: src/mzdisk/help_keys.c:82 src/mzdisk/help_keys.c:136
+#: src/mzdisk/help_keys.c:83 src/mzdisk/help_keys.c:137
 msgid "Arrows"
 msgstr "Strzałki"
 
-#: src/mzdisk/help_keys.c:82 src/mzdisk/help_keys.c:136
+#: src/mzdisk/help_keys.c:83 src/mzdisk/help_keys.c:137
 msgid "Move the cursor"
 msgstr "Przesuń kursor"
 
-#: src/mzdisk/help_keys.c:83 src/mzdisk/help_keys.c:118
-#: src/mzdisk/help_keys.c:138
+#: src/mzdisk/help_keys.c:84 src/mzdisk/help_keys.c:119
+#: src/mzdisk/help_keys.c:139
 msgid "Home, End"
 msgstr "Home, End"
 
-#: src/mzdisk/help_keys.c:83 src/mzdisk/help_keys.c:138
+#: src/mzdisk/help_keys.c:84 src/mzdisk/help_keys.c:139
 msgid "Start or end of the row"
 msgstr "Początek lub koniec wiersza"
 
-#: src/mzdisk/help_keys.c:84 src/mzdisk/help_keys.c:139
+#: src/mzdisk/help_keys.c:85 src/mzdisk/help_keys.c:140
 msgid "Ctrl+Home, Ctrl+End"
 msgstr "Ctrl+Home, Ctrl+End"
 
-#: src/mzdisk/help_keys.c:84
+#: src/mzdisk/help_keys.c:85
 msgid "Start or end of the data"
 msgstr "Początek lub koniec danych"
 
-#: src/mzdisk/help_keys.c:85 src/mzdisk/help_keys.c:143
+#: src/mzdisk/help_keys.c:86 src/mzdisk/help_keys.c:144
 msgid "Tab"
 msgstr "Tab"
 
-#: src/mzdisk/help_keys.c:85 src/mzdisk/help_keys.c:143
+#: src/mzdisk/help_keys.c:86 src/mzdisk/help_keys.c:144
 msgid "Switch between the hex and ASCII column (edit mode)"
 msgstr "Przełącz między kolumną hex i ASCII (tryb edycji)"
 
-#: src/mzdisk/help_keys.c:86 src/mzdisk/help_keys.c:94
-#: src/mzdisk/help_keys.c:121 src/mzdisk/help_keys.c:144
-#: src/mzdisk/help_keys.c:155
+#: src/mzdisk/help_keys.c:87 src/mzdisk/help_keys.c:95
+#: src/mzdisk/help_keys.c:122 src/mzdisk/help_keys.c:145
+#: src/mzdisk/help_keys.c:156
 msgid "Esc"
 msgstr "Esc"
 
-#: src/mzdisk/help_keys.c:86
+#: src/mzdisk/help_keys.c:87
 msgid "Leave edit mode"
 msgstr "Wyjdź z trybu edycji"
 
-#: src/mzdisk/help_keys.c:87 src/mzdisk/help_keys.c:145
+#: src/mzdisk/help_keys.c:88 src/mzdisk/help_keys.c:146
 msgid "Ctrl+Enter"
 msgstr "Ctrl+Enter"
 
-#: src/mzdisk/help_keys.c:87
+#: src/mzdisk/help_keys.c:88
 msgid "Write the changes (edit mode)"
 msgstr "Zapisz zmiany (tryb edycji)"
 
-#: src/mzdisk/help_keys.c:92 src/mzdisk/help_keys.c:99
-#: src/mzdisk/help_keys.c:116
+#: src/mzdisk/help_keys.c:93 src/mzdisk/help_keys.c:100
+#: src/mzdisk/help_keys.c:117
 msgid "Up, Down"
 msgstr "Góra, Dół"
 
-#: src/mzdisk/help_keys.c:92
+#: src/mzdisk/help_keys.c:93
 msgid "Previous or next file"
 msgstr "Poprzedni lub następny plik"
 
-#: src/mzdisk/help_keys.c:93 src/mzdisk/help_keys.c:119
-#: src/mzdisk/help_keys.c:140 src/mzdisk/help_keys.c:154
+#: src/mzdisk/help_keys.c:94 src/mzdisk/help_keys.c:120
+#: src/mzdisk/help_keys.c:141 src/mzdisk/help_keys.c:155
 msgid "Enter"
 msgstr "Enter"
 
-#: src/mzdisk/help_keys.c:93 src/mzdisk/panels/panel_map_imgui.cpp:955
+#: src/mzdisk/help_keys.c:94 src/mzdisk/panels/panel_map_imgui.cpp:955
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1186
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1197
 msgid "Show in Directory"
 msgstr "Pokaż w katalogu"
 
-#: src/mzdisk/help_keys.c:94 src/mzdisk/help_keys.c:121
+#: src/mzdisk/help_keys.c:95 src/mzdisk/help_keys.c:122
 msgid "Clear the selection"
 msgstr "Wyczyść zaznaczenie"
 
-#: src/mzdisk/help_keys.c:99
+#: src/mzdisk/help_keys.c:100
 msgid "Previous or next track"
 msgstr "Poprzednia lub następna ścieżka"
 
-#: src/mzdisk/help_keys.c:104
+#: src/mzdisk/help_keys.c:105
 msgid "Rename the bootstrap"
 msgstr "Zmień nazwę bootstrapu"
 
-#: src/mzdisk/help_keys.c:116
+#: src/mzdisk/help_keys.c:117
 msgid "Previous or next block"
 msgstr "Poprzedni lub następny blok"
 
-#: src/mzdisk/help_keys.c:117 src/mzdisk/help_keys.c:137
+#: src/mzdisk/help_keys.c:118 src/mzdisk/help_keys.c:138
 msgid "Previous or next page"
 msgstr "Poprzednia lub następna strona"
 
-#: src/mzdisk/help_keys.c:118
+#: src/mzdisk/help_keys.c:119
 msgid "First or last block"
 msgstr "Pierwszy lub ostatni blok"
 
-#: src/mzdisk/help_keys.c:119
+#: src/mzdisk/help_keys.c:120
 msgid "Show the bytes of the selected block in Hexdump"
 msgstr "Pokaż bajty zaznaczonego bloku w Hexdump"
 
-#: src/mzdisk/help_keys.c:120
+#: src/mzdisk/help_keys.c:121
 msgid "Show the bytes of the block in Hexdump (block table)"
 msgstr "Pokaż bajty bloku w Hexdump (tabela bloków)"
 
-#: src/mzdisk/help_keys.c:122
+#: src/mzdisk/help_keys.c:123
 msgid "Ctrl+wheel"
 msgstr "Ctrl+kółko"
 
-#: src/mzdisk/help_keys.c:122
+#: src/mzdisk/help_keys.c:123
 msgid "Zoom the track map in or out around the mouse pointer"
 msgstr "Powiększ lub pomniejsz mapę ścieżki wokół wskaźnika myszy"
 
-#: src/mzdisk/help_keys.c:123
+#: src/mzdisk/help_keys.c:124
 msgid "Drag"
 msgstr "Przeciąganie"
 
-#: src/mzdisk/help_keys.c:123
+#: src/mzdisk/help_keys.c:124
 msgid "Move the zoomed track map"
 msgstr "Przesuń powiększoną mapę ścieżki"
 
-#: src/mzdisk/help_keys.c:139
+#: src/mzdisk/help_keys.c:140
 msgid "Start or end of the image"
 msgstr "Początek lub koniec obrazu"
 
-#: src/mzdisk/help_keys.c:140
+#: src/mzdisk/help_keys.c:141
 msgid "Go to the offset typed in the Go to field"
 msgstr "Przejdź do offsetu wpisanego w polu Przejdź"
 
-#: src/mzdisk/help_keys.c:141
+#: src/mzdisk/help_keys.c:142
 msgid "Ctrl+F"
 msgstr "Ctrl+F"
 
-#: src/mzdisk/help_keys.c:141
+#: src/mzdisk/help_keys.c:142
 msgid "Find bytes or text"
 msgstr "Znajdź bajty lub tekst"
 
-#: src/mzdisk/help_keys.c:142
+#: src/mzdisk/help_keys.c:143
 msgid "F3, Shift+F3"
 msgstr "F3, Shift+F3"
 
-#: src/mzdisk/help_keys.c:142
+#: src/mzdisk/help_keys.c:143
 msgid "Next or previous match"
 msgstr "Następne lub poprzednie trafienie"
 
-#: src/mzdisk/help_keys.c:144
+#: src/mzdisk/help_keys.c:145
 msgid "Close the search row (in the search field) or leave edit mode"
 msgstr ""
 "Zamknij wiersz wyszukiwania (w polu wyszukiwania) lub wyjdź z trybu edycji"
 
-#: src/mzdisk/help_keys.c:145
+#: src/mzdisk/help_keys.c:146
 msgid "Save the edited copy to another file (edit mode)"
 msgstr "Zapisz edytowaną kopię do innego pliku (tryb edycji)"
 
-#: src/mzdisk/help_keys.c:154
+#: src/mzdisk/help_keys.c:155
 msgid "Main button of the dialog (Cancel when the action button is red)"
 msgstr ""
 "Główny przycisk okna dialogowego (Anuluj, gdy przycisk akcji jest czerwony)"
 
-#: src/mzdisk/help_keys.c:155
+#: src/mzdisk/help_keys.c:156
 msgid "Close the dialog or cancel"
 msgstr "Zamknij okno dialogowe lub anuluj"
 
-#: src/mzdisk/help_keys.c:160
+#: src/mzdisk/help_keys.c:161
 msgid "F1"
 msgstr "F1"
 
-#: src/mzdisk/help_keys.c:160
+#: src/mzdisk/help_keys.c:161
 msgid "User manual"
 msgstr "Podręcznik użytkownika"
 
-#: src/mzdisk/help_keys.c:165
+#: src/mzdisk/help_keys.c:166
 msgid "File and Windows"
 msgstr "Plik i okna"
 
-#: src/mzdisk/help_keys.c:166
+#: src/mzdisk/help_keys.c:167
 msgid "Panels"
 msgstr "Panele"
 
-#: src/mzdisk/help_keys.c:172
+#: src/mzdisk/help_keys.c:173
 msgid "Quick Disk Track"
 msgstr "Ścieżka (Quick Disk)"
 
-#: src/mzdisk/help_keys.c:173
+#: src/mzdisk/help_keys.c:174
 msgid "Quick Disk Hexdump"
 msgstr "Hexdump (Quick Disk)"
 
-#: src/mzdisk/help_keys.c:174
+#: src/mzdisk/help_keys.c:175
 msgid "Dialogs"
 msgstr "Okna dialogowe"
 
-#: src/mzdisk/help_keys.c:175 src/mzdisk/app_imgui.cpp:1759
-#: src/mzdisk/app_imgui.cpp:1760 src/mzdisk/app_imgui.cpp:1762
+#: src/mzdisk/help_keys.c:176 src/mzdisk/app_imgui.cpp:1848
+#: src/mzdisk/app_imgui.cpp:1849 src/mzdisk/app_imgui.cpp:1851
 msgid "Help"
 msgstr "Pomoc"
 
@@ -876,7 +876,7 @@ msgid "KB"
 msgstr "KB"
 
 #: src/mzdisk/app_frame_imgui.cpp:205
-#: src/mzdisk/panels/panel_create_imgui.cpp:661
+#: src/mzdisk/panels/panel_create_imgui.cpp:663
 #: src/mzdisk/panels/panel_qd_info_imgui.cpp:198
 msgid "Quick Disk"
 msgstr "Quick Disk"
@@ -886,349 +886,349 @@ msgstr "Quick Disk"
 msgid "No filesystem recognized"
 msgstr "Nie rozpoznano systemu plików"
 
-#: src/mzdisk/app_imgui.cpp:707 src/mzdisk/app_imgui.cpp:810
-#: src/mzdisk/app_imgui.cpp:1823 src/mzdisk/app_imgui.cpp:2649
-#: src/mzdisk/app_imgui.cpp:4046
+#: src/mzdisk/app_imgui.cpp:750 src/mzdisk/app_imgui.cpp:853
+#: src/mzdisk/app_imgui.cpp:1912 src/mzdisk/app_imgui.cpp:2739
+#: src/mzdisk/app_imgui.cpp:4149
 msgid "Open"
 msgstr "Otwórz"
 
-#: src/mzdisk/app_imgui.cpp:711 src/mzdisk/app_imgui.cpp:724
-#: src/mzdisk/app_imgui.cpp:4008
+#: src/mzdisk/app_imgui.cpp:754 src/mzdisk/app_imgui.cpp:767
+#: src/mzdisk/app_imgui.cpp:4111
 msgid "Open failed"
 msgstr "Otwarcie nieudane"
 
-#: src/mzdisk/app_imgui.cpp:712 src/mzdisk/app_imgui.cpp:1863
+#: src/mzdisk/app_imgui.cpp:755 src/mzdisk/app_imgui.cpp:1953
 msgid "Check that the file exists and is a valid Quick Disk image."
 msgstr "Sprawdź, czy plik istnieje i jest prawidłowym obrazem Quick Disk."
 
-#: src/mzdisk/app_imgui.cpp:748
+#: src/mzdisk/app_imgui.cpp:791
 #, c-format
 msgid "At most %d windows can be open."
 msgstr "Może być otwartych najwyżej %d okien."
 
-#: src/mzdisk/app_imgui.cpp:749
+#: src/mzdisk/app_imgui.cpp:792
 msgid "Cannot open a new window"
 msgstr "Nie można otworzyć nowego okna"
 
-#: src/mzdisk/app_imgui.cpp:750
+#: src/mzdisk/app_imgui.cpp:793
 msgid "Close a window and try again."
 msgstr "Zamknij jedno z okien i spróbuj ponownie."
 
-#: src/mzdisk/app_imgui.cpp:900
+#: src/mzdisk/app_imgui.cpp:951
 msgid "Disk images (*.dsk *.mzq *.qdf)"
 msgstr "Obrazy dysków (*.dsk *.mzq *.qdf)"
 
-#: src/mzdisk/app_imgui.cpp:900 src/mzdisk/app_imgui.cpp:922
+#: src/mzdisk/app_imgui.cpp:951 src/mzdisk/app_imgui.cpp:973
 msgid "DSK images (*.dsk)"
 msgstr "Obrazy DSK (*.dsk)"
 
-#: src/mzdisk/app_imgui.cpp:901
+#: src/mzdisk/app_imgui.cpp:952
 msgid "Quick Disk images (*.mzq *.qdf)"
 msgstr "Obrazy Quick Disk (*.mzq *.qdf)"
 
-#: src/mzdisk/app_imgui.cpp:901
+#: src/mzdisk/app_imgui.cpp:952
 msgid "All files"
 msgstr "Wszystkie pliki"
 
-#: src/mzdisk/app_imgui.cpp:918
+#: src/mzdisk/app_imgui.cpp:969
 msgid "QDF images (*.qdf)"
 msgstr "Obrazy QDF (*.qdf)"
 
-#: src/mzdisk/app_imgui.cpp:920
+#: src/mzdisk/app_imgui.cpp:971
 msgid "MZQ images (*.mzq)"
 msgstr "Obrazy MZQ (*.mzq)"
 
-#: src/mzdisk/app_imgui.cpp:952
+#: src/mzdisk/app_imgui.cpp:1003
 msgid "Open Disk Image"
 msgstr "Otwórz obraz dysku"
 
-#: src/mzdisk/app_imgui.cpp:1090 src/mzdisk/app_imgui.cpp:1092
-#: src/mzdisk/app_imgui.cpp:1692 src/mzdisk/app_imgui.cpp:2654
-#: src/mzdisk/app_imgui.cpp:4728 src/mzdisk/save_flow_imgui.cpp:128
+#: src/mzdisk/app_imgui.cpp:1141 src/mzdisk/app_imgui.cpp:1143
+#: src/mzdisk/app_imgui.cpp:1781 src/mzdisk/app_imgui.cpp:2744
+#: src/mzdisk/app_imgui.cpp:4890 src/mzdisk/save_flow_imgui.cpp:128
 #: src/mzdisk/save_flow_imgui.cpp:138 src/mzdisk/save_flow_imgui.cpp:226
 #: src/mzdisk/save_flow_imgui.cpp:249 src/mzdisk/save_flow_imgui.cpp:261
-#: src/mzdisk/panels/panel_settings_imgui.cpp:532
+#: src/mzdisk/panels/panel_settings_imgui.cpp:534
 msgid "Save"
 msgstr "Zapisz"
 
-#: src/mzdisk/app_imgui.cpp:1148
+#: src/mzdisk/app_imgui.cpp:1199
 msgid "Save Disk Copy As"
 msgstr "Zapisz kopię dysku jako"
 
-#: src/mzdisk/app_imgui.cpp:1148
+#: src/mzdisk/app_imgui.cpp:1199
 msgid "Save Disk As"
 msgstr "Zapisz dysk jako"
 
-#: src/mzdisk/app_imgui.cpp:1390
+#: src/mzdisk/app_imgui.cpp:1479
 #, c-format
 msgid "Could not open %s: %s"
 msgstr "Nie można otworzyć %s: %s"
 
-#: src/mzdisk/app_imgui.cpp:1391
+#: src/mzdisk/app_imgui.cpp:1480
 msgid "Cannot open the link"
 msgstr "Nie można otworzyć odnośnika"
 
-#: src/mzdisk/app_imgui.cpp:1392
+#: src/mzdisk/app_imgui.cpp:1481
 msgid "Open the address in a web browser manually."
 msgstr "Otwórz adres ręcznie w przeglądarce internetowej."
 
-#: src/mzdisk/app_imgui.cpp:1425
+#: src/mzdisk/app_imgui.cpp:1514
 msgid "The user manual was not found next to the program."
 msgstr "Nie znaleziono podręcznika użytkownika obok programu."
 
-#: src/mzdisk/app_imgui.cpp:1430 src/mzdisk/app_imgui.cpp:1432
+#: src/mzdisk/app_imgui.cpp:1519 src/mzdisk/app_imgui.cpp:1521
 msgid "The system could not open the user manual file."
 msgstr "System nie mógł otworzyć pliku podręcznika użytkownika."
 
-#: src/mzdisk/app_imgui.cpp:1441
+#: src/mzdisk/app_imgui.cpp:1530
 msgid "Cannot open the user manual"
 msgstr "Nie można otworzyć podręcznika użytkownika"
 
-#: src/mzdisk/app_imgui.cpp:1442
+#: src/mzdisk/app_imgui.cpp:1531
 msgid "The manual is in the docs folder of the distribution."
 msgstr "Podręcznik znajduje się w folderze docs dystrybucji."
 
-#: src/mzdisk/app_imgui.cpp:1596 src/mzdisk/dialogs_imgui.cpp:1124
+#: src/mzdisk/app_imgui.cpp:1685 src/mzdisk/dialogs_imgui.cpp:1134
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:740
 #: src/mzdisk/panels/panel_create_imgui.cpp:550
-#: src/mzdisk/panels/panel_create_imgui.cpp:669
-#: src/mzdisk/panels/panel_create_imgui.cpp:704
+#: src/mzdisk/panels/panel_create_imgui.cpp:671
+#: src/mzdisk/panels/panel_create_imgui.cpp:706
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:764
 #: src/mzdisk/panels/panel_map_imgui.cpp:932
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:755
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:291
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:292
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1314
 #: src/mzdisk/panels/panel_raw_io_imgui.cpp:228
 #: src/mzdisk/panels/panel_raw_io_imgui.cpp:282
-#: src/mzdisk/panels/panel_raw_io_imgui.cpp:400
+#: src/mzdisk/panels/panel_raw_io_imgui.cpp:402
 msgid "File"
 msgstr "Plik"
 
-#: src/mzdisk/app_imgui.cpp:1605
+#: src/mzdisk/app_imgui.cpp:1694
 msgid "Maximum number of windows reached."
 msgstr "Osiągnięto maksymalną liczbę okien."
 
-#: src/mzdisk/app_imgui.cpp:1608 src/mzdisk/app_imgui.cpp:2672
-#: src/mzdisk/app_imgui.cpp:3372
+#: src/mzdisk/app_imgui.cpp:1697 src/mzdisk/app_imgui.cpp:2762
+#: src/mzdisk/app_imgui.cpp:3462
 msgid "New Disk..."
 msgstr "Nowy dysk..."
 
-#: src/mzdisk/app_imgui.cpp:1612 src/mzdisk/app_imgui.cpp:3367
+#: src/mzdisk/app_imgui.cpp:1701 src/mzdisk/app_imgui.cpp:3457
 msgid "Open Disk..."
 msgstr "Otwórz dysk..."
 
-#: src/mzdisk/app_imgui.cpp:1616
+#: src/mzdisk/app_imgui.cpp:1705
 msgid "Open Recent"
 msgstr "Otwórz ostatnie"
 
-#: src/mzdisk/app_imgui.cpp:1681 src/mzdisk/app_imgui.cpp:3283
+#: src/mzdisk/app_imgui.cpp:1770 src/mzdisk/app_imgui.cpp:3373
 msgid "Shift+click to open in a new window"
 msgstr "Shift+kliknięcie otwiera w nowym oknie"
 
-#: src/mzdisk/app_imgui.cpp:1685
+#: src/mzdisk/app_imgui.cpp:1774
 msgid "Clear Recent"
 msgstr "Wyczyść ostatnie"
 
-#: src/mzdisk/app_imgui.cpp:1696 src/mzdisk/dialogs_imgui.cpp:968
+#: src/mzdisk/app_imgui.cpp:1785 src/mzdisk/dialogs_imgui.cpp:978
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:289
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:634
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1115
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1118
 msgid "Save As..."
 msgstr "Zapisz jako..."
 
-#: src/mzdisk/app_imgui.cpp:1701
+#: src/mzdisk/app_imgui.cpp:1790
 msgid "Save Copy As..."
 msgstr "Zapisz kopię jako..."
 
-#: src/mzdisk/app_imgui.cpp:1708
+#: src/mzdisk/app_imgui.cpp:1797
 msgid "Close Disk"
 msgstr "Zamknij dysk"
 
-#: src/mzdisk/app_imgui.cpp:1714
+#: src/mzdisk/app_imgui.cpp:1803
 msgid "Settings..."
 msgstr "Ustawienia..."
 
-#: src/mzdisk/app_imgui.cpp:1726
+#: src/mzdisk/app_imgui.cpp:1815
 msgid "Duplicate Process"
 msgstr "Duplikuj proces"
 
-#: src/mzdisk/app_imgui.cpp:1737
+#: src/mzdisk/app_imgui.cpp:1826
 msgid "View"
 msgstr "Widok"
 
-#: src/mzdisk/app_imgui.cpp:1763
+#: src/mzdisk/app_imgui.cpp:1852
 msgid "User Manual"
 msgstr "Podręcznik użytkownika"
 
-#: src/mzdisk/app_imgui.cpp:1766
+#: src/mzdisk/app_imgui.cpp:1855
 msgid "Keyboard Shortcuts..."
 msgstr "Skróty klawiszowe..."
 
-#: src/mzdisk/app_imgui.cpp:1770
+#: src/mzdisk/app_imgui.cpp:1859
 msgid "Project Website"
 msgstr "Strona projektu"
 
-#: src/mzdisk/app_imgui.cpp:1773
+#: src/mzdisk/app_imgui.cpp:1862
 msgid "Report a Bug"
 msgstr "Zgłoś błąd"
 
-#: src/mzdisk/app_imgui.cpp:1777
+#: src/mzdisk/app_imgui.cpp:1866
 msgid "About mzdisk..."
 msgstr "O programie mzdisk..."
 
-#: src/mzdisk/app_imgui.cpp:1858 src/mzdisk/app_imgui.cpp:1871
-#: src/mzdisk/app_imgui.cpp:1989 src/mzdisk/app_imgui.cpp:1993
+#: src/mzdisk/app_imgui.cpp:1948 src/mzdisk/app_imgui.cpp:1961
+#: src/mzdisk/app_imgui.cpp:2079 src/mzdisk/app_imgui.cpp:2083
 msgid "Reload"
 msgstr "Przeładuj"
 
-#: src/mzdisk/app_imgui.cpp:1862 src/mzdisk/app_imgui.cpp:1867
+#: src/mzdisk/app_imgui.cpp:1952 src/mzdisk/app_imgui.cpp:1957
 msgid "Reload failed"
 msgstr "Przeładowanie nieudane"
 
-#: src/mzdisk/app_imgui.cpp:1935
+#: src/mzdisk/app_imgui.cpp:2025
 #, c-format
 msgid "Files that lose details: %d of %d"
 msgstr "Pliki, które stracą dane: %d z %d"
 
-#: src/mzdisk/app_imgui.cpp:1936
+#: src/mzdisk/app_imgui.cpp:2026
 msgid "The target cannot store these file details:"
 msgstr "Cel nie może zapisać tych danych plików:"
 
-#: src/mzdisk/app_imgui.cpp:1940
+#: src/mzdisk/app_imgui.cpp:2030
 msgid "Copy keeps the files in the source, Move anyway deletes them."
 msgstr "Kopiuj zostawia pliki w źródle, Przenieś mimo to je usuwa."
 
-#: src/mzdisk/app_imgui.cpp:1986
+#: src/mzdisk/app_imgui.cpp:2076
 #, c-format
 msgid "Reload \"%s\" from the file?"
 msgstr "Przeładować \"%s\" z pliku?"
 
-#: src/mzdisk/app_imgui.cpp:1991
+#: src/mzdisk/app_imgui.cpp:2081
 msgid "All unsaved changes will be discarded!"
 msgstr "Wszystkie niezapisane zmiany zostaną utracone!"
 
-#: src/mzdisk/app_imgui.cpp:2011 src/mzdisk/panels/panel_qd_imgui.cpp:1423
+#: src/mzdisk/app_imgui.cpp:2101 src/mzdisk/panels/panel_qd_imgui.cpp:1423
 msgid "Auto rename"
 msgstr "Automatyczna zmiana nazwy"
 
-#: src/mzdisk/app_imgui.cpp:2011 src/mzdisk/panels/panel_qd_imgui.cpp:1298
+#: src/mzdisk/app_imgui.cpp:2101 src/mzdisk/panels/panel_qd_imgui.cpp:1298
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1423
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1624
 msgid "Replace"
 msgstr "Zastąp"
 
-#: src/mzdisk/app_imgui.cpp:2029
+#: src/mzdisk/app_imgui.cpp:2119
 msgid "The window cannot be closed while the disk is being defragmented."
 msgstr "Nie można zamknąć okna podczas defragmentacji dysku."
 
-#: src/mzdisk/app_imgui.cpp:2048
+#: src/mzdisk/app_imgui.cpp:2138
 msgid "Defragmentation in progress"
 msgstr "Trwa defragmentacja"
 
-#: src/mzdisk/app_imgui.cpp:2049
+#: src/mzdisk/app_imgui.cpp:2139
 msgid "mzdisk will exit when the defragmentation finishes."
 msgstr "mzdisk zakończy działanie po zakończeniu defragmentacji."
 
-#: src/mzdisk/app_imgui.cpp:2050
+#: src/mzdisk/app_imgui.cpp:2140
 msgid "Exit When Done##exit_busy"
 msgstr "Zakończ po ukończeniu##exit_busy"
 
-#: src/mzdisk/app_imgui.cpp:2078 src/mzdisk/app_imgui.cpp:2264
+#: src/mzdisk/app_imgui.cpp:2168 src/mzdisk/app_imgui.cpp:2354
 msgid "Sharp MZ disk image manager"
 msgstr "Menedżer obrazów dyskowych Sharp MZ"
 
-#: src/mzdisk/app_imgui.cpp:2139
+#: src/mzdisk/app_imgui.cpp:2229
 msgid "About mzdisk"
 msgstr "O programie mzdisk"
 
-#: src/mzdisk/app_imgui.cpp:2194
+#: src/mzdisk/app_imgui.cpp:2284
 msgid "Author"
 msgstr "Autor"
 
-#: src/mzdisk/app_imgui.cpp:2195
+#: src/mzdisk/app_imgui.cpp:2285
 msgid "Copyright"
 msgstr "Copyright"
 
-#: src/mzdisk/app_imgui.cpp:2196
+#: src/mzdisk/app_imgui.cpp:2286
 msgid "License"
 msgstr "Licencja"
 
-#: src/mzdisk/app_imgui.cpp:2197
+#: src/mzdisk/app_imgui.cpp:2287
 msgid "Source code"
 msgstr "Kod źródłowy"
 
-#: src/mzdisk/app_imgui.cpp:2282
+#: src/mzdisk/app_imgui.cpp:2372
 msgid "Library versions"
 msgstr "Wersje bibliotek"
 
-#: src/mzdisk/app_imgui.cpp:2289
+#: src/mzdisk/app_imgui.cpp:2379
 msgid "External dependencies"
 msgstr "Zewnętrzne zależności"
 
-#: src/mzdisk/app_imgui.cpp:2298
+#: src/mzdisk/app_imgui.cpp:2388
 msgid "Close##about"
 msgstr "Zamknij##about"
 
-#: src/mzdisk/app_imgui.cpp:2336
+#: src/mzdisk/app_imgui.cpp:2426
 msgid "Keyboard Shortcuts"
 msgstr "Skróty klawiszowe"
 
-#: src/mzdisk/app_imgui.cpp:2415
+#: src/mzdisk/app_imgui.cpp:2505
 msgid "Close##shortcuts"
 msgstr "Zamknij##shortcuts"
 
-#: src/mzdisk/app_imgui.cpp:2529 src/mzdisk/app_imgui.cpp:2533
+#: src/mzdisk/app_imgui.cpp:2619 src/mzdisk/app_imgui.cpp:2623
 msgid "Save As"
 msgstr "Zapisz jako"
 
-#: src/mzdisk/app_imgui.cpp:2530 src/mzdisk/app_imgui.cpp:2560
+#: src/mzdisk/app_imgui.cpp:2620 src/mzdisk/app_imgui.cpp:2650
 msgid "The window keeps the original file."
 msgstr "Okno pozostaje przy oryginalnym pliku."
 
-#: src/mzdisk/app_imgui.cpp:2559 src/mzdisk/app_imgui.cpp:2562
+#: src/mzdisk/app_imgui.cpp:2649 src/mzdisk/app_imgui.cpp:2652
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:636
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1121
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1124
 msgid "Save Copy As"
 msgstr "Zapisz kopię jako"
 
-#: src/mzdisk/app_imgui.cpp:2650
+#: src/mzdisk/app_imgui.cpp:2740
 msgid "Open Disk... (Ctrl+O)"
 msgstr "Otwórz dysk... (Ctrl+O)"
 
-#: src/mzdisk/app_imgui.cpp:2655
+#: src/mzdisk/app_imgui.cpp:2745
 msgid "Save (Ctrl+S)"
 msgstr "Zapisz (Ctrl+S)"
 
-#: src/mzdisk/app_imgui.cpp:2661
+#: src/mzdisk/app_imgui.cpp:2751
 msgid "Reload Quick Disk image"
 msgstr "Przeładuj obraz Quick Disk"
 
-#: src/mzdisk/app_imgui.cpp:2661
+#: src/mzdisk/app_imgui.cpp:2751
 msgid "Reload DSK image"
 msgstr "Przeładuj obraz DSK"
 
-#: src/mzdisk/app_imgui.cpp:2672
+#: src/mzdisk/app_imgui.cpp:2762
 msgid "New Disk"
 msgstr "Nowy dysk"
 
-#: src/mzdisk/app_imgui.cpp:2678
+#: src/mzdisk/app_imgui.cpp:2768
 msgid "New Window (Ctrl+N)"
 msgstr "Nowe okno (Ctrl+N)"
 
-#: src/mzdisk/app_imgui.cpp:2716
+#: src/mzdisk/app_imgui.cpp:2806
 msgid "No disk loaded"
 msgstr "Żaden dysk nie jest wczytany"
 
-#: src/mzdisk/app_imgui.cpp:2726
+#: src/mzdisk/app_imgui.cpp:2816
 #, c-format
 msgid "Defragmenting %d / %d"
 msgstr "Defragmentacja %d / %d"
 
-#: src/mzdisk/app_imgui.cpp:2728
+#: src/mzdisk/app_imgui.cpp:2818
 msgid "Defragmenting..."
 msgstr "Defragmentacja..."
 
-#: src/mzdisk/app_imgui.cpp:2748
+#: src/mzdisk/app_imgui.cpp:2838
 #: src/mzdisk/panels/panel_geometry_imgui.cpp:1187
 #: src/mzdisk/panels/panel_map_imgui.cpp:779
 #, c-format
@@ -1238,7 +1238,7 @@ msgstr[0] "%d ścieżka"
 msgstr[1] "%d ścieżki"
 msgstr[2] "%d ścieżek"
 
-#: src/mzdisk/app_imgui.cpp:2751 src/mzdisk/panels/panel_info.c:361
+#: src/mzdisk/app_imgui.cpp:2841 src/mzdisk/panels/panel_info.c:362
 #: src/mzdisk/panels/panel_qd_info.c:155 src/mzdisk/panels/panel_qd_info.c:158
 #: src/mzdisk/panels/panel_qd_info.c:162 src/mzdisk/panels/panel_qd_info.c:203
 #: src/mzdisk/panels/panel_qd_info.c:207 src/mzdisk/panels/panel_qd_maint.c:299
@@ -1252,32 +1252,32 @@ msgstr[2] "%d ścieżek"
 msgid "%u B"
 msgstr "%u B"
 
-#: src/mzdisk/app_imgui.cpp:2806 src/mzdisk/panels/panel_dir_imgui.cpp:198
-#: src/mzdisk/panels/panel_info_imgui.cpp:1157
+#: src/mzdisk/app_imgui.cpp:2896 src/mzdisk/panels/panel_dir_imgui.cpp:198
+#: src/mzdisk/panels/panel_info_imgui.cpp:1185
 msgid ""
 "Defragmentation in progress. The disk cannot be read or changed until it "
 "finishes."
 msgstr ""
 "Trwa defragmentacja. Do jej zakończenia dysku nie można odczytać ani zmienić."
 
-#: src/mzdisk/app_imgui.cpp:3177
+#: src/mzdisk/app_imgui.cpp:3267
 msgid "Sharp MZ disk image manager. Open a disk image to begin."
 msgstr ""
 "Menedżer obrazów dyskowych Sharp MZ. Otwórz obraz dysku, aby rozpocząć."
 
-#: src/mzdisk/app_imgui.cpp:3378 src/mzdisk/file_places_imgui.cpp:239
+#: src/mzdisk/app_imgui.cpp:3468 src/mzdisk/file_places_imgui.cpp:221
 msgid "Recent"
 msgstr "Ostatnie"
 
-#: src/mzdisk/app_imgui.cpp:3399
+#: src/mzdisk/app_imgui.cpp:3489
 msgid "Disclaimer"
 msgstr "Zastrzeżenie"
 
-#: src/mzdisk/app_imgui.cpp:3403
+#: src/mzdisk/app_imgui.cpp:3493
 msgid "Always work on a copy of your DSK image, never on the original."
 msgstr "Zawsze pracuj na kopii obrazu DSK, nigdy na oryginale."
 
-#: src/mzdisk/app_imgui.cpp:3404
+#: src/mzdisk/app_imgui.cpp:3494
 msgid ""
 "The author provides no warranty and accepts no liability for data loss or "
 "damage resulting from use of the mzdisk project tools."
@@ -1285,65 +1285,65 @@ msgstr ""
 "Autor nie udziela żadnej gwarancji ani nie ponosi odpowiedzialności za "
 "utratę lub uszkodzenie danych wynikające z używania narzędzi projektu mzdisk."
 
-#: src/mzdisk/app_imgui.cpp:3406
+#: src/mzdisk/app_imgui.cpp:3496
 msgid "Distributed under the GPLv3 license, without warranty."
 msgstr "Rozpowszechniane na licencji GPLv3, bez gwarancji."
 
-#: src/mzdisk/app_imgui.cpp:3444 src/mzdisk/app_imgui.cpp:3452
+#: src/mzdisk/app_imgui.cpp:3534 src/mzdisk/app_imgui.cpp:3542
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1178
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1431
 msgid "Export block"
 msgstr "Eksport bloku"
 
-#: src/mzdisk/app_imgui.cpp:3455
+#: src/mzdisk/app_imgui.cpp:3545
 msgid "Export block failed"
 msgstr "Eksport bloku nieudany"
 
-#: src/mzdisk/app_imgui.cpp:3457 src/mzdisk/panels/panel_boot.c:867
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:958
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:1005
+#: src/mzdisk/app_imgui.cpp:3547 src/mzdisk/panels/panel_boot.c:867
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:959
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:1006
 #: src/mzdisk/panels/panel_qd_imgui.cpp:238
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:322
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1154
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1157
 msgid "Choose another file name."
 msgstr "Wybierz inną nazwę pliku."
 
-#: src/mzdisk/app_imgui.cpp:4005
+#: src/mzdisk/app_imgui.cpp:4108
 msgid "This is an MZF file, not a disk image."
 msgstr "To jest plik MZF, a nie obraz dysku."
 
-#: src/mzdisk/app_imgui.cpp:4009
+#: src/mzdisk/app_imgui.cpp:4112
 msgid "Drop MZF files on the Directory panel of an open disk."
 msgstr "Pliki MZF upuszczaj na panel Katalog otwartego dysku."
 
-#: src/mzdisk/app_imgui.cpp:4528 src/mzdisk/app_imgui.cpp:4531
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1806
+#: src/mzdisk/app_imgui.cpp:4690 src/mzdisk/app_imgui.cpp:4693
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1810
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:89
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:91
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:96
 msgid "Check"
 msgstr "Kontrola"
 
-#: src/mzdisk/app_imgui.cpp:4582 src/mzdisk/app_imgui.cpp:4696
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1870
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1476
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1622
+#: src/mzdisk/app_imgui.cpp:4744 src/mzdisk/app_imgui.cpp:4858
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1874
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1480
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1626
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:183
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:355
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:358
 msgid "Format"
 msgstr "Formatuj"
 
-#: src/mzdisk/app_imgui.cpp:4692 src/mzdisk/panels/panel_cpm_imgui.cpp:1839
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1866
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1417
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1472
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1591
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1618
+#: src/mzdisk/app_imgui.cpp:4854 src/mzdisk/panels/panel_cpm_imgui.cpp:1843
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1870
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1421
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1476
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1595
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1622
 msgid "Format File Area"
 msgstr "Formatowanie obszaru plików"
 
-#: src/mzdisk/app_imgui.cpp:4693 src/mzdisk/panels/panel_cpm_imgui.cpp:1867
+#: src/mzdisk/app_imgui.cpp:4855 src/mzdisk/panels/panel_cpm_imgui.cpp:1871
 msgid ""
 "This will erase the entire CP/M directory. All files will become "
 "inaccessible. System tracks will be preserved."
@@ -1351,60 +1351,60 @@ msgstr ""
 "To wymaże cały CP/M directory. Wszystkie pliki staną się niedostępne. "
 "Ścieżki systemowe zostaną zachowane."
 
-#: src/mzdisk/app_imgui.cpp:4694 src/mzdisk/panels/panel_cpm_imgui.cpp:1868
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1432
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1474
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1620
+#: src/mzdisk/app_imgui.cpp:4856 src/mzdisk/panels/panel_cpm_imgui.cpp:1872
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1436
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1478
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1624
 msgid "WARNING: This operation cannot be undone!"
 msgstr "UWAGA: Tej operacji nie można cofnąć!"
 
-#: src/mzdisk/app_imgui.cpp:4711 src/mzdisk/app_imgui.cpp:4748
+#: src/mzdisk/app_imgui.cpp:4873 src/mzdisk/app_imgui.cpp:4910
 #: src/mzdisk/save_flow_imgui.cpp:81 src/mzdisk/save_flow_imgui.cpp:90
 #: src/mzdisk/save_flow_imgui.cpp:93 src/mzdisk/save_flow_imgui.cpp:135
 #: src/mzdisk/save_flow_imgui.cpp:179 src/mzdisk/save_flow_imgui.cpp:187
 msgid "Save failed"
 msgstr "Zapis nieudany"
 
-#: src/mzdisk/app_imgui.cpp:4713 src/mzdisk/save_flow_imgui.cpp:76
+#: src/mzdisk/app_imgui.cpp:4875 src/mzdisk/save_flow_imgui.cpp:76
 #: src/mzdisk/save_flow_imgui.cpp:188
 msgid "The disk stays open with unsaved changes."
 msgstr "Dysk pozostaje otwarty z niezapisanymi zmianami."
 
-#: src/mzdisk/app_imgui.cpp:4721 src/mzdisk/panels/panel_cpm_imgui.cpp:1678
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1453
+#: src/mzdisk/app_imgui.cpp:4883 src/mzdisk/panels/panel_cpm_imgui.cpp:1682
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1457
 msgid "New name (NAME.EXT)"
 msgstr "Nowa nazwa (NAME.EXT)"
 
-#: src/mzdisk/app_imgui.cpp:4726 src/mzdisk/save_flow_imgui.cpp:247
+#: src/mzdisk/app_imgui.cpp:4888 src/mzdisk/save_flow_imgui.cpp:247
 #, c-format
 msgid "Disk \"%s\" has unsaved changes."
 msgstr "Dysk \"%s\" ma niezapisane zmiany."
 
-#: src/mzdisk/app_imgui.cpp:4727 src/mzdisk/app_imgui.cpp:4751
+#: src/mzdisk/app_imgui.cpp:4889 src/mzdisk/app_imgui.cpp:4913
 #: src/mzdisk/save_flow_imgui.cpp:248 src/mzdisk/save_flow_imgui.cpp:260
 #: src/mzdisk/save_flow_imgui.cpp:292
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1837
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1901
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:885
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1838
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1902
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:886
 msgid "Unsaved Changes"
 msgstr "Niezapisane zmiany"
 
-#: src/mzdisk/app_imgui.cpp:4728 src/mzdisk/save_flow_imgui.cpp:249
+#: src/mzdisk/app_imgui.cpp:4890 src/mzdisk/save_flow_imgui.cpp:249
 #: src/mzdisk/save_flow_imgui.cpp:261
 msgid "Don't Save"
 msgstr "Nie zapisuj"
 
-#: src/mzdisk/app_imgui.cpp:4738 src/mzdisk/panels/panel_cpm.c:502
+#: src/mzdisk/app_imgui.cpp:4900 src/mzdisk/panels/panel_cpm.c:507
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:769
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:793
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1642
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1646
 #, c-format
 msgid "%s (user %d)"
 msgstr "%s (użytkownik %d)"
 
-#: src/mzdisk/app_imgui.cpp:4741 src/mzdisk/panels/panel_cpm_imgui.cpp:1648
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1277
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1423
+#: src/mzdisk/app_imgui.cpp:4903 src/mzdisk/panels/panel_cpm_imgui.cpp:1652
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1281
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1427
 #: src/mzdisk/panels/panel_qd_imgui.cpp:990
 #, c-format
 msgid "Delete %d file?"
@@ -1413,12 +1413,12 @@ msgstr[0] "Usunąć %d plik?"
 msgstr[1] "Usunąć %d pliki?"
 msgstr[2] "Usunąć %d plików?"
 
-#: src/mzdisk/app_imgui.cpp:4742 src/mzdisk/panels/panel_cpm_imgui.cpp:336
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1651
+#: src/mzdisk/app_imgui.cpp:4904 src/mzdisk/panels/panel_cpm_imgui.cpp:336
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1655
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:290
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1280
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1284
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:369
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1426
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1430
 #: src/mzdisk/panels/panel_qd_imgui.cpp:95
 #: src/mzdisk/panels/panel_qd_imgui.cpp:102
 #: src/mzdisk/panels/panel_qd_imgui.cpp:991
@@ -1427,76 +1427,76 @@ msgstr[2] "Usunąć %d plików?"
 msgid "Delete"
 msgstr "Usuń"
 
-#: src/mzdisk/app_imgui.cpp:4752 src/mzdisk/save_flow_imgui.cpp:293
+#: src/mzdisk/app_imgui.cpp:4914 src/mzdisk/save_flow_imgui.cpp:293
 msgid "These disks have unsaved changes:"
 msgstr "Te dyski mają niezapisane zmiany:"
 
-#: src/mzdisk/app_imgui.cpp:4753 src/mzdisk/save_flow_imgui.cpp:294
+#: src/mzdisk/app_imgui.cpp:4915 src/mzdisk/save_flow_imgui.cpp:294
 msgid "Discard All"
 msgstr "Odrzuć wszystko"
 
-#: src/mzdisk/app_imgui.cpp:4753 src/mzdisk/save_flow_imgui.cpp:294
+#: src/mzdisk/app_imgui.cpp:4915 src/mzdisk/save_flow_imgui.cpp:294
 msgid "Save All"
 msgstr "Zapisz wszystko"
 
-#: src/mzdisk/app_imgui.cpp:4761 src/mzdisk/panels/panel_cpm_imgui.cpp:1757
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1358
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1485
+#: src/mzdisk/app_imgui.cpp:4923 src/mzdisk/panels/panel_cpm_imgui.cpp:1761
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1362
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1489
 msgid "Error"
 msgstr "Błąd"
 
-#: src/mzdisk/dialogs_imgui.cpp:797 src/mzdisk/dialogs_imgui.cpp:861
-#: src/mzdisk/dialogs_imgui.cpp:901 src/mzdisk/dialogs_imgui.cpp:967
-#: src/mzdisk/dialogs_imgui.cpp:1035 src/mzdisk/dialogs_imgui.cpp:1186
-#: src/mzdisk/dialogs_imgui.cpp:1241 src/mzdisk/dialogs_imgui.cpp:1320
-#: src/mzdisk/dialogs_imgui.cpp:1360
-#: src/mzdisk/panels/panel_settings_imgui.cpp:532
+#: src/mzdisk/dialogs_imgui.cpp:807 src/mzdisk/dialogs_imgui.cpp:871
+#: src/mzdisk/dialogs_imgui.cpp:911 src/mzdisk/dialogs_imgui.cpp:977
+#: src/mzdisk/dialogs_imgui.cpp:1045 src/mzdisk/dialogs_imgui.cpp:1196
+#: src/mzdisk/dialogs_imgui.cpp:1251 src/mzdisk/dialogs_imgui.cpp:1330
+#: src/mzdisk/dialogs_imgui.cpp:1370
+#: src/mzdisk/panels/panel_settings_imgui.cpp:534
 msgid "Cancel"
 msgstr "Anuluj"
 
-#: src/mzdisk/dialogs_imgui.cpp:900
+#: src/mzdisk/dialogs_imgui.cpp:910
 msgid "Move files"
 msgstr "Przenoszenie plików"
 
-#: src/mzdisk/dialogs_imgui.cpp:902
+#: src/mzdisk/dialogs_imgui.cpp:912
 msgid "Copy"
 msgstr "Kopiuj"
 
-#: src/mzdisk/dialogs_imgui.cpp:903
+#: src/mzdisk/dialogs_imgui.cpp:913
 msgid "Move anyway"
 msgstr "Przenieś mimo to"
 
-#: src/mzdisk/dialogs_imgui.cpp:962
+#: src/mzdisk/dialogs_imgui.cpp:972
 msgid "File changed on disk"
 msgstr "Plik na dysku został zmieniony"
 
-#: src/mzdisk/dialogs_imgui.cpp:965
+#: src/mzdisk/dialogs_imgui.cpp:975
 msgid "Overwriting it discards those changes."
 msgstr "Nadpisanie go odrzuci te zmiany."
 
-#: src/mzdisk/dialogs_imgui.cpp:966
+#: src/mzdisk/dialogs_imgui.cpp:976
 msgid "The file is also open in another window."
 msgstr "Plik jest otwarty także w innym oknie."
 
-#: src/mzdisk/dialogs_imgui.cpp:969 src/mzdisk/dialogs_imgui.cpp:1038
+#: src/mzdisk/dialogs_imgui.cpp:979 src/mzdisk/dialogs_imgui.cpp:1048
 #: src/mzdisk/panels/panel_create_imgui.cpp:555
 #: src/mzdisk/panels/panel_raw_io_imgui.cpp:287
-#: src/mzdisk/panels/panel_settings_imgui.cpp:155
+#: src/mzdisk/panels/panel_settings_imgui.cpp:158
 msgid "Overwrite"
 msgstr "Nadpisz"
 
-#: src/mzdisk/dialogs_imgui.cpp:1034
+#: src/mzdisk/dialogs_imgui.cpp:1044
 #: src/mzdisk/panels/panel_create_imgui.cpp:552
 #: src/mzdisk/panels/panel_raw_io_imgui.cpp:284
 msgid "File already exists"
 msgstr "Plik już istnieje"
 
-#: src/mzdisk/dialogs_imgui.cpp:1036
-#: src/mzdisk/panels/panel_settings_imgui.cpp:156
+#: src/mzdisk/dialogs_imgui.cpp:1046
+#: src/mzdisk/panels/panel_settings_imgui.cpp:159
 msgid "Skip"
 msgstr "Pomin"
 
-#: src/mzdisk/dialogs_imgui.cpp:1037 src/mzdisk/dialogs_imgui.cpp:1416
+#: src/mzdisk/dialogs_imgui.cpp:1047 src/mzdisk/dialogs_imgui.cpp:1426
 #: src/mzdisk/panels/panel_boot_imgui.cpp:463
 #: src/mzdisk/panels/panel_boot_imgui.cpp:509
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:336
@@ -1508,47 +1508,52 @@ msgstr "Pomin"
 msgid "Rename"
 msgstr "Zmień nazwę"
 
-#: src/mzdisk/dialogs_imgui.cpp:1039
+#: src/mzdisk/dialogs_imgui.cpp:1049
 msgid "Apply to all remaining files"
 msgstr "Zastosuj do wszystkich pozostałych plików"
 
-#: src/mzdisk/dialogs_imgui.cpp:1118
+#: src/mzdisk/dialogs_imgui.cpp:1128
 msgid "OK##dlg_error_ok"
 msgstr "OK##dlg_error_ok"
 
-#: src/mzdisk/dialogs_imgui.cpp:1129
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:989
+#: src/mzdisk/dialogs_imgui.cpp:1139
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:990
 msgid "Reason"
 msgstr "Przyczyna"
 
-#: src/mzdisk/dialogs_imgui.cpp:1241 src/mzdisk/dialogs_imgui.cpp:1321
-#: src/mzdisk/dialogs_imgui.cpp:1361
+#: src/mzdisk/dialogs_imgui.cpp:1251 src/mzdisk/dialogs_imgui.cpp:1331
+#: src/mzdisk/dialogs_imgui.cpp:1371
 msgid "OK##dlg_form_ok"
 msgstr "OK##dlg_form_ok"
 
-#: src/mzdisk/dialogs_imgui.cpp:1392
-#: src/mzdisk/panels/panel_create_imgui.cpp:747
-#: src/mzdisk/panels/panel_raw_io_imgui.cpp:425
+#: src/mzdisk/dialogs_imgui.cpp:1402
+#: src/mzdisk/panels/panel_create_imgui.cpp:749
+#: src/mzdisk/panels/panel_raw_io_imgui.cpp:427
 msgid "Close"
 msgstr "Zamknij"
 
-#: src/mzdisk/dialogs_imgui.cpp:1409
+#: src/mzdisk/dialogs_imgui.cpp:1419
 msgid "Current name"
 msgstr "Obecna nazwa"
 
-#: src/mzdisk/dialogs_imgui.cpp:1442
+#: src/mzdisk/dialogs_imgui.cpp:1452
 msgid "OK##dlg_rename_ok"
 msgstr "OK##dlg_rename_ok"
 
-#: src/mzdisk/dragdrop.h:74
+#: src/mzdisk/dragdrop.h:80
 msgid "The source changed after the drag started. Drag the files again."
 msgstr ""
 "Źródło zmieniło się po rozpoczęciu przeciągania. Przeciągnij pliki ponownie."
 
-#: src/mzdisk/dragdrop.h:84
+#: src/mzdisk/dragdrop.h:90
 msgid "The target changed after the drag started. Drag the files again."
 msgstr ""
 "Cel zmienił się po rozpoczęciu przeciągania. Przeciągnij pliki ponownie."
+
+#: src/mzdisk/dragdrop.h:101
+msgid ""
+"The file is longer than 65535 bytes. Only a CP/M or MRS disk can store it."
+msgstr "Plik jest dłuższy niż 65535 bajtów. Zmieści go tylko dysk CP/M lub MRS."
 
 #: src/mzdisk/panels/panel_boot.c:41
 msgid "Mini"
@@ -1627,20 +1632,20 @@ msgstr "Ustawienie nagłówka nie powiodło się"
 #: src/mzdisk/panels/panel_boot.c:904
 #: src/mzdisk/panels/panel_boot_imgui.cpp:793
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:517
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:906
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:910
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:420
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:922
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:926
 #: src/mzdisk/panels/panel_map_imgui.cpp:867
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:563
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:886
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1490
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:890
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1494
 #: src/mzdisk/panels/panel_qd_imgui.cpp:127
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1025
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1147
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1277
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1314
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:988
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:989
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:990
 msgid "Name"
 msgstr "Nazwa"
 
@@ -1651,18 +1656,18 @@ msgstr "Kodowanie nazw"
 
 #: src/mzdisk/panels/panel_boot.c:904
 #: src/mzdisk/panels/panel_boot_imgui.cpp:827
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1337
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1341
 msgid "File type"
 msgstr "Typ pliku"
 
 #: src/mzdisk/panels/panel_boot.c:904
 #: src/mzdisk/panels/panel_boot_imgui.cpp:830
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:517
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:908
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:912
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:420
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:923
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:927
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:563
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:889
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:893
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1026
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1314
 msgid "Size"
@@ -1675,7 +1680,7 @@ msgstr "Adres początkowy"
 
 #: src/mzdisk/panels/panel_boot.c:905
 #: src/mzdisk/panels/panel_boot_imgui.cpp:834
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1337
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1341
 msgid "Exec address"
 msgstr "Exec adres"
 
@@ -1736,9 +1741,9 @@ msgstr "Ścieżki systemowe"
 msgid "Abs. track range"
 msgstr "Abs. zakres ścieżek"
 
-#: src/mzdisk/panels/panel_boot.c:912 src/mzdisk/panels/panel_info.c:563
+#: src/mzdisk/panels/panel_boot.c:912 src/mzdisk/panels/panel_info.c:564
 #: src/mzdisk/panels/panel_boot_imgui.cpp:901
-#: src/mzdisk/panels/panel_info_imgui.cpp:637
+#: src/mzdisk/panels/panel_info_imgui.cpp:676
 msgid "Total size"
 msgstr "Całkowity rozmiar"
 
@@ -1777,50 +1782,50 @@ msgstr "Sharp MRS"
 msgid "Sharp Lemmings"
 msgstr "Sharp Lemmings"
 
-#: src/mzdisk/panels/panel_create.c:568 src/mzdisk/panels/panel_geometry.c:449
+#: src/mzdisk/panels/panel_create.c:571 src/mzdisk/panels/panel_geometry.c:449
 #, c-format
 msgid "Memory allocation failed"
 msgstr "Alokacja pamięci nie powiodła się"
 
-#: src/mzdisk/panels/panel_create.c:581
+#: src/mzdisk/panels/panel_create.c:584
 msgid "Error formatting MZ-BASIC disk"
 msgstr "Błąd formatowania dysku MZ-BASIC"
 
-#: src/mzdisk/panels/panel_create.c:585
+#: src/mzdisk/panels/panel_create.c:588
 msgid "Error formatting CP/M SD disk"
 msgstr "Błąd formatowania dysku CP/M SD"
 
-#: src/mzdisk/panels/panel_create.c:589
+#: src/mzdisk/panels/panel_create.c:592
 msgid "Error formatting CP/M HD disk"
 msgstr "Błąd formatowania dysku CP/M HD"
 
-#: src/mzdisk/panels/panel_create.c:593
+#: src/mzdisk/panels/panel_create.c:596
 msgid "Error creating MRS DSK image"
 msgstr "Błąd tworzenia obrazu DSK MRS"
 
-#: src/mzdisk/panels/panel_create.c:597
+#: src/mzdisk/panels/panel_create.c:600
 msgid "Error creating DSK image"
 msgstr "Błąd tworzenia obrazu DSK"
 
-#: src/mzdisk/panels/panel_create.c:619
+#: src/mzdisk/panels/panel_create.c:622
 #, c-format
 msgid "MRS filesystem initialization failed: %s"
 msgstr "Inicjalizacja systemu plików MRS nie powiodła się: %s"
 
-#: src/mzdisk/panels/panel_create.c:638
+#: src/mzdisk/panels/panel_create.c:641
 #, c-format
 msgid "Cannot save DSK file: %s"
 msgstr "Nie można zapisać pliku DSK: %s"
 
-#: src/mzdisk/panels/panel_create.c:681
+#: src/mzdisk/panels/panel_create.c:684
 msgid "Format this disk before adding files."
 msgstr "Sformatuj ten dysk przed dodaniem plików."
 
-#: src/mzdisk/panels/panel_create.c:704
+#: src/mzdisk/panels/panel_create.c:707
 msgid "Cannot create Quick Disk image: "
 msgstr "Nie można utworzyć obrazu Quick Disk: "
 
-#: src/mzdisk/panels/panel_create.c:729
+#: src/mzdisk/panels/panel_create.c:732
 msgid "Cannot save Quick Disk file: "
 msgstr "Nie można zapisać pliku Quick Disk: "
 
@@ -1995,17 +2000,17 @@ msgid "Sharp MZ JP ASCII"
 msgstr "Sharp MZ JP ASCII"
 
 #: src/mzdisk/panels/panel_hexdump.c:1340
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:401
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:402
 msgid "Sharp MZ EU (UTF-8)"
 msgstr "Sharp MZ EU (UTF-8)"
 
 #: src/mzdisk/panels/panel_hexdump.c:1352
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:401
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:402
 msgid "Sharp MZ JP (UTF-8)"
 msgstr "Sharp MZ JP (UTF-8)"
 
 #: src/mzdisk/panels/panel_hexdump.c:1364
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:400
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:401
 #, c-format
 msgid "Character '%c' cannot be encoded in %s"
 msgstr "Znaku '%c' nie można zakodować w %s"
@@ -2016,7 +2021,7 @@ msgstr "Zapis nie powiódł się"
 
 #: src/mzdisk/panels/panel_hexdump.c:1647
 #: src/mzdisk/panels/panel_hexdump.c:1657
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1156
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1157
 msgid "No data."
 msgstr "Brak danych."
 
@@ -2040,34 +2045,34 @@ msgstr "Brak zmian do cofnięcia."
 msgid "Write or revert the changes first."
 msgstr "Najpierw zapisz lub cofnij zmiany."
 
-#: src/mzdisk/panels/panel_info.c:173
+#: src/mzdisk/panels/panel_info.c:174
 msgid "SD (Lamac)"
 msgstr "SD (Lamac)"
 
-#: src/mzdisk/panels/panel_info.c:174
+#: src/mzdisk/panels/panel_info.c:175
 msgid "HD (Lucky-Soft)"
 msgstr "HD (Lucky-Soft)"
 
-#: src/mzdisk/panels/panel_info.c:175
+#: src/mzdisk/panels/panel_info.c:176
 msgid "P-CP/M80 (Sharp)"
 msgstr "P-CP/M80 (Sharp)"
 
-#: src/mzdisk/panels/panel_info.c:176
+#: src/mzdisk/panels/panel_info.c:177
 msgid "P-CP/M80 10x512 (Sharp)"
 msgstr "P-CP/M80 10x512 (Sharp)"
 
-#: src/mzdisk/panels/panel_info.c:177
+#: src/mzdisk/panels/panel_info.c:178
 #: src/mzdisk/panels/panel_create_imgui.cpp:172
 #: src/mzdisk/panels/panel_create_imgui.cpp:276
 #: src/mzdisk/panels/panel_geometry_imgui.cpp:128
 msgid "Custom"
 msgstr "Własna"
 
-#: src/mzdisk/panels/panel_info.c:231
+#: src/mzdisk/panels/panel_info.c:232
 msgid "MZ-BASIC"
 msgstr "MZ-BASIC"
 
-#: src/mzdisk/panels/panel_info.c:338
+#: src/mzdisk/panels/panel_info.c:339
 #, c-format
 msgid "%u B sector per track"
 msgid_plural "%u B sectors per track"
@@ -2075,7 +2080,7 @@ msgstr[0] "%u B sektor na ścieżkę"
 msgstr[1] "%u B sektory na ścieżkę"
 msgstr[2] "%u B sektorów na ścieżkę"
 
-#: src/mzdisk/panels/panel_info.c:340
+#: src/mzdisk/panels/panel_info.c:341
 #, c-format
 msgid "%u B per block"
 msgid_plural "%u B per block"
@@ -2083,7 +2088,7 @@ msgstr[0] "%u B na blok"
 msgstr[1] "%u B na blok"
 msgstr[2] "%u B na blok"
 
-#: src/mzdisk/panels/panel_info.c:344
+#: src/mzdisk/panels/panel_info.c:345
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:353
 #, c-format
 msgid "%u block"
@@ -2092,7 +2097,7 @@ msgstr[0] "%u blok"
 msgstr[1] "%u bloki"
 msgstr[2] "%u bloków"
 
-#: src/mzdisk/panels/panel_info.c:346
+#: src/mzdisk/panels/panel_info.c:347
 #, c-format
 msgid "%u directory entry"
 msgid_plural "%u directory entries"
@@ -2100,7 +2105,7 @@ msgstr[0] "%u pozycja katalogu"
 msgstr[1] "%u pozycje katalogu"
 msgstr[2] "%u pozycji katalogu"
 
-#: src/mzdisk/panels/panel_info.c:348
+#: src/mzdisk/panels/panel_info.c:349
 #, c-format
 msgid "%u directory block"
 msgid_plural "%u directory blocks"
@@ -2108,7 +2113,7 @@ msgstr[0] "%u blok katalogu"
 msgstr[1] "%u bloki katalogu"
 msgstr[2] "%u bloków katalogu"
 
-#: src/mzdisk/panels/panel_info.c:352
+#: src/mzdisk/panels/panel_info.c:353
 #, c-format
 msgid "%u reserved track"
 msgid_plural "%u reserved tracks"
@@ -2116,16 +2121,16 @@ msgstr[0] "%u zarezerwowana ścieżka"
 msgstr[1] "%u zarezerwowane ścieżki"
 msgstr[2] "%u zarezerwowanych ścieżek"
 
-#: src/mzdisk/panels/panel_info.c:364
+#: src/mzdisk/panels/panel_info.c:365
 #, c-format
 msgid "%llu KB"
 msgstr "%llu KB"
 
-#: src/mzdisk/panels/panel_info.c:405
+#: src/mzdisk/panels/panel_info.c:406
 msgid "System area"
 msgstr "Obszar systemowy"
 
-#: src/mzdisk/panels/panel_info.c:408
+#: src/mzdisk/panels/panel_info.c:409
 #, c-format
 msgid ""
 "Blocks 0-%d: boot header, DINFO, directory and unused space below the file "
@@ -2134,64 +2139,64 @@ msgstr ""
 "Bloki 0-%d: nagłówek boot, DINFO, katalog i nieużywane miejsce poniżej "
 "obszaru plików."
 
-#: src/mzdisk/panels/panel_info.c:414 src/mzdisk/panels/panel_info.c:518
-#: src/mzdisk/panels/panel_info.c:525 src/mzdisk/panels/panel_info.c:533
+#: src/mzdisk/panels/panel_info.c:415 src/mzdisk/panels/panel_info.c:519
+#: src/mzdisk/panels/panel_info.c:526 src/mzdisk/panels/panel_info.c:534
 msgid "Used"
 msgstr "Zajęty"
 
-#: src/mzdisk/panels/panel_info.c:416
+#: src/mzdisk/panels/panel_info.c:417
 #, c-format
 msgid "Used %d %%"
 msgstr "Zajęte %d %%"
 
-#: src/mzdisk/panels/panel_info.c:418
+#: src/mzdisk/panels/panel_info.c:419
 #, c-format
 msgid "Files %d, bootstrap %d"
 msgstr "Pliki %d, bootstrap %d"
 
-#: src/mzdisk/panels/panel_info.c:420
+#: src/mzdisk/panels/panel_info.c:421
 #, c-format
 msgid "FAT %d, directory %d, files %d"
 msgstr "FAT %d, katalog %d, pliki %d"
 
-#: src/mzdisk/panels/panel_info.c:423
+#: src/mzdisk/panels/panel_info.c:424
 #, c-format
 msgid "Directory %d, files %d"
 msgstr "Katalog %d, pliki %d"
 
-#: src/mzdisk/panels/panel_info.c:427 src/mzdisk/panels/panel_info.c:519
-#: src/mzdisk/panels/panel_info.c:534 src/mzdisk/panels/panel_map.c:1212
+#: src/mzdisk/panels/panel_info.c:428 src/mzdisk/panels/panel_info.c:520
+#: src/mzdisk/panels/panel_info.c:535 src/mzdisk/panels/panel_map.c:1212
 #: src/mzdisk/panels/panel_qd_info.c:54
 msgid "Free"
 msgstr "Wolny"
 
-#: src/mzdisk/panels/panel_info.c:428
+#: src/mzdisk/panels/panel_info.c:429
 #, c-format
 msgid "Free %d %%"
 msgstr "Wolne %d %%"
 
-#: src/mzdisk/panels/panel_info.c:432 src/mzdisk/panels/panel_map.c:1219
+#: src/mzdisk/panels/panel_info.c:433 src/mzdisk/panels/panel_map.c:1219
 msgid "Reserved"
 msgstr "Zarezerwowane"
 
-#: src/mzdisk/panels/panel_info.c:436
+#: src/mzdisk/panels/panel_info.c:437
 #, c-format
 msgid "Block %d lies outside the file area. The disk BASIC does not use it."
 msgstr "Blok %d leży poza obszarem plików. Disk BASIC go nie używa."
 
-#: src/mzdisk/panels/panel_info.c:440 src/mzdisk/panels/panel_map.c:1218
+#: src/mzdisk/panels/panel_info.c:441 src/mzdisk/panels/panel_map.c:1218
 msgid "Bad"
 msgstr "Wadliwy"
 
-#: src/mzdisk/panels/panel_info.c:476
+#: src/mzdisk/panels/panel_info.c:477
 msgid "File area"
 msgstr "Obszar plików"
 
-#: src/mzdisk/panels/panel_info.c:482 src/mzdisk/panels/panel_map.c:1215
+#: src/mzdisk/panels/panel_info.c:483 src/mzdisk/panels/panel_map.c:1215
 msgid "FAT"
 msgstr "FAT"
 
-#: src/mzdisk/panels/panel_info.c:485
+#: src/mzdisk/panels/panel_info.c:486
 #, c-format
 msgid ""
 "The original MRS driver marks the third FAT block as a directory block. The "
@@ -2200,24 +2205,24 @@ msgstr ""
 "Oryginalny sterownik MRS oznacza trzeci blok FAT jako blok katalogu. Dlatego "
 "Mapa bloków pokazuje %d bloków FAT i %d bloków katalogu."
 
-#: src/mzdisk/panels/panel_info.c:489
+#: src/mzdisk/panels/panel_info.c:490
 msgid "Data area"
 msgstr "Obszar danych"
 
-#: src/mzdisk/panels/panel_info.c:520 src/mzdisk/panels/panel_info.c:527
-#: src/mzdisk/panels/panel_info.c:542
+#: src/mzdisk/panels/panel_info.c:521 src/mzdisk/panels/panel_info.c:528
+#: src/mzdisk/panels/panel_info.c:543
 msgid "Total"
 msgstr "Łącznie"
 
-#: src/mzdisk/panels/panel_info.c:526
+#: src/mzdisk/panels/panel_info.c:527
 msgid "Usable"
 msgstr "Dostępny"
 
-#: src/mzdisk/panels/panel_info.c:536
+#: src/mzdisk/panels/panel_info.c:537
 msgid "Blocked"
 msgstr "Zablokowany"
 
-#: src/mzdisk/panels/panel_info.c:537
+#: src/mzdisk/panels/panel_info.c:538
 msgid ""
 "Allocated directory slots with user > 15 (outside the\n"
 "displayable CP/M 2.2 user areas 0-15). BDOS treats them\n"
@@ -2231,15 +2236,15 @@ msgstr ""
 "(0-15), więc nigdy nie pojawiają się w listingu\n"
 "katalogu."
 
-#: src/mzdisk/panels/panel_info.c:563
+#: src/mzdisk/panels/panel_info.c:564
 #: src/mzdisk/panels/panel_geometry_imgui.cpp:1122
-#: src/mzdisk/panels/panel_info_imgui.cpp:632
+#: src/mzdisk/panels/panel_info_imgui.cpp:671
 msgid "Total tracks"
 msgstr "Ścieżek ogółem"
 
-#: src/mzdisk/panels/panel_info.c:563
+#: src/mzdisk/panels/panel_info.c:564
 #: src/mzdisk/panels/panel_create_imgui.cpp:583
-#: src/mzdisk/panels/panel_info_imgui.cpp:634
+#: src/mzdisk/panels/panel_info_imgui.cpp:673
 msgid "Sides"
 msgstr "Strony"
 
@@ -2256,7 +2261,7 @@ msgid "Blocks whose track is missing from the image"
 msgstr "Bloki, których ścieżki brakuje w obrazie"
 
 #: src/mzdisk/panels/panel_map.c:1214
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1712
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1716
 msgid "System"
 msgstr "System"
 
@@ -2266,7 +2271,7 @@ msgstr "Metadane"
 
 #: src/mzdisk/panels/panel_map.c:1217
 #: src/mzdisk/panels/panel_boot_imgui.cpp:1236
-#: src/mzdisk/panels/panel_info_imgui.cpp:762
+#: src/mzdisk/panels/panel_info_imgui.cpp:802
 msgid "Bootstrap"
 msgstr "Bootstrap"
 
@@ -2325,7 +2330,7 @@ msgstr "Na drodze jest chroniony blok"
 #: src/mzdisk/panels/panel_qd.c:393 src/mzdisk/panels/panel_qd_maint.c:1069
 #: src/mzdisk/panels/panel_qd_maint.c:1225 src/mzdisk/panels/panel_raw_io.c:326
 #: src/mzdisk/panels/panel_raw_io.c:618
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:351
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:352
 msgid "Out of memory"
 msgstr "Brak pamięci"
 
@@ -2337,11 +2342,11 @@ msgstr "Wpisz nazwę."
 msgid "Use 1 to 16 characters of the Sharp MZ character set."
 msgstr "Użyj od 1 do 16 znaków z zestawu znaków Sharp MZ."
 
-#: src/mzdisk/panels/panel_qd.c:691 src/mzdisk/panels/panel_qd.c:1014
+#: src/mzdisk/panels/panel_qd.c:691 src/mzdisk/panels/panel_qd.c:1006
 msgid "Type must be 00h to FFh."
 msgstr "Typ musi mieścić się w zakresie 00h do FFh."
 
-#: src/mzdisk/panels/panel_qd.c:692 src/mzdisk/panels/panel_qd.c:1016
+#: src/mzdisk/panels/panel_qd.c:692 src/mzdisk/panels/panel_qd.c:1008
 msgid "Address must be 0000h to FFFFh."
 msgstr "Adres musi mieścić się w zakresie 0000h do FFFFh."
 
@@ -2349,7 +2354,7 @@ msgstr "Adres musi mieścić się w zakresie 0000h do FFFFh."
 msgid "Use at most 38 characters of the Sharp MZ character set in the comment."
 msgstr "W komentarzu użyj najwyżej 38 znaków z zestawu znaków Sharp MZ."
 
-#: src/mzdisk/panels/panel_qd.c:874
+#: src/mzdisk/panels/panel_qd.c:866
 msgid ""
 "Auto rename keeps both files: the new one gets a ~N suffix. Replace keeps "
 "the name and position of the file on the disk."
@@ -2357,26 +2362,26 @@ msgstr ""
 "Automatyczna zmiana nazwy zachowuje oba pliki: nowy dostaje przyrostek ~N. "
 "Zastąpienie zachowuje nazwę i pozycję pliku na dysku."
 
-#: src/mzdisk/panels/panel_qd.c:877
+#: src/mzdisk/panels/panel_qd.c:869
 msgid "Auto rename keeps both files: the new one gets a ~N suffix."
 msgstr ""
 "Automatyczna zmiana nazwy zachowuje oba pliki: nowy dostaje przyrostek ~N."
 
-#: src/mzdisk/panels/panel_qd.c:1010
+#: src/mzdisk/panels/panel_qd.c:1002
 msgid "The file cannot be read."
 msgstr "Nie można odczytać pliku."
 
-#: src/mzdisk/panels/panel_qd.c:1324
+#: src/mzdisk/panels/panel_qd.c:1316
 msgid "The disk changed in the meantime. Start the import again."
 msgstr "Dysk zmienił się w międzyczasie. Uruchom import ponownie."
 
-#: src/mzdisk/panels/panel_qd.c:1376 src/mzdisk/panels/panel_qd_imgui.cpp:369
+#: src/mzdisk/panels/panel_qd.c:1368 src/mzdisk/panels/panel_qd_imgui.cpp:369
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1383
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1639
 msgid "Import MZT"
 msgstr "Import MZT"
 
-#: src/mzdisk/panels/panel_qd.c:1378
+#: src/mzdisk/panels/panel_qd.c:1370
 #, c-format
 msgid ""
 "%u tape speed header (CMTSPEED) was skipped; a Quick Disk does not use it."
@@ -2390,7 +2395,7 @@ msgstr[1] ""
 msgstr[2] ""
 "Pominięto %u nagłówków prędkości taśmy (CMTSPEED); Quick Disk ich nie używa."
 
-#: src/mzdisk/panels/panel_qd.c:1384
+#: src/mzdisk/panels/panel_qd.c:1376
 #, c-format
 msgid ""
 "%u file lost the end of its MZF comment; a Quick Disk header keeps only the "
@@ -2408,11 +2413,11 @@ msgstr[2] ""
 "%u plików straciło koniec komentarza MZF; nagłówek Quick Disku przechowuje "
 "tylko pierwsze 38 bajtów."
 
-#: src/mzdisk/panels/panel_qd.c:1395 src/mzdisk/panels/panel_qd_imgui.cpp:1648
+#: src/mzdisk/panels/panel_qd.c:1387 src/mzdisk/panels/panel_qd_imgui.cpp:1648
 msgid "Export MZT"
 msgstr "Export MZT"
 
-#: src/mzdisk/panels/panel_qd.c:1396
+#: src/mzdisk/panels/panel_qd.c:1388
 #, c-format
 msgid "%u file has non-zero header bytes 12h or 13h, which MZT cannot store."
 msgid_plural ""
@@ -2526,7 +2531,7 @@ msgstr "Niestandardowy rozmiar lub nagłówek obrazu"
 
 #: src/mzdisk/panels/panel_qd_info.c:42
 #: src/mzdisk/panels/panel_create_imgui.cpp:585
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1070
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1071
 msgid "Image format"
 msgstr "Format obrazu"
 
@@ -3082,14 +3087,14 @@ msgstr "CRC wybranego bloku jest już poprawne."
 #: src/mzdisk/panels/panel_qd_maint.c:1306
 #: src/mzdisk/panels/panel_qd_track.c:548
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:421
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:926
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:469
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:474
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:670
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:682
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:690
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:930
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:470
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:475
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:671
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:683
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:691
 #: src/mzdisk/panels/panel_map_imgui.cpp:949
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:989
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:990
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1428
 #: src/mzdisk/panels/panel_raw_io_imgui.cpp:66
 msgid "Block"
@@ -3353,8 +3358,8 @@ msgid "%s (file %u)"
 msgstr "%s (plik %u)"
 
 #: src/mzdisk/panels/panel_qd_track.c:562
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:837
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:839
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:838
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:840
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:840
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1016
 msgid "Track offset"
@@ -3491,13 +3496,13 @@ msgstr "Over..."
 #: src/mzdisk/panels/panel_boot_imgui.cpp:507
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:335
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:289
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:493
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:494
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:368
 #: src/mzdisk/panels/panel_qd_imgui.cpp:95
 #: src/mzdisk/panels/panel_qd_imgui.cpp:102
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1501
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1534
-#: src/mzdisk/panels/panel_raw_io_imgui.cpp:425
+#: src/mzdisk/panels/panel_raw_io_imgui.cpp:427
 msgid "Get"
 msgstr "Export"
 
@@ -3509,16 +3514,16 @@ msgstr "Export bootstrap do MZF"
 #: src/mzdisk/panels/panel_boot_imgui.cpp:469
 #: src/mzdisk/panels/panel_boot_imgui.cpp:510
 #: src/mzdisk/panels/panel_boot_imgui.cpp:1244
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1713
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1328
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1717
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1332
 msgid "Set"
 msgstr "Ustaw"
 
 #: src/mzdisk/panels/panel_boot_imgui.cpp:479
 #: src/mzdisk/panels/panel_boot_imgui.cpp:511
 #: src/mzdisk/panels/panel_boot_imgui.cpp:1214
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1713
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1328
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1717
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1332
 msgid "Clear"
 msgstr "Wyczyść"
 
@@ -3537,12 +3542,12 @@ msgid "Valid IPLPRO header"
 msgstr "Prawidłowy nagłówek IPLPRO"
 
 #: src/mzdisk/panels/panel_boot_imgui.cpp:779
-#: src/mzdisk/panels/panel_info_imgui.cpp:783
+#: src/mzdisk/panels/panel_info_imgui.cpp:823
 msgid "Invalid IPLPRO header"
 msgstr "Nieprawidłowy nagłówek IPLPRO"
 
 #: src/mzdisk/panels/panel_boot_imgui.cpp:782
-#: src/mzdisk/panels/panel_info_imgui.cpp:780
+#: src/mzdisk/panels/panel_info_imgui.cpp:820
 msgid "No bootstrap"
 msgstr "Brak bootstrapu"
 
@@ -3598,7 +3603,7 @@ msgid "FAREA blocks will be deallocated, disk set to Slave."
 msgstr "Bloki FAREA zostaną zwolnione, dysk ustawiony jako Slave."
 
 #: src/mzdisk/panels/panel_boot_imgui.cpp:1228
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1304
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1308
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1011
 msgid "New name"
 msgstr "Nowa nazwa"
@@ -3606,12 +3611,12 @@ msgstr "Nowa nazwa"
 #: src/mzdisk/panels/panel_boot_imgui.cpp:1236
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:420
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:761
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:924
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:928
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:564
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:752
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:890
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1260
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1490
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:894
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1264
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1494
 #: src/mzdisk/panels/panel_qd_imgui.cpp:127
 #: src/mzdisk/panels/panel_qd_imgui.cpp:792
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1025
@@ -3622,12 +3627,12 @@ msgstr "Początek"
 #: src/mzdisk/panels/panel_boot_imgui.cpp:1236
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:421
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:761
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:925
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:929
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:564
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:752
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:891
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1261
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1490
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:895
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1265
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1494
 #: src/mzdisk/panels/panel_qd_imgui.cpp:127
 #: src/mzdisk/panels/panel_qd_imgui.cpp:794
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1025
@@ -3727,27 +3732,27 @@ msgstr "Import MZF (CPM-IC)"
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:661
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:676
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:753
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:905
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1476
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1712
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:909
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1480
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1716
 #: src/mzdisk/panels/panel_map_imgui.cpp:935
 msgid "User"
 msgstr "Użytkownik"
 
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:517
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:907
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:911
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:563
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:887
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:891
 msgid "Ext"
 msgstr "Ext"
 
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:517
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:909
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:913
 msgid "Attr"
 msgstr "Attr"
 
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:518
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:910
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:914
 msgid "Ext#"
 msgstr "Ext#"
 
@@ -3785,8 +3790,8 @@ msgid "Extents"
 msgstr "Extenty"
 
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:776
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1720
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1329
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1724
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1333
 msgid "Attributes"
 msgstr "Atrybuty"
 
@@ -3808,160 +3813,160 @@ msgstr ""
 "Użyj Atrybuty..., aby zmienić użytkownika lub atrybuty wszystkich wybranych "
 "plików."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:952
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:969
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:934
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:956
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:973
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:938
 #: src/mzdisk/panels/panel_qd_imgui.cpp:705
 msgid "Move:"
 msgstr "Przenieś:"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:952
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:969
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:934
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:956
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:973
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:938
 #: src/mzdisk/panels/panel_qd_imgui.cpp:705
 msgid "Copy:"
 msgstr "Kopiuj:"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:954
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:971
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:936
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:958
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:975
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:940
 #: src/mzdisk/panels/panel_qd_imgui.cpp:707
 msgid "files"
 msgstr "plików"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:995
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1023
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:979
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:999
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1027
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:983
 msgid "Directory is empty"
 msgstr "Katalog jest pusty"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:996
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1024
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:980
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1000
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1028
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:984
 #: src/mzdisk/panels/panel_qd_imgui.cpp:597
 msgid "Use Put or drop files here from another disk window."
 msgstr "Użyj Import lub upuść tu pliki z okna innego dysku."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:997
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1001
 msgid "Put##cpm_empty_put"
 msgstr "Import##cpm_empty_put"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1001
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1029
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:985
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1005
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1033
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:989
 msgid "No files match the filter"
 msgstr "Żaden plik nie pasuje do filtra"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1002
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1006
 msgid "Clear the filter or choose another user."
 msgstr "Wyczyść filtr lub wybierz innego użytkownika."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1003
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1007
 msgid "Clear Filter##cpm_clear"
 msgstr "Wyczyść filtr##cpm_clear"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1040
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1044
 #, c-format
 msgid "Preset %s"
 msgstr "Preset %s"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1144
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1157
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1148
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1161
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:302
 msgid "Export MZF"
 msgstr "Eksportuj MZF"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1144
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1148
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:302
-#: src/mzdisk/panels/panel_settings_imgui.cpp:512
+#: src/mzdisk/panels/panel_settings_imgui.cpp:514
 msgid "Export"
 msgstr "Eksport"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1300
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1700
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1304
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1704
 msgid "Invalid CP/M name"
 msgstr "Nieprawidłowa nazwa CP/M"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1337
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1341
 msgid "Load address"
 msgstr "Adres ladowania"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1338
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1492
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1342
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1496
 msgid "MZF Export Options"
 msgstr "Opcje eksportu MZF"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1355
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1359
 msgid "Encode CP/M attrs"
 msgstr "Koduj atrybuty CP/M"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1359
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1506
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1363
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1510
 msgid "Export.."
 msgstr "Eksport.."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1390
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1394
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:336
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1528
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1532
 #: src/mzdisk/panels/panel_qd_imgui.cpp:262
 msgid "Export to MZF"
 msgstr "Export do MZF"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1393
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1397
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:452
 msgid "Export MZFs to directory"
 msgstr "Eksportuj MZF do katalogu"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1476
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1255
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1480
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1259
 msgid "Source file"
 msgstr "Plik źródłowy"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1476
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1256
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1480
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1260
 msgid "Target name"
 msgstr "Nazwa docelowa"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1477
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1258
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1481
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1262
 msgid "MZF fname charset"
 msgstr "Kodowanie fname MZF"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1495
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1279
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1499
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1283
 msgid "Put file as..."
 msgstr "Importuj plik jako..."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1534
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1317
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1538
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1321
 msgid "Hint: 8 chars max for name, 3 for ext."
 msgstr "Wskazówka: maks. 8 znaków dla nazwy, 3 dla rozszerzenia."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1571
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1345
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1575
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1349
 msgid "Auto-truncate on overflow"
 msgstr "Automatycznie skróć przy przepełnieniu"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1579
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1583
 msgid "OK##cpm_put_ok"
 msgstr "OK##cpm_put_ok"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1712
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1716
 msgid "Read-only"
 msgstr "Tylko do odczytu"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1712
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1716
 msgid "Archive"
 msgstr "Archiwalny"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1713
 #: src/mzdisk/panels/panel_cpm_imgui.cpp:1717
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1328
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1721
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1332
 msgid "Keep"
 msgstr "Zachowaj"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1723
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1333
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1727
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1337
 #, c-format
 msgid "Change attributes of %d file."
 msgid_plural "Change attributes of %d files."
@@ -3969,19 +3974,19 @@ msgstr[0] "Zmień atrybuty %d pliku."
 msgstr[1] "Zmień atrybuty %d plików."
 msgstr[2] "Zmień atrybuty %d plików."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1735
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1739
 msgid "Apply##cpm_attrs"
 msgstr "Zastosuj##cpm_attrs"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1770
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1774
 msgid "No CP/M directory data."
 msgstr "Brak danych CP/M directory."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1804 src/mzdisk/panels/panel_cpm.h:691
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1808 src/mzdisk/panels/panel_cpm.h:696
 msgid "Check Extents"
 msgstr "Kontrola extentów"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1805
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1809
 msgid ""
 "Verifies extent consistency for all files. Read-only operation - no data is "
 "modified."
@@ -3989,11 +3994,11 @@ msgstr ""
 "Weryfikuje spójność extentów wszystkich plików. Operacja tylko do odczytu - "
 "żadne dane nie są modyfikowane."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1813
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1817
 msgid "All files OK."
 msgstr "Wszystkie pliki OK."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1830
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1834
 msgid ""
 "Reads all files into memory, formats directory, and writes files "
 "sequentially without gaps. System tracks and attributes are preserved."
@@ -4001,16 +4006,16 @@ msgstr ""
 "Wczytuje wszystkie pliki do pamięci, formatuje directory i zapisuje pliki "
 "sekwencyjnie bez przerw. Ścieżki systemowe i atrybuty zostaną zachowane."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1831
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1855
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1409
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1457
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1583
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1607
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1835
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1859
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1413
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1461
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1587
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1611
 msgid "Defragment"
 msgstr "Defragmentuj"
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1838
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1842
 msgid ""
 "Erases directory (fills with 0xE5). System tracks (CCP+BDOS+BIOS) are "
 "preserved. All files become inaccessible."
@@ -4018,7 +4023,7 @@ msgstr ""
 "Kasuje directory (wypełnia wartością 0xE5). Ścieżki systemowe "
 "(CCP+BDOS+BIOS) zostaną zachowane. Wszystkie pliki staną się niedostępne."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1852
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1856
 msgid ""
 "This will read all files into memory, format the directory, and write files "
 "sequentially without gaps. System tracks, attributes and user numbers are "
@@ -4028,9 +4033,9 @@ msgstr ""
 "sekwencyjnie bez przerw. Ścieżki systemowe, atrybuty i numery użytkowników "
 "zostaną zachowane."
 
-#: src/mzdisk/panels/panel_cpm_imgui.cpp:1853
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1455
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1605
+#: src/mzdisk/panels/panel_cpm_imgui.cpp:1857
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1459
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1609
 msgid "WARNING: If the process is interrupted, data may be lost!"
 msgstr "UWAGA: Jeśli proces zostanie przerwany, dane mogą zostać utracone!"
 
@@ -4044,20 +4049,20 @@ msgstr "LEC HD"
 
 #: src/mzdisk/panels/panel_create_imgui.cpp:210
 #: src/mzdisk/panels/panel_create_imgui.cpp:229
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:486
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:682
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:702
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:487
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:683
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:703
 msgid "Sector"
 msgstr "Sektor"
 
 #: src/mzdisk/panels/panel_create_imgui.cpp:217
 #: src/mzdisk/panels/panel_create_imgui.cpp:230
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1562
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1627
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1563
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1628
 #: src/mzdisk/panels/panel_map_imgui.cpp:938
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:563
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:758
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:885
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:889
 #: src/mzdisk/panels/panel_raw_io_imgui.cpp:75
 msgid "ID"
 msgstr "ID"
@@ -4115,8 +4120,8 @@ msgstr "Rozmiar sektora"
 
 #: src/mzdisk/panels/panel_create_imgui.cpp:353
 #: src/mzdisk/panels/panel_geometry_imgui.cpp:756
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1578
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1624
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1579
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1625
 msgid "Sector order"
 msgstr "Kolejność sektorów"
 
@@ -4176,19 +4181,19 @@ msgstr "Zawartość"
 msgid "Create New Disk"
 msgstr "Utwórz nowy dysk"
 
-#: src/mzdisk/panels/panel_create_imgui.cpp:661
+#: src/mzdisk/panels/panel_create_imgui.cpp:663
 msgid "Floppy disk"
 msgstr "Dyskietka"
 
-#: src/mzdisk/panels/panel_create_imgui.cpp:712
+#: src/mzdisk/panels/panel_create_imgui.cpp:714
 msgid "Format filesystem (initialize directory structures)"
 msgstr "Formatuj system plików (inicjalizuj struktury katalogów)"
 
-#: src/mzdisk/panels/panel_create_imgui.cpp:747
+#: src/mzdisk/panels/panel_create_imgui.cpp:749
 msgid "Create"
 msgstr "Utwórz"
 
-#: src/mzdisk/panels/panel_create_imgui.cpp:781
+#: src/mzdisk/panels/panel_create_imgui.cpp:783
 msgid "Select Directory"
 msgstr "Wybierz katalog"
 
@@ -4212,12 +4217,12 @@ msgstr "Importuj plik MZF"
 
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:420
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:761
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:919
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:923
 #: src/mzdisk/panels/panel_qd_imgui.cpp:127
 #: src/mzdisk/panels/panel_qd_imgui.cpp:784
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1025
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1314
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:988
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:989
 msgid "Type"
 msgstr "Typ"
 
@@ -4231,7 +4236,7 @@ msgid "Encoding"
 msgstr "Kodowanie"
 
 #: src/mzdisk/panels/panel_fsmz_imgui.cpp:790
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1327
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1331
 msgid "Locked"
 msgstr "Zablokowany"
 
@@ -4244,21 +4249,21 @@ msgid "Use Attributes... to lock or unlock all selected files."
 msgstr ""
 "Użyj Atrybuty..., aby zablokować lub odblokować wszystkie wybrane pliki."
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1025
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1029
 msgid "Put MZF##fsmz_empty_put"
 msgstr "Import MZF##fsmz_empty_put"
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1030
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:986
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1034
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:990
 #: src/mzdisk/panels/panel_qd_imgui.cpp:605
 msgid "Clear the filter to show all files."
 msgstr "Wyczyść filtr, aby wyświetlić wszystkie pliki."
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1031
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1035
 msgid "Clear Filter##fsmz_clear"
 msgstr "Wyczyść filtr##fsmz_clear"
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1066
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1070
 #, c-format
 msgid "%d free entry"
 msgid_plural "%d free entries"
@@ -4266,15 +4271,15 @@ msgstr[0] "%d wolna pozycja"
 msgstr[1] "%d wolne pozycje"
 msgstr[2] "%d wolnych pozycji"
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1338
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1342
 msgid "Apply##fsmz_attrs"
 msgstr "Zastosuj##fsmz_attrs"
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1367
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1371
 msgid "No FSMZ directory data."
 msgstr "Brak danych FSMZ directory."
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1399
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1403
 msgid ""
 "Recalculates allocation bitmap from directory contents and bootstrap. "
 "Corrects any bitmap inconsistencies."
@@ -4282,12 +4287,12 @@ msgstr ""
 "Przelicza bitmapę alokacji z zawartości directory i bootstrap. Poprawia "
 "wszelkie niespójności bitmapy."
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1400
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1434
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1404
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1438
 msgid "Repair"
 msgstr "Napraw"
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1408
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1412
 msgid ""
 "Reads all files into memory, formats disk, and writes files sequentially "
 "without gaps. Bootstrap is preserved if present."
@@ -4295,7 +4300,7 @@ msgstr ""
 "Wczytuje wszystkie pliki do pamięci, formatuje dysk i zapisuje pliki "
 "sekwencyjnie bez przerw. Bootstrap zostanie zachowany, jeśli istnieje."
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1416
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1420
 msgid ""
 "Clears directory and allocation bitmap. Bootstrap is preserved. All file "
 "data becomes inaccessible."
@@ -4303,7 +4308,7 @@ msgstr ""
 "Czyści directory i bitmapę alokacji. Bootstrap zostanie zachowany. Wszystkie "
 "dane plików staną się niedostępne."
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1431
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1435
 msgid ""
 "This will recalculate the allocation bitmap from directory contents. Any "
 "inconsistencies in the bitmap will be corrected."
@@ -4311,7 +4316,7 @@ msgstr ""
 "To przeliczy bitmapę alokacji z zawartości directory. Wszelkie niespójności "
 "w bitmapie zostaną poprawione."
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1454
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1458
 msgid ""
 "This will read all files into memory, format the disk, and write files "
 "sequentially without gaps. Bootstrap will be preserved if present."
@@ -4319,7 +4324,7 @@ msgstr ""
 "To wczyta wszystkie pliki do pamięci, sformatuje dysk i zapisze pliki "
 "sekwencyjnie bez przerw. Bootstrap zostanie zachowany, jeśli istnieje."
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1468
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1472
 msgid ""
 "This will erase the directory and allocation bitmap. All file data will "
 "become inaccessible."
@@ -4327,7 +4332,7 @@ msgstr ""
 "To wymaże directory i bitmapę alokacji. Wszystkie dane plików staną się "
 "niedostępne."
 
-#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1469
+#: src/mzdisk/panels/panel_fsmz_imgui.cpp:1473
 msgid ""
 "Bootstrap will be preserved (including Normal bootstrap data in file area)."
 msgstr ""
@@ -4372,7 +4377,7 @@ msgstr "Strona"
 
 #: src/mzdisk/panels/panel_geometry_imgui.cpp:292
 #: src/mzdisk/panels/panel_geometry_imgui.cpp:668
-#: src/mzdisk/panels/panel_info_imgui.cpp:1078
+#: src/mzdisk/panels/panel_info_imgui.cpp:1106
 msgid "Layout"
 msgstr "Układ"
 
@@ -4528,62 +4533,62 @@ msgstr ""
 msgid "Apply"
 msgstr "Zastosuj"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:358
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:581
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:259
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:385
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:359
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:582
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:260
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:386
 msgid "Modified"
 msgstr "Zmieniono"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:433
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:479
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:434
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:480
 #, c-format
 msgid "-> Track %d, Sector %d (%d B)"
 msgstr "-> Ścieżka %d, sektor %d (%d B)"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:438
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:482
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1152
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:439
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:483
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1153
 msgid "Out of range"
 msgstr "Poza zakresem"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:468
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:469
 #: src/mzdisk/panels/panel_raw_io_imgui.cpp:65
 msgid "Track / Sector"
 msgstr "Ścieżka / Sektor"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:492
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:734
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:493
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:735
 msgid "Edit"
 msgstr "Edycja"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:496
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:810
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:815
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:497
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:811
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:816
 msgid "Revert"
 msgstr "Przywróć"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:497
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:827
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1846
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:498
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:828
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1847
 #: src/mzdisk/panels/panel_raw_io_imgui.cpp:235
 msgid "Write"
 msgstr "Zapisz"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:735
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:736
 msgid "Enter edit mode"
 msgstr "Wejdź w tryb edycji"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:759
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:760
 msgid "Export sectors to file"
 msgstr "Eksportuj sektory do pliku"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:759
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:760
 msgid "Import sectors from file"
 msgstr "Importuj sektory z pliku"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:799
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1948
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:800
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1949
 msgid ""
 "The disk changed elsewhere. The view updates after you write or revert the "
 "changes."
@@ -4591,34 +4596,34 @@ msgstr ""
 "Dysk zmienił się w innym miejscu. Widok odświeży się po zapisaniu lub "
 "cofnięciu zmian."
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:806
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:807
 msgid "Revert to original data"
 msgstr "Przywróć oryginalne dane"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:831
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:834
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:832
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:835
 msgid "Write changes to disk (Ctrl+Enter)"
 msgstr "Zapisz zmiany na dysk (Ctrl+Enter)"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:905
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:907
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:906
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:908
 msgid "Inspector"
 msgstr "Inspektor"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:905
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:906
 msgid "The window is too narrow for the inspector."
 msgstr "Okno jest za wąskie dla inspektora."
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1066
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:741
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1067
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:742
 msgid "OFFSET"
 msgstr "OFFSET"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1154
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1155
 msgid "Read error!"
 msgstr "Błąd odczytu!"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1204
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1205
 #, c-format
 msgid ""
 "Offset 0x%03X  %d\n"
@@ -4627,46 +4632,46 @@ msgstr ""
 "Offset 0x%03X  %d\n"
 "Wartość 0x%02X  %d"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1500
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1781
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1501
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1782
 msgid "Auto"
 msgstr "Auto"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1562
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1627
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1563
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1628
 #: src/mzdisk/panels/panel_raw_io_imgui.cpp:77
 msgid "Phys"
 msgstr "Phys"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1568
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1569
 msgid "Used in Block mode."
 msgstr "Używane w trybie Blok."
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1573
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1796
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1574
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1797
 #: src/mzdisk/panels/panel_raw_io_imgui.cpp:184
 msgid "Origin"
 msgstr "Początek"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1575
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1606
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1576
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1607
 msgid "First block"
 msgstr "Pierwszy blok"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1577
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1615
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1578
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1616
 msgid "Sectors per block"
 msgstr "Sektorów na blok"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1588
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1589
 msgid "Origin track"
 msgstr "Ścieżka początkowa"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1597
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1598
 msgid "Origin sector"
 msgstr "Sektor początkowy"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1635
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1636
 msgid ""
 "ID: Advances by sector ID (1, 2, 3, ...). If the next ID is not found on the "
 "track, moves to the next track starting from ID 1. Sectors with non-"
@@ -4682,112 +4687,112 @@ msgstr ""
 "Phys: Przechodzi według fizycznej pozycji na ścieżce, jak jest zapisana w "
 "obrazie DSK. Zawiera wszystkie sektory niezależnie od ich numeracji ID."
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1648
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1649
 msgid "Whole Disk"
 msgstr "Cały dysk"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1660
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1661
 msgid "Available only on CP/M disks."
 msgstr "Dostępne tylko na dyskach CP/M."
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1662
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1663
 msgid "CP/M Blocks"
 msgstr "CP/M bloki"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1708
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:829
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1709
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:830
 msgid "Cursor"
 msgstr "Kursor"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1710
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1711
 #: src/mzdisk/panels/panel_map_imgui.cpp:953
 msgid "Track / sector"
 msgstr "Ścieżka / sektor"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1714
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1716
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:331
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1715
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1717
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:332
 msgid "Offset"
 msgstr "Offset"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1720
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1722
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:832
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:988
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1721
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1723
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:833
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:989
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:990
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1428
 #: src/mzdisk/panels/panel_raw_io_imgui.cpp:314
 msgid "File offset"
 msgstr "Offset w pliku"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1725
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:841
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1726
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:842
 msgid "Value"
 msgstr "Wartość"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1728
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1755
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:845
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1729
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1756
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:846
 msgid "Hex"
 msgstr "Hex"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1730
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1756
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:847
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1731
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1757
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:848
 msgid "Dec"
 msgstr "Dec"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1731
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1757
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1732
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1758
 msgid "Bin"
 msgstr "Bin"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1735
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:850
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1736
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:851
 msgid "non-printable"
 msgstr "niedrukowalny"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1738
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1742
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1758
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:849
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1739
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1743
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1759
 #: src/mzdisk/panels/panel_qd_hex_imgui.cpp:850
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:851
 msgid "Char"
 msgstr "Znak"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1748
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1750
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1759
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1749
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1751
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1760
 msgid "Word LE"
 msgstr "Słowo LE"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1753
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1760
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1754
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1761
 msgid "Disk byte"
 msgstr "Bajt na dysku"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1763
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1764
 msgid "Display"
 msgstr "Wyświetlanie"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1778
-#: src/mzdisk/panels/panel_raw_io_imgui.cpp:385
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1779
+#: src/mzdisk/panels/panel_raw_io_imgui.cpp:387
 msgid "Invert (XOR 0xFF)"
 msgstr "Inwersja (XOR 0xFF)"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1786
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1787
 msgid "Set automatically for inverted tracks. Click Invert to set it by hand."
 msgstr ""
 "Ustawione automatycznie dla inwertowanych ścieżek. Kliknij Inwersja, aby "
 "ustawić ręcznie."
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1787
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1788
 msgid "Set by hand. Click to set it automatically for inverted tracks."
 msgstr ""
 "Ustawione ręcznie. Kliknij, aby ustawiać automatycznie dla inwertowanych "
 "ścieżek."
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1838
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1839
 msgid ""
 "The Hexdump has unsaved changes. Write them to the disk before opening "
 "another disk?"
@@ -4795,35 +4800,35 @@ msgstr ""
 "Hexdump ma niezapisane zmiany. Zapisać je na dysk przed otwarciem innego "
 "dysku?"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1840
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1841
 msgid ""
 "The Hexdump has unsaved changes. Write them to the disk before closing it?"
 msgstr ""
 "Hexdump ma niezapisane zmiany. Zapisać je na dysk przed jego zamknięciem?"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1842
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1843
 msgid "The Hexdump has unsaved changes. Write them to the disk before exiting?"
 msgstr ""
 "Hexdump ma niezapisane zmiany. Zapisać je na dysk przed zakończeniem "
 "programu?"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1845
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1903
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:893
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:904
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1846
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1904
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:894
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:905
 msgid "Discard"
 msgstr "Odrzuć"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1902
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1903
 msgid "Discard unsaved changes?"
 msgstr "Odrzucić niezapisane zmiany?"
 
-#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1923
+#: src/mzdisk/panels/panel_hexdump_imgui.cpp:1924
 msgid "No disk data available."
 msgstr "Dane dysku niedostępne."
 
 #: src/mzdisk/panels/panel_info_imgui.cpp:342
-#: src/mzdisk/panels/panel_info_imgui.cpp:777
+#: src/mzdisk/panels/panel_info_imgui.cpp:817
 msgid "Not readable."
 msgstr "Nieczytelne."
 
@@ -4866,16 +4871,23 @@ msgstr "inwertowane"
 msgid "normal"
 msgstr "normalne"
 
-#: src/mzdisk/panels/panel_info_imgui.cpp:636
+#: src/mzdisk/panels/panel_info_imgui.cpp:651
+#, c-format
+msgid ""
+"The image header lists %d tracks, but only %d are in the file. The other %d "
+"are marked as unformatted and are left out."
+msgstr "Nagłówek obrazu podaje %d ścieżek, ale w pliku jest ich tylko %d. Pozostałe %d są oznaczone jako niesformatowane i zostają pominięte."
+
+#: src/mzdisk/panels/panel_info_imgui.cpp:675
 #, c-format
 msgid "%u KB"
 msgstr "%u KB"
 
-#: src/mzdisk/panels/panel_info_imgui.cpp:769
+#: src/mzdisk/panels/panel_info_imgui.cpp:809
 msgid "Show in Boot Sector"
 msgstr "Pokaż w Boot sektorze"
 
-#: src/mzdisk/panels/panel_info_imgui.cpp:789
+#: src/mzdisk/panels/panel_info_imgui.cpp:829
 #, c-format
 msgid "%u block (%u B)"
 msgid_plural "%u blocks (%u B)"
@@ -4883,7 +4895,7 @@ msgstr[0] "%u blok (%u B)"
 msgstr[1] "%u bloki (%u B)"
 msgstr[2] "%u bloków (%u B)"
 
-#: src/mzdisk/panels/panel_info_imgui.cpp:937
+#: src/mzdisk/panels/panel_info_imgui.cpp:977
 #, c-format
 msgid ""
 "The DINFO used counter is %d, the bitmap gives %d. Repair in Maintenance "
@@ -4892,20 +4904,20 @@ msgstr ""
 "Licznik zajętych bloków w DINFO wynosi %d, bitmapa podaje %d. Naprawisz to "
 "przyciskiem Napraw w Konserwacji."
 
-#: src/mzdisk/panels/panel_info_imgui.cpp:990
+#: src/mzdisk/panels/panel_info_imgui.cpp:1018
 #, c-format
 msgid "blocks %d-%d"
 msgstr "bloki %d-%d"
 
-#: src/mzdisk/panels/panel_info_imgui.cpp:1075
+#: src/mzdisk/panels/panel_info_imgui.cpp:1103
 msgid "Disk Parameter Block"
 msgstr "Blok parametrów dysku"
 
-#: src/mzdisk/panels/panel_info_imgui.cpp:1082
+#: src/mzdisk/panels/panel_info_imgui.cpp:1110
 msgid "Directory slots"
 msgstr "Pozycje katalogu"
 
-#: src/mzdisk/panels/panel_info_imgui.cpp:1146
+#: src/mzdisk/panels/panel_info_imgui.cpp:1174
 #: src/mzdisk/panels/panel_qd_info_imgui.cpp:302
 msgid "No disk information available."
 msgstr "Informacje o dysku niedostępne."
@@ -4979,7 +4991,7 @@ msgstr "Bloki %d-%d"
 #: src/mzdisk/panels/panel_map_imgui.cpp:941
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:563
 #: src/mzdisk/panels/panel_mrs_imgui.cpp:760
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:888
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:892
 #: src/mzdisk/panels/panel_qd_imgui.cpp:127
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1520
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1525
@@ -5012,28 +5024,28 @@ msgstr "Nie rozpoznano systemu plików - brak mapy bloków do wyświetlenia."
 msgid "No block map available for this disk."
 msgstr "Mapa bloków niedostępna dla tego dysku."
 
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:981
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:985
 msgid "Put##mrs_empty_put"
 msgstr "Import##mrs_empty_put"
 
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:987
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:991
 msgid "Clear Filter##mrs_clear"
 msgstr "Wyczyść filtr##mrs_clear"
 
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1021
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1025
 #, c-format
 msgid "Free blocks %d"
 msgstr "Wolne bloki %d"
 
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1353
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1357
 msgid "OK##mrs_put_ok"
 msgstr "OK##mrs_put_ok"
 
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1547
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1551
 msgid "No MRS directory data."
 msgstr "Brak danych MRS directory."
 
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1582
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1586
 msgid ""
 "Reads all files into memory, formats file area, and writes files "
 "sequentially without gaps. System area is preserved."
@@ -5041,7 +5053,7 @@ msgstr ""
 "Wczytuje wszystkie pliki do pamięci, formatuje obszar plików i zapisuje "
 "pliki sekwencyjnie bez przerw. Obszar systemowy zostanie zachowany."
 
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1590
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1594
 msgid ""
 "Reinitializes FAT and directory. System area (boot + MRS driver) is "
 "preserved. All files become inaccessible."
@@ -5049,7 +5061,7 @@ msgstr ""
 "Reinicjalizuje FAT i directory. Obszar systemowy (boot + MRS driver) "
 "zostanie zachowany. Wszystkie pliki staną się niedostępne."
 
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1604
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1608
 msgid ""
 "This will read all files into memory, format the file area, and write files "
 "sequentially without gaps. System area (boot code, MRS driver) will be "
@@ -5059,7 +5071,7 @@ msgstr ""
 "pliki sekwencyjnie bez przerw. Obszar systemowy (boot code, MRS driver) "
 "zostanie zachowany."
 
-#: src/mzdisk/panels/panel_mrs_imgui.cpp:1619
+#: src/mzdisk/panels/panel_mrs_imgui.cpp:1623
 msgid ""
 "This will reinitialize the FAT table and directory. All files will become "
 "inaccessible. System area (boot code, MRS driver) will be preserved."
@@ -5067,65 +5079,65 @@ msgstr ""
 "To reinicjalizuje tabelę FAT i directory. Wszystkie pliki staną się "
 "niedostępne. Obszar systemowy (boot code, MRS driver) zostanie zachowany."
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:288
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:289
 msgid "Offsets"
 msgstr "Offsety"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:293
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:350
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:294
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:351
 msgid "Edit copy"
 msgstr "Edytuj kopię"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:294
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:295
 msgid "Find"
 msgstr "Znajdź"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:295
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:296
 msgid "Export range..."
 msgstr "Eksport zakresu..."
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:302
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:905
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:303
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:906
 msgid "Save copy..."
 msgstr "Zapisz kopię..."
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:306
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:307
 msgid "Go to"
 msgstr "Przejdź"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:332
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:333
 msgid "Decimal, or hexadecimal with 0x or h (for example 0x1F2E or 1F2Eh)."
 msgstr ""
 "Dziesiętnie lub szesnastkowo z 0x albo h (na przykład 0x1F2E lub 1F2Eh)."
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:347
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:348
 msgid ""
 "Edit the bytes of a copy and save it to another file. The open image does "
 "not change."
 msgstr ""
 "Edytuj bajty kopii i zapisz ją do innego pliku. Otwarty obraz się nie zmieni."
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:351
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:352
 msgid "Edit copy failed"
 msgstr "Edycja kopii nie powiodła się"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:359
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:360
 msgid "Find bytes or text (Ctrl+F)"
 msgstr "Znajdź bajty lub tekst (Ctrl+F)"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:368
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:369
 msgid "Save a range of bytes to a file"
 msgstr "Zapisz zakres bajtów do pliku"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:392
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:393
 msgid "Save the edited copy to another file (Ctrl+Enter)"
 msgstr "Zapisz edytowaną kopię do innego pliku (Ctrl+Enter)"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:433
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:434
 msgid "A5 16 or \"text\""
 msgstr "A5 16 lub \"tekst\""
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:440
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:441
 msgid ""
 "Hex bytes (A5 16, 0xA5) or text in quotation marks (\"HELLO\"). Enter or F3 "
 "finds the next match, Shift+F3 the previous one."
@@ -5133,23 +5145,23 @@ msgstr ""
 "Bajty hex (A5 16, 0xA5) lub tekst w cudzysłowie (\"HELLO\"). Enter lub F3 "
 "znajduje następne trafienie, Shift+F3 poprzednie."
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:443
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:444
 msgid "Previous match (Shift+F3)"
 msgstr "Poprzednie trafienie (Shift+F3)"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:446
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:447
 msgid "Next match (F3)"
 msgstr "Następne trafienie (F3)"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:464
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:465
 msgid "Search continued from the other end of the image"
 msgstr "Szukanie kontynuowano od drugiego końca obrazu"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:466
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:467
 msgid "Not found"
 msgstr "Nie znaleziono"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:618
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:619
 #, c-format
 msgid ""
 "File offset %s\n"
@@ -5160,7 +5172,7 @@ msgstr ""
 "Offset na ścieżce %s\n"
 "Wartość %02Xh  %u"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:621
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:622
 #, c-format
 msgid ""
 "File offset %s\n"
@@ -5171,16 +5183,16 @@ msgstr ""
 "Nagłówek QDF\n"
 "Wartość %02Xh  %u"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:839
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:840
 msgid "QDF header"
 msgstr "Nagłówek QDF"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:892
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:893
 msgid "The edited copy has unsaved changes. Discard them and reload the image?"
 msgstr ""
 "Edytowana kopia ma niezapisane zmiany. Odrzucić je i ponownie wczytać obraz?"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:903
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:904
 msgid ""
 "The edited copy has unsaved changes. Save it to another file before "
 "continuing?"
@@ -5188,58 +5200,58 @@ msgstr ""
 "Edytowana kopia ma niezapisane zmiany. Zapisać ją do innego pliku przed "
 "kontynuowaniem?"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:937
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:938
 msgid "Save edited copy as"
 msgstr "Zapisz edytowaną kopię jako"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:953
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:954
 msgid "Save copy"
 msgstr "Zapisz kopię"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:957
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:958
 msgid "Save copy failed"
 msgstr "Zapis kopii nie powiódł się"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:972
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:973
 msgid "From"
 msgstr "Od"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:972
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:973
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1428
 msgid "Length"
 msgstr "Długość"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:973
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:974
 msgid "Track offset. Decimal, or hexadecimal with 0x or h."
 msgstr "Offset na ścieżce. Dziesiętnie lub szesnastkowo z 0x albo h."
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:974
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:975
 msgid "File offset. Decimal, or hexadecimal with 0x or h."
 msgstr "Offset w pliku. Dziesiętnie lub szesnastkowo z 0x albo h."
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:976
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:992
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:1001
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:977
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:993
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:1002
 msgid "Export range"
 msgstr "Eksport zakresu"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:984
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:985
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1455
 msgid "Export..."
 msgstr "Eksportuj..."
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:1004
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:1005
 msgid "Export range failed"
 msgstr "Eksport zakresu nieudany"
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:1035
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:1036
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1666
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1178
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1181
 #: src/mzdisk/panels/panel_qd_track_imgui.cpp:1478
 msgid "No Quick Disk data."
 msgstr "Brak danych Quick Disku."
 
-#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:1046
+#: src/mzdisk/panels/panel_qd_hex_imgui.cpp:1047
 msgid ""
 "The copy has the earlier state of the image. The image changed after editing "
 "started."
@@ -5301,8 +5313,8 @@ msgid "Save the selected files to one MZT tape image"
 msgstr "Zapisz wybrane pliki w jednym obrazie taśmy MZT"
 
 #: src/mzdisk/panels/panel_qd_imgui.cpp:127
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:988
 #: src/mzdisk/panels/panel_qd_maint_imgui.cpp:989
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:990
 msgid "Bytes"
 msgstr "Bajty"
 
@@ -5430,12 +5442,12 @@ msgid "The ROM loader reads files in this order."
 msgstr "Program ładujący w ROM czyta pliki w tej kolejności."
 
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1228
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1054
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1055
 msgid "Move up##qd_order"
 msgstr "W górę##qd_order"
 
 #: src/mzdisk/panels/panel_qd_imgui.cpp:1235
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1060
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1061
 msgid "Move down##qd_order"
 msgstr "W dół##qd_order"
 
@@ -5692,19 +5704,19 @@ msgstr ""
 msgid "New count"
 msgstr "Nowy licznik"
 
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:988
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:989
 msgid "Note"
 msgstr "Uwaga"
 
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1034
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1035
 msgid "Recover files"
 msgstr "Odzyskaj pliki"
 
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1049
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1050
 msgid "The ticked files are saved to a new image in this order."
 msgstr "Zaznaczone pliki zostaną zapisane do nowego obrazu w tej kolejności."
 
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1091
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1094
 msgid ""
 "Some of the ticked files have the same name. All of them are saved; you can "
 "rename them in the new image."
@@ -5712,11 +5724,11 @@ msgstr ""
 "Niektóre zaznaczone pliki mają tę samą nazwę. Zapisane zostaną wszystkie; "
 "nazwy można zmienić w nowym obrazie."
 
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1096
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1099
 msgid "Skipped blocks"
 msgstr "Pominięte bloki"
 
-#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1101
+#: src/mzdisk/panels/panel_qd_maint_imgui.cpp:1104
 msgid "Show in Hexdump"
 msgstr "Pokaż w Hexdump"
 
@@ -5952,27 +5964,27 @@ msgstr "Raw I/O - Export"
 msgid "Raw I/O - Put (Import)"
 msgstr "Raw I/O - Import"
 
-#: src/mzdisk/panels/panel_raw_io_imgui.cpp:397
+#: src/mzdisk/panels/panel_raw_io_imgui.cpp:399
 msgid "0 = all (no limit)"
 msgstr "0 = wszystko (bez limitu)"
 
-#: src/mzdisk/panels/panel_raw_io_imgui.cpp:413
+#: src/mzdisk/panels/panel_raw_io_imgui.cpp:415
 msgid "Whole file (auto count)"
 msgstr "Cały plik (auto licznik)"
 
-#: src/mzdisk/panels/panel_raw_io_imgui.cpp:458
+#: src/mzdisk/panels/panel_raw_io_imgui.cpp:460
 msgid "Select File"
 msgstr "Wybierz plik"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:154
+#: src/mzdisk/panels/panel_settings_imgui.cpp:157
 msgid "Auto rename (~N)"
 msgstr "Automatyczna zmiana nazwy (~N)"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:157
+#: src/mzdisk/panels/panel_settings_imgui.cpp:160
 msgid "Ask"
 msgstr "Zapytaj"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:170
+#: src/mzdisk/panels/panel_settings_imgui.cpp:173
 msgid ""
 "What to do when a file dropped from another window has the same name as a "
 "file on the target disk."
@@ -5980,7 +5992,7 @@ msgstr ""
 "Co zrobić, gdy plik upuszczony z innego okna ma taką samą nazwę jak plik na "
 "dysku docelowym."
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:177
+#: src/mzdisk/panels/panel_settings_imgui.cpp:180
 msgid ""
 "Restores default settings. The recent files list and remembered folders are "
 "kept. The window layout returns to default after restart."
@@ -5988,7 +6000,7 @@ msgstr ""
 "Przywraca ustawienia domyślne. Lista ostatnich plików i zapamiętane foldery "
 "zostają zachowane. Układ okien wraca do domyślnego po ponownym uruchomieniu."
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:184
+#: src/mzdisk/panels/panel_settings_imgui.cpp:187
 msgid ""
 "File > Open Disk and Recent open the DSK in a new detached window instead of "
 "replacing the disk in the current window."
@@ -5996,54 +6008,54 @@ msgstr ""
 "Plik > Otwórz dysk i Ostatnie otwierają DSK w nowym oknie zamiast zastąpić "
 "dysk w bieżącym oknie."
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:219
-#: src/mzdisk/panels/panel_settings_imgui.cpp:466
+#: src/mzdisk/panels/panel_settings_imgui.cpp:222
+#: src/mzdisk/panels/panel_settings_imgui.cpp:468
 msgid "Language"
 msgstr "Język"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:287
-#: src/mzdisk/panels/panel_settings_imgui.cpp:466
+#: src/mzdisk/panels/panel_settings_imgui.cpp:290
+#: src/mzdisk/panels/panel_settings_imgui.cpp:468
 msgid "UI scale"
 msgstr "Skala interfejsu"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:342
-#: src/mzdisk/panels/panel_settings_imgui.cpp:387
+#: src/mzdisk/panels/panel_settings_imgui.cpp:344
+#: src/mzdisk/panels/panel_settings_imgui.cpp:389
 msgid "Open Folder"
 msgstr "Otwórz folder"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:343
-#: src/mzdisk/panels/panel_settings_imgui.cpp:389
+#: src/mzdisk/panels/panel_settings_imgui.cpp:345
+#: src/mzdisk/panels/panel_settings_imgui.cpp:391
 msgid "Reset Settings..."
 msgstr "Przywróć domyślne..."
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:382
+#: src/mzdisk/panels/panel_settings_imgui.cpp:384
 msgid "Settings Folder"
 msgstr "Folder ustawień"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:396
+#: src/mzdisk/panels/panel_settings_imgui.cpp:398
 msgid "Could not open the folder."
 msgstr "Nie można otworzyć folderu."
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:400
+#: src/mzdisk/panels/panel_settings_imgui.cpp:402
 msgid ""
 "Settings were reset. The window layout returns to default after restart."
 msgstr ""
 "Przywrócono ustawienia. Układ okien wraca do domyślnego po ponownym "
 "uruchomieniu."
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:403
+#: src/mzdisk/panels/panel_settings_imgui.cpp:405
 msgid "Settings could not be saved."
 msgstr "Nie można zapisać ustawień."
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:407
+#: src/mzdisk/panels/panel_settings_imgui.cpp:409
 msgid "Settings were reset, but the window layout file could not be deleted."
 msgstr "Przywrócono ustawienia, ale nie można usunąć pliku układu okien."
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:435
+#: src/mzdisk/panels/panel_settings_imgui.cpp:437
 msgid "Reset Settings"
 msgstr "Przywróć ustawienia domyślne"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:436
+#: src/mzdisk/panels/panel_settings_imgui.cpp:438
 msgid ""
 "Restore default settings?\n"
 "The recent files list and remembered folders are kept. The window layout "
@@ -6053,28 +6065,28 @@ msgstr ""
 "Lista ostatnich plików i zapamiętane foldery zostają zachowane. Układ okien "
 "wraca do domyślnego przy następnym uruchomieniu."
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:437
+#: src/mzdisk/panels/panel_settings_imgui.cpp:439
 msgid "Reset"
 msgstr "Przywróć"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:466
+#: src/mzdisk/panels/panel_settings_imgui.cpp:468
 msgid "If file exists"
 msgstr "Jesli plik istnieje"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:481
-#: src/mzdisk/panels/panel_settings_imgui.cpp:523
+#: src/mzdisk/panels/panel_settings_imgui.cpp:483
+#: src/mzdisk/panels/panel_settings_imgui.cpp:525
 msgid "Open disks in new window"
 msgstr "Otwieraj dyski w nowym oknie"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:489
+#: src/mzdisk/panels/panel_settings_imgui.cpp:491
 msgid "Settings"
 msgstr "Ustawienia"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:516
+#: src/mzdisk/panels/panel_settings_imgui.cpp:518
 msgid "Drag&Drop"
 msgstr "Przeciągnij i upuść"
 
-#: src/mzdisk/panels/panel_settings_imgui.cpp:520
+#: src/mzdisk/panels/panel_settings_imgui.cpp:522
 msgid "Windows"
 msgstr "Okna"
 
@@ -6113,11 +6125,11 @@ msgstr "OK##ui_modal_ok"
 msgid "Cancel##ui_modal_cancel"
 msgstr "Anuluj##ui_modal_cancel"
 
-#: src/mzdisk/libs/uikit/ui_table_tool.cpp:2218
+#: src/mzdisk/libs/uikit/ui_table_tool.cpp:2219
 msgid "Follow##ui_follow"
 msgstr "Śledź##ui_follow"
 
-#: src/mzdisk/libs/uikit/ui_table_tool.cpp:2219
+#: src/mzdisk/libs/uikit/ui_table_tool.cpp:2220
 msgid "Keep the table at the newest row. Scrolling up switches it off."
 msgstr ""
 "Utrzymuje tabelę na najnowszym wierszu. Przewinięcie w górę wyłącza tę opcję."

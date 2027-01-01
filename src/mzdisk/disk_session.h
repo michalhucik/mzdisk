@@ -1223,6 +1223,37 @@ extern void mzdisk_session_set_last_op_findings ( st_MZDISK_SESSION *session, co
 
 
 /**
+ * @brief Počet nálezů, se kterými se načetlo médium okna.
+ *
+ * Nález je vlastnost obrazu, kterou okno čte tolerantně a na kterou má
+ * uživatele upozornit. Dnes jediný: hlavička DSK uvádí na konci stopy
+ * označené jako neformátované, které v souboru nejsou
+ * (st_PANEL_INFO_DATA::unformatted_tracks, bug 2027-01-01-001); podrobnosti
+ * ukazuje karta GEOMETRY panelu Info.
+ *
+ * @param session Session; NULL, bez disku DSK nebo s Quick Diskem vrací 0.
+ * @return Počet nálezů (0 = načteno bez výhrad).
+ */
+extern int mzdisk_session_load_findings ( const st_MZDISK_SESSION *session );
+
+
+/**
+ * @brief Nastaví stav poslední operace po úspěšném načtení média (Open, Reload).
+ *
+ * Bez nálezů "<op> - OK" (LAST_OP_OK), s nálezy jantarově "<op> - N finding(s)"
+ * (mzdisk_session_set_last_op_findings()), aby tolerantně načtený obraz
+ * nezapadl.
+ *
+ * @param session Session s právě načteným médiem; NULL = bez efektu.
+ * @param msgid   Název operace jako nepřeložený msgid (N_("Open"), N_("Reload")); NULL = bez efektu.
+ *
+ * @post last_op_status je LAST_OP_OK nebo LAST_OP_WARN podle
+ *       mzdisk_session_load_findings(), last_op_seq o jedna vyšší.
+ */
+extern void mzdisk_session_set_last_op_loaded ( st_MZDISK_SESSION *session, const char *msgid );
+
+
+/**
  * @brief Složí přeložený text levé části stavového řádku z poslední operace.
  *
  * Název operace se překládá `_(last_op_msg)`; všechna místa GUI ukládají

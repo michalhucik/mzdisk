@@ -647,7 +647,7 @@ extern "C" {
     /* ─── Verze knihovny ─── */
 
     /** @brief Verze knihovny dsk_tools. */
-#define DSK_TOOLS_VERSION "3.7.0"
+#define DSK_TOOLS_VERSION "3.8.0"
 
     /**
      * @brief Vrátí řetězec s verzí knihovny dsk_tools.
@@ -669,7 +669,8 @@ extern "C" {
 
     /** @brief Výsledek analýzy geometrie disku — sada pravidel stop. */
     typedef struct st_DSK_TOOLS_TRACKS_RULES_INFO {
-        uint8_t total_tracks;                   /**< Celkový počet absolutních stop */
+        uint8_t total_tracks;                   /**< Celkový počet absolutních stop (bez neformátovaných stop na konci tabulky velikostí) */
+        uint8_t unformatted_tracks;             /**< Počet absolutních stop, které hlavička obrazu uvádí navíc jako neformátované (tsize 0 na konci tabulky, st_DSK_SHORT_IMAGE_INFO::unformatted_tracks); 0 = hlavička odpovídá */
         uint8_t sides;                          /**< Počet stran */
         uint8_t count_rules;                    /**< Počet pravidel */
         uint8_t mzboot_track;                   /**< 1 pokud stopa 1 je MZ boot (16x256B) */

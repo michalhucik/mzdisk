@@ -153,6 +153,10 @@ int32_t dsk_compute_sector_offset ( uint8_t sector, const st_DSK_SHORT_TRACK_INF
 /**
  * Přečte image info a uloží jej do short_image_info struktury.
  *
+ * Pole `tracks` je počet stop, se kterými knihovna pracuje: hodnota z hlavičky
+ * oříznutá na DSK_MAX_TOTAL_TRACKS a zmenšená o neformátované stopy na konci
+ * tabulky velikostí (tsize 0), viz st_DSK_SHORT_IMAGE_INFO. Obraz se nemění.
+ *
  * @param h Handler
  * @param short_image_info Výstupní struktura
  * @return EXIT_FAILURE | EXIT_SUCCESS
@@ -207,6 +211,21 @@ int dsk_read_short_image_info ( st_HANDLER *h, st_DSK_SHORT_IMAGE_INFO *short_im
     if ( EXIT_SUCCESS != generic_driver_read ( h, offset, buffer, total_tracks ) ) return EXIT_FAILURE;
 
     memcpy ( short_image_info->tsize, buffer, total_tracks );
+
+    /* Extended DSK: tsize 0 = neformátovaná stopa, která v obrazu nemá hlavičku
+     * ani data. Takové stopy na konci tabulky se do počtu stop neberou (disk má
+     * méně stop, než tvrdí hlavička), rozdíl nese unformatted_tracks. Samé nuly
+     * se neřeší (obraz bez stop zůstává chybou vyšších vrstev). U dvoustranného
+     * disku s lichým počtem formátovaných stop zůstane poslední válec celý,
+     * jeho druhá strana pak selže při čtení jako dosud. Bug 2027-01-01-001. */
+    short_image_info->unformatted_tracks = 0;
+    uint8_t formatted = total_tracks;
+    while ( ( formatted > 0 ) && ( short_image_info->tsize[formatted - 1] == 0 ) ) formatted--;
+    if ( ( formatted > 0 ) && ( formatted < total_tracks ) ) {
+        uint8_t kept_tracks = (uint8_t) ( ( formatted + short_image_info->sides - 1 ) / short_image_info->sides );
+        short_image_info->unformatted_tracks = (uint8_t) ( total_tracks - kept_tracks * short_image_info->sides );
+        short_image_info->tracks = kept_tracks;
+    }
 
     return EXIT_SUCCESS;
 }

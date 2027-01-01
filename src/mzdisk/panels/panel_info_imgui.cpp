@@ -617,7 +617,46 @@ static void render_rules ( const st_PANEL_INFO_DATA *d )
 
 
 /**
- * @brief Karta GEOMETRY: Total tracks, Sides, Total size a tabulka pravidel stop.
+ * @brief Jantarové upozornění v kartě: ikona triangle-alert a věta zalomená na šířku karty.
+ *
+ * @param text Už přeložený text upozornění.
+ */
+static void card_warning ( const char *text )
+{
+    vgap ( UI_ROW_GAP );
+    const float side = ui_px ( UI_ICON_SIZE );
+    const ImVec2 p = ImGui::GetCursorScreenPos ();
+    const float line_h = ImGui::GetTextLineHeight ();
+    (void) ui_draw_icon ( ImGui::GetWindowDrawList (), ImVec2 ( p.x, floorf ( p.y + ( line_h - side ) * 0.5f ) ), side,
+                          ICON_LC_TRIANGLE_ALERT, ui_col ( UI_COL_AMBER ) );
+    ImGui::Dummy ( ImVec2 ( side, line_h ) );
+    ImGui::SameLine ( 0.0f, ui_px ( INFO_SWATCH_GAP ) );
+    ImGui::PushTextWrapPos ( 0.0f );
+    ImGui::PushStyleColor ( ImGuiCol_Text, ui_col ( UI_COL_AMBER ) );
+    ImGui::TextUnformatted ( text );
+    ImGui::PopStyleColor ();
+    ImGui::PopTextWrapPos ();
+}
+
+
+/**
+ * @brief Jantarové upozornění na stopy, které hlavička obrazu uvádí navíc jako neformátované (bug 2027-01-01-001).
+ *
+ * @param d Model s unformatted_tracks > 0.
+ */
+static void unformatted_warning ( const st_PANEL_INFO_DATA *d )
+{
+    char text[INFO_TEXT_MAX];
+    snprintf ( text, sizeof ( text ),
+               _ ( "The image header lists %d tracks, but only %d are in the file. The other %d are marked as unformatted and are left out." ),
+               (int) d->total_tracks + (int) d->unformatted_tracks, (int) d->total_tracks,
+               (int) d->unformatted_tracks );
+    card_warning ( text );
+}
+
+
+/**
+ * @brief Karta GEOMETRY: Total tracks, Sides, Total size, upozornění na neformátované stopy z hlavičky a tabulka pravidel stop.
  *
  * @param d Model.
  * @param w Šířka karty v px.
@@ -635,6 +674,7 @@ static void render_geometry_card ( const st_PANEL_INFO_DATA *d, float w )
     /* KB zaokrouhlené na nejbližší, stejně jako karta disku a Create (K19) */
     snprintf ( buf, sizeof ( buf ), _ ( "%u KB" ), (unsigned) mzdisk_frame_size_kb ( d->total_size_bytes ) );
     info_row ( _ ( "Total size" ), buf, col );
+    if ( d->unformatted_tracks > 0 ) unformatted_warning ( d );
     if ( d->rule_count > 0 ) {
         vgap ( UI_ROW_GAP );
         render_rules ( d );
@@ -926,7 +966,7 @@ static void usage_row ( const st_PANEL_INFO_USAGE_ROW *r, const st_INFO_FS_COLS 
 
 
 /**
- * @brief Jantarové upozornění na nesouhlasný čítač DINFO (K01): ikona triangle-alert a věta zalomená na šířku karty.
+ * @brief Jantarové upozornění na nesouhlasný čítač DINFO (K01).
  *
  * @param d Model s fsmz_dinfo_mismatch.
  */
@@ -936,19 +976,7 @@ static void dinfo_warning ( const st_PANEL_INFO_DATA *d )
     snprintf ( text, sizeof ( text ),
                _ ( "The DINFO used counter is %d, the bitmap gives %d. Repair in Maintenance fixes it." ),
                d->fsmz_dinfo_used, d->fsmz_bitmap_used );
-    vgap ( UI_ROW_GAP );
-    const float side = ui_px ( UI_ICON_SIZE );
-    const ImVec2 p = ImGui::GetCursorScreenPos ();
-    const float line_h = ImGui::GetTextLineHeight ();
-    (void) ui_draw_icon ( ImGui::GetWindowDrawList (), ImVec2 ( p.x, floorf ( p.y + ( line_h - side ) * 0.5f ) ), side,
-                          ICON_LC_TRIANGLE_ALERT, ui_col ( UI_COL_AMBER ) );
-    ImGui::Dummy ( ImVec2 ( side, line_h ) );
-    ImGui::SameLine ( 0.0f, ui_px ( INFO_SWATCH_GAP ) );
-    ImGui::PushTextWrapPos ( 0.0f );
-    ImGui::PushStyleColor ( ImGuiCol_Text, ui_col ( UI_COL_AMBER ) );
-    ImGui::TextUnformatted ( text );
-    ImGui::PopStyleColor ();
-    ImGui::PopTextWrapPos ();
+    card_warning ( text );
 }
 
 

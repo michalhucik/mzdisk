@@ -741,6 +741,12 @@ static int dsk_diag_read_image_info ( st_HANDLER *h, st_DSK_DIAG_RESULT *result,
     /* Načtení image info */
     if ( EXIT_FAILURE == dsk_read_short_image_info ( h, iinfo ) ) return EXIT_FAILURE;
 
+    /* Diagnostika měří obraz proti hlavičce: neformátované stopy na konci,
+     * které dsk_read_short_image_info() vynechala, vrací zpět do počtu, aby
+     * je ohlásila (BAD_TRACKCOUNT) a repair hlavičku srovnal. */
+    iinfo->tracks = (uint8_t) ( iinfo->tracks + iinfo->unformatted_tracks / iinfo->sides );
+    iinfo->unformatted_tracks = 0;
+
     result->header_tracks = iinfo->tracks * iinfo->sides;
     result->raw_header_tracks = iinfo->header_tracks; /* audit H-11 */
     result->sides = iinfo->sides;
@@ -1990,6 +1996,7 @@ st_DSK_TOOLS_TRACKS_RULES_INFO * dsk_tools_get_tracks_rules ( st_HANDLER * h ) {
     if ( tracks_rules == NULL ) return NULL;
 
     tracks_rules->total_tracks = sh_img_info.tracks * sh_img_info.sides;
+    tracks_rules->unformatted_tracks = sh_img_info.unformatted_tracks;
     tracks_rules->sides = sh_img_info.sides;
     tracks_rules->count_rules = 0;
     tracks_rules->rule = NULL;

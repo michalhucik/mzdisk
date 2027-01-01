@@ -263,11 +263,20 @@ extern "C" {
      * deklaruje více stop než kolik umí driver zpracovat (audit H-11).
      * Vyšší vrstva (dsk_tools_diagnose/repair) tento rozdíl detekuje a opraví
      * přepsáním pole `tracks` v DSK hlavičce.
+     *
+     * Neformátované stopy na konci tabulky velikostí (tsize 0, v obrazu nemají
+     * hlavičku ani data) se do `tracks` nepočítají: `unformatted_tracks` říká,
+     * kolik absolutních stop se takto vynechalo. U dvoustranného disku se
+     * vynechávají jen celé válce. Invariant: `tracks * sides + unformatted_tracks`
+     * je počet absolutních stop podle hlavičky po ořezu na DSK_MAX_TOTAL_TRACKS.
+     * Diagnostika (dsk_tools_diagnose) počítá dál s počtem z hlavičky a rozdíl
+     * hlásí jako DSK_DIAG_IMAGE_BAD_TRACKCOUNT.
      */
     typedef struct st_DSK_SHORT_IMAGE_INFO {
-        uint8_t tracks;                         /**< Počet stop per strana (případně oříznuto na DSK_MAX_TOTAL_TRACKS/sides) */
+        uint8_t tracks;                         /**< Počet stop per strana (oříznuto na DSK_MAX_TOTAL_TRACKS/sides, bez neformátovaných stop na konci) */
         uint8_t sides;                          /**< Počet stran (1 nebo 2) */
         uint8_t header_tracks;                  /**< Raw hodnota `tracks` z DSK hlavičky, bez ořezu (audit H-11) */
+        uint8_t unformatted_tracks;             /**< Počet absolutních stop s tsize 0 vynechaných z konce (0 = hlavička odpovídá) */
         uint8_t tsize [ DSK_MAX_TOTAL_TRACKS ]; /**< Velikost každé stopy (×256 B) */
     } st_DSK_SHORT_IMAGE_INFO;
 
@@ -472,7 +481,7 @@ extern "C" {
     /* ─── Verze knihovny ─── */
 
     /** @brief Verze knihovny dsk. */
-#define DSK_VERSION "2.3.0"
+#define DSK_VERSION "2.4.0"
 
     /**
      * @brief Vrátí řetězec s verzí knihovny dsk.

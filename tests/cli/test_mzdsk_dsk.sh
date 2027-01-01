@@ -538,7 +538,36 @@ test_dsk_repair_keeps_tracks() {
     done
 }
 
+## hlavička uvádí víc stop a přebývající mají tsize 0 (neformátované): nástroje obraz čtou beze změny,
+## check rozdíl dál hlásí a repair hlavičku srovná (bug 2027-01-01-001)
+test_dsk_unformatted_tail() {
+    local dsk="$TEST_TMPDIR/dsk_unfmt.dsk" sum out rc
+    "$MZDSK_CREATE" "$dsk" --format-basic 40 --overwrite >/dev/null 2>&1 || return 1
+    # počet stop na stranu v hlavičce: 40 -> 80, tabulka velikostí stop beze změny
+    printf '\x50' | dd of="$dsk" bs=1 seek=48 conv=notrunc 2>/dev/null
+    sum=$(sha1sum < "$dsk")
+
+    out=$("$MZDSK_INFO" "$dsk" 2>&1); rc=$?
+    assert_eq "$rc" "0" "info must open the image" || return 1
+    assert_contains "$out" "Disk total tracks: 80" "tracks that exist" || return 1
+    assert_contains "$out" "FSMZ" "filesystem detected" || return 1
+    "$MZDSK_FSMZ" "$dsk" dir >/dev/null 2>&1
+    assert_eq "$?" "0" "fsmz dir must work" || return 1
+    assert_eq "$(sha1sum < "$dsk")" "$sum" "reading keeps the image" || return 1
+
+    out=$("$MZDSK_DSK" "$dsk" check 2>&1); rc=$?
+    assert_eq "$rc" "1" "check still reports the header" || return 1
+    assert_contains "$out" "BAD_TRACKCOUNT" "finding" || return 1
+    "$MZDSK_DSK" "$dsk" repair >/dev/null 2>&1
+    assert_eq "$?" "0" "repair" || return 1
+    "$MZDSK_DSK" "$dsk" check >/dev/null 2>&1
+    assert_eq "$?" "0" "clean after repair" || return 1
+    out=$("$MZDSK_INFO" "$dsk" 2>&1)
+    assert_contains "$out" "Disk total tracks: 80" "tracks after repair" || return 1
+}
+
 run_test test_dsk_truncated
 run_test test_dsk_repair_keeps_tracks
+run_test test_dsk_unformatted_tail
 
 test_summary

@@ -850,7 +850,7 @@ static void open_disk_in_session ( st_MZDISK_SESSION *owner, const char *filepat
     }
     mzdisk_config_add_recent ( &g_config, filepath );
     save_and_mark ();
-    mzdisk_session_set_last_op ( owner, LAST_OP_OK, N_ ( "Open" ) );
+    mzdisk_session_set_last_op_loaded ( owner, N_ ( "Open" ) );
 }
 
 
@@ -1909,7 +1909,7 @@ static void apply_pending_action ( st_MZDISK_SESSION *s )
         } else {
             mzdisk_config_add_recent ( &g_config, path );
             save_and_mark ();
-            mzdisk_session_set_last_op ( s, LAST_OP_OK, N_ ( "Open" ) );
+            mzdisk_session_set_last_op_loaded ( s, N_ ( "Open" ) );
         }
     } else if ( action == MZDISK_PENDING_CLOSE ) {
         mzdisk_session_close_disk_by_id ( &g_session_mgr, s->id );
@@ -1958,7 +1958,7 @@ static void reload_session_disk ( st_MZDISK_SESSION *owner )
                                    N_ ( "Check that the file exists and is a valid DSK image." ) );
         return;
     }
-    mzdisk_session_set_last_op ( owner, LAST_OP_OK, N_ ( "Reload" ) );
+    mzdisk_session_set_last_op_loaded ( owner, N_ ( "Reload" ) );
 }
 
 

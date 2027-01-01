@@ -1721,6 +1721,124 @@ static int test_truncated_refuses_resize ( void )
 }
 
 
+/* ====================================================================
+ *  Neformátované stopy na konci tabulky velikostí (bug 2027-01-01-001)
+ * ==================================================================== */
+
+
+/**
+ * @brief Přepíše v hlavičce obrazu počet stop na stranu (a volitelně počet stran), tabulku velikostí nechá.
+ *
+ * @param h      Handler obrazu.
+ * @param tracks Nová hodnota pole tracks.
+ * @param sides  Nová hodnota pole sides; 0 = beze změny.
+ * @return EXIT_SUCCESS / EXIT_FAILURE
+ */
+static int set_header_tracks ( st_HANDLER *h, uint8_t tracks, uint8_t sides )
+{
+    st_DSK_HEADER hdr;
+    if ( EXIT_SUCCESS != read_header ( h, &hdr ) ) return EXIT_FAILURE;
+    hdr.tracks = tracks;
+    if ( sides != 0 ) hdr.sides = sides;
+    return generic_driver_write ( h, 0, &hdr, sizeof ( hdr ) );
+}
+
+
+/**
+ * @brief Hlavička uvádí víc stop, než má obraz, a přebývající mají tsize 0: obraz se čte s existujícími stopami.
+ *
+ * Tvar obrazu gunfright.dsk (DSKLib v1.1): 80 stop na 2 strany v hlavičce,
+ * v souboru 10 válců. Počet stop je bez neformátovaných, geometrie se určí,
+ * diagnostika rozdíl dál hlásí a repair ho srovná; čtení obraz nemění.
+ */
+static int test_unformatted_tail_tracks ( void )
+{
+    st_HANDLER h;
+    st_DSK_SHORT_IMAGE_INFO iinfo;
+    st_DSK_SHORT_TRACK_INFO tinfo;
+
+    /* dvě strany: 10 válců, hlavička 80 */
+    TEST_ASSERT_OK ( create_test_disk ( &h, 10, 2, 16, DSK_SECTOR_SIZE_256, 0xff ) );
+    const uint32_t size = h.spec.memspec.size;
+    TEST_ASSERT_OK ( set_header_tracks ( &h, 80, 0 ) );
+
+    TEST_ASSERT_OK ( dsk_read_short_image_info ( &h, &iinfo ) );
+    TEST_ASSERT_EQ_INT ( iinfo.tracks, 10 );
+    TEST_ASSERT_EQ_INT ( iinfo.sides, 2 );
+    TEST_ASSERT_EQ_INT ( iinfo.header_tracks, 80 );
+    TEST_ASSERT_EQ_INT ( iinfo.unformatted_tracks, 140 );
+    TEST_ASSERT_OK ( dsk_read_short_track_info ( &h, &iinfo, 19, &tinfo ) );
+    TEST_ASSERT ( EXIT_SUCCESS != dsk_read_short_track_info ( &h, &iinfo, 20, &tinfo ), "track 20 does not exist" );
+
+    st_DSK_TOOLS_TRACKS_RULES_INFO *rules = dsk_tools_get_tracks_rules ( &h );
+    TEST_ASSERT_NOT_NULL ( rules );
+    TEST_ASSERT_EQ_INT ( rules->total_tracks, 20 );
+    TEST_ASSERT_EQ_INT ( rules->unformatted_tracks, 140 );
+    TEST_ASSERT_EQ_INT ( rules->count_rules, 1 );
+    TEST_ASSERT_EQ_INT ( rules->rule[0].count_tracks, 20 );
+    dsk_tools_destroy_track_rules ( rules );
+
+    /* diagnostika měří proti hlavičce a nález hlásí jako dřív */
+    st_DSK_DIAG_RESULT *diag = dsk_tools_diagnose ( &h );
+    TEST_ASSERT_NOT_NULL ( diag );
+    TEST_ASSERT_EQ_INT ( diag->header_tracks, 160 );
+    TEST_ASSERT_EQ_INT ( diag->actual_tracks, 20 );
+    TEST_ASSERT_EQ_INT ( diag->image_flags, DSK_DIAG_IMAGE_BAD_TRACKCOUNT | DSK_DIAG_IMAGE_TRACK_ERRORS );
+    TEST_ASSERT_EQ_INT ( dsk_tools_diag_has_repairable_errors ( diag ), 1 );
+    dsk_tools_destroy_diag_result ( diag );
+    TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) size );
+
+    /* repair srovná hlavičku, pak už nic nepřebývá */
+    TEST_ASSERT ( diagnose_and_repair ( &h, DSK_DIAG_IMAGE_BAD_TRACKCOUNT | DSK_DIAG_IMAGE_TRACK_ERRORS ), "repair" );
+    TEST_ASSERT_OK ( dsk_read_short_image_info ( &h, &iinfo ) );
+    TEST_ASSERT_EQ_INT ( iinfo.tracks, 10 );
+    TEST_ASSERT_EQ_INT ( iinfo.header_tracks, 10 );
+    TEST_ASSERT_EQ_INT ( iinfo.unformatted_tracks, 0 );
+    TEST_ASSERT_EQ_INT ( (int) h.spec.memspec.size, (int) size );
+    free_test_disk ( &h );
+
+    /* jedna strana: 5 stop, hlavička 40 */
+    TEST_ASSERT_OK ( create_test_disk ( &h, 5, 1, 9, DSK_SECTOR_SIZE_512, 0xe5 ) );
+    TEST_ASSERT_OK ( set_header_tracks ( &h, 40, 0 ) );
+    TEST_ASSERT_OK ( dsk_read_short_image_info ( &h, &iinfo ) );
+    TEST_ASSERT_EQ_INT ( iinfo.tracks, 5 );
+    TEST_ASSERT_EQ_INT ( iinfo.unformatted_tracks, 35 );
+    rules = dsk_tools_get_tracks_rules ( &h );
+    TEST_ASSERT_NOT_NULL ( rules );
+    TEST_ASSERT_EQ_INT ( rules->total_tracks, 5 );
+    dsk_tools_destroy_track_rules ( rules );
+    free_test_disk ( &h );
+
+    /* obraz bez přebývajících stop: nic se nevynechává */
+    TEST_ASSERT_OK ( create_test_disk ( &h, 5, 2, 9, DSK_SECTOR_SIZE_512, 0xe5 ) );
+    TEST_ASSERT_OK ( dsk_read_short_image_info ( &h, &iinfo ) );
+    TEST_ASSERT_EQ_INT ( iinfo.tracks, 5 );
+    TEST_ASSERT_EQ_INT ( iinfo.unformatted_tracks, 0 );
+    free_test_disk ( &h );
+    return 0;
+}
+
+
+/**
+ * @brief Dvě strany a lichý počet formátovaných stop: vynechají se jen celé válce, neúplný válec zůstává chybou.
+ */
+static int test_unformatted_tail_odd_2sided ( void )
+{
+    st_HANDLER h;
+    st_DSK_SHORT_IMAGE_INFO iinfo;
+
+    /* 5 stop vytvořených jednostranně, hlavička přepsaná na 40 válců a 2 strany */
+    TEST_ASSERT_OK ( create_test_disk ( &h, 5, 1, 9, DSK_SECTOR_SIZE_512, 0xe5 ) );
+    TEST_ASSERT_OK ( set_header_tracks ( &h, 40, 2 ) );
+    TEST_ASSERT_OK ( dsk_read_short_image_info ( &h, &iinfo ) );
+    TEST_ASSERT_EQ_INT ( iinfo.tracks, 3 );
+    TEST_ASSERT_EQ_INT ( iinfo.unformatted_tracks, 74 );
+    TEST_ASSERT ( dsk_tools_get_tracks_rules ( &h ) == NULL, "half a cylinder is still an error" );
+    free_test_disk ( &h );
+    return 0;
+}
+
+
 int main ( void )
 {
     memory_driver_init ();
@@ -1788,6 +1906,10 @@ int main ( void )
     RUN_TEST ( test_truncated_mixed_last_track );
     RUN_TEST ( test_sector_own_size );
     RUN_TEST ( test_create_reports_write_error );
+
+    /* neformátované stopy na konci tabulky velikostí (bug 2027-01-01-001) */
+    RUN_TEST ( test_unformatted_tail_tracks );
+    RUN_TEST ( test_unformatted_tail_odd_2sided );
 
     TEST_SUMMARY ();
 }

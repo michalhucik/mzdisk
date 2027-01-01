@@ -1262,6 +1262,25 @@ void mzdisk_session_set_last_op_findings ( st_MZDISK_SESSION *session, const cha
 }
 
 
+int mzdisk_session_load_findings ( const st_MZDISK_SESSION *session )
+{
+    if ( !session || !session->has_disk || !session->info_data.is_loaded ) return 0;
+    return ( session->info_data.unformatted_tracks > 0 ) ? 1 : 0;
+}
+
+
+void mzdisk_session_set_last_op_loaded ( st_MZDISK_SESSION *session, const char *msgid )
+{
+    if ( !session || !msgid ) return;
+    const int findings = mzdisk_session_load_findings ( session );
+    if ( findings > 0 ) {
+        mzdisk_session_set_last_op_findings ( session, msgid, findings );
+    } else {
+        mzdisk_session_set_last_op ( session, LAST_OP_OK, msgid );
+    }
+}
+
+
 void mzdisk_session_last_op_text ( const st_MZDISK_SESSION *session, char *buf, size_t size )
 {
     if ( !buf || size == 0 ) return;

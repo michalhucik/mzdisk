@@ -197,6 +197,7 @@ typedef struct st_PANEL_INFO_DATA {
     /* geometrie */
     uint16_t total_tracks;              /**< Celkový počet stop. */
     uint8_t sides;                      /**< Počet stran disku. */
+    uint8_t unformatted_tracks;         /**< Počet stop, které hlavička obrazu uvádí navíc jako neformátované (tracks_rules->unformatted_tracks); > 0 = karta GEOMETRY ukáže upozornění (bug 2027-01-01-001). */
     int rule_count;                     /**< Počet track rules. */
     st_PANEL_INFO_TRACK_RULE rules[PANEL_INFO_MAX_RULES]; /**< Pravidla geometrie. */
 

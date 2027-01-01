@@ -275,6 +275,12 @@ The numbers come from the same computation as the Block Map, so both panels agre
 FSMZ used-blocks counter in DINFO differs from the allocation bitmap, Info shows a warning;
 **Repair** in Maintenance fixes it.
 
+Some programs save images whose header lists more tracks than the file contains and marks
+the extra tracks as unformatted. Such a disk opens with the tracks that are in the file. After
+opening, the status line shows an amber "Open - 1 finding" and the GEOMETRY card shows
+a warning with the track counts. The file is not changed; `mzdsk-dsk repair` aligns the
+header (see `tools-mzdsk-dsk.md`).
+
 ### Geometry
 
 ![Geometry](img/gui-geometry.png)

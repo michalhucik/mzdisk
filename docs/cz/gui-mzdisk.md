@@ -267,6 +267,12 @@ Karty pod ním ukazují:
 na FSMZ čítač obsazených bloků v DINFO od alokační bitmapy, Info ukáže upozornění; opraví ho
 tlačítko **Opravit** v Údržbě.
 
+Některé programy ukládají obrazy, jejichž hlavička uvádí víc stop, než kolik jich soubor
+obsahuje, a přebývající stopy označuje jako neformátované. Takový disk se otevře se stopami,
+které v souboru jsou. Stavový řádek po otevření jantarově hlásí "Otevřít - 1 nález" a karta
+GEOMETRIE ukáže upozornění s počty stop. Soubor se tím nemění; hlavičku srovná příkaz
+`mzdsk-dsk repair` (viz `tools-mzdsk-dsk.md`).
+
 ### Geometrie
 
 ![Geometrie](img/gui-geometry.png)

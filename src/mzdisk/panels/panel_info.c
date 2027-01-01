@@ -59,6 +59,7 @@ static void load_geometry ( st_PANEL_INFO_DATA *data, st_MZDSK_DISC *disc, const
     if ( !tr ) return;
 
     data->total_tracks = tr->total_tracks;
+    data->unformatted_tracks = tr->unformatted_tracks;
     data->sides = tr->sides;
     data->rule_count = ( tr->count_rules > PANEL_INFO_MAX_RULES )
                        ? PANEL_INFO_MAX_RULES

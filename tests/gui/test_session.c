@@ -119,6 +119,65 @@ static int test_session_open_close ( void )
 }
 
 
+/**
+ * @brief Obraz, jehož hlavička uvádí na konci neformátované stopy, se otevře a okno na to upozorní (bug 2027-01-01-001).
+ *
+ * FSMZ 40 válců na 2 strany s hlavičkou přepsanou na 80 válců (tsize
+ * přebývajících stop je 0): session ho načte s 80 stopami, Info nese počet
+ * vynechaných, stavový řádek po Open je "Open - 1 finding" a disk není dirty.
+ * Stejný obraz bez zásahu do hlavičky dá "Open - OK".
+ */
+static int test_session_load_unformatted_tail ( void )
+{
+    if ( setup_tmpdir() ) TEST_FAIL ( "tmpdir" );
+    char p[512]; snprintf ( p, sizeof ( p ), "%s/ut.dsk", s_tmpdir );
+    TEST_ASSERT_OK ( create_dsk_file ( p, mzdsk_tools_format_basic, 40, 2 ) );
+
+    static st_MZDISK_SESSION_MANAGER mgr;
+    mzdisk_session_manager_init ( &mgr );
+    st_MZDISK_SESSION *s = mzdisk_session_create_empty ( &mgr, true );
+    TEST_ASSERT_NOT_NULL ( s );
+    char buf[128];
+
+    /* bez zásahu: žádný nález */
+    TEST_ASSERT_EQ_INT ( mzdisk_session_load_findings ( s ), 0 );
+    TEST_ASSERT_EQ_INT ( mzdisk_session_load ( s, p ), MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( s->info_data.unformatted_tracks, 0 );
+    TEST_ASSERT_EQ_INT ( mzdisk_session_load_findings ( s ), 0 );
+    mzdisk_session_set_last_op_loaded ( s, "Open" );
+    mzdisk_session_last_op_text ( s, buf, sizeof ( buf ) );
+    TEST_ASSERT_EQ_STR ( buf, "Open - OK" );
+
+    /* hlavička: 80 válců (offset 0x30), tabulka velikostí beze změny */
+    FILE *f = fopen ( p, "r+b" );
+    TEST_ASSERT_NOT_NULL ( f );
+    const int wrote = ( fseek ( f, 0x30, SEEK_SET ) == 0 ) && ( fputc ( 80, f ) == 80 );
+    fclose ( f );
+    TEST_ASSERT ( wrote, "header patched" );
+
+    TEST_ASSERT_EQ_INT ( mzdisk_session_load ( s, p ), MZDSK_RES_OK );
+    TEST_ASSERT_EQ_INT ( s->detect_result.type, MZDSK_FS_FSMZ );
+    TEST_ASSERT_EQ_INT ( s->info_data.total_tracks, 80 );
+    TEST_ASSERT_EQ_INT ( s->info_data.unformatted_tracks, 80 );
+    TEST_ASSERT_EQ_INT ( s->geometry_data.total_tracks, 80 );
+    TEST_ASSERT_EQ_INT ( s->fsmz_data.is_loaded, 1 );
+    TEST_ASSERT ( !s->is_dirty, "opening does not modify the disk" );
+    TEST_ASSERT_EQ_INT ( mzdisk_session_load_findings ( s ), 1 );
+    mzdisk_session_set_last_op_loaded ( s, "Open" );
+    TEST_ASSERT_EQ_INT ( s->last_op_status, LAST_OP_WARN );
+    mzdisk_session_last_op_text ( s, buf, sizeof ( buf ) );
+    TEST_ASSERT_EQ_STR ( buf, "Open - 1 finding" );
+
+    /* bez média a NULL */
+    TEST_ASSERT_EQ_INT ( mzdisk_session_load_findings ( NULL ), 0 );
+    mzdisk_session_set_last_op_loaded ( NULL, "Open" );
+
+    mzdisk_session_close_all ( &mgr );
+    remove ( p ); rmdir ( s_tmpdir );
+    return 0;
+}
+
+
 /** @brief Open FSMZ -> detect_result.type = FSMZ. */
 static int test_session_detect_fsmz ( void )
 {
@@ -4355,6 +4414,7 @@ int main ( void )
     RUN_TEST ( test_session_open_close );
     RUN_TEST ( test_session_detect_fsmz );
     RUN_TEST ( test_session_detect_cpm );
+    RUN_TEST ( test_session_load_unformatted_tail );
     RUN_TEST ( test_session_multiple );
     RUN_TEST ( test_session_close_unknown_id );
     RUN_TEST ( test_session_close_selects_next );
